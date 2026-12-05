@@ -19,7 +19,7 @@ This module deep-dives untrusted input handling across boundaries in **Node.js, 
 - **Fix:**
   - Always use parameterized bindings (`$1`, `?`, `:param`) and strict primitive validation on NoSQL inputs (`z.string()`, `isinstance(val, str)`).
   - Map dynamic `ORDER BY` / `GROUP BY` columns against a server-side enum dictionary (`ALLOWED_SORT = {"created_at": "created_at", "price": "price"}`) (`SEC-22`).
-  - Execute external binaries via argument arrays without a shell (`execFile(..., { shell: false })`, `subprocess.run([...], shell=False)`, `exec.Command(bin, arg1, arg2)`, Symfony `Process([...])`) (`SEC-01`).
+  - Execute external binaries via argument arrays without a shell (`execFile(..., { shell: false })`, `subprocess.run([...], shell=False)`, `exec.Command(bin, arg1, arg2)`, Symfony `Process([...])`); even with `shell: false`, separate positional inputs with `--` (or canonical absolute paths) to prevent `-flag` argument injection and escape metacharacters inside external tool DSLs such as FFmpeg `libavfilter` expressions (`:`, `;`, `,`, `[`, `]`, `'`) (`SEC-01`).
 
 ### Server-Side Template Injection: SSTI (`SEC-01`)
 
@@ -73,6 +73,7 @@ This module deep-dives untrusted input handling across boundaries in **Node.js, 
      - **Go:** Validate `netip.Addr` (`addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()`) inside a custom `net.Dialer.Control` hook so redirects and DNS rebinding cannot bypass the check.
      - **PHP:** Validate resolved IPv4/IPv6 explicitly (blocking CGNAT and `::ffff:` mapped addresses in addition to `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE`), pin via `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS`, and set `CURLOPT_FOLLOWLOCATION => false`.
   3. Disable automatic HTTP redirects (`redirect: 'manual'` / `follow_redirects=False`) or re-validate every redirect target URL/IP before following (`SEC-08`).
+  4. **Never forward stored credentials to untrusted hosts:** Even when an outbound URL resolves to a legitimate public IP (passing private-CIDR SSRF checks), never attach stored server API keys, `Authorization` headers, or cookies to a caller-supplied URL, custom `base_url` (e.g., `/test-key` or connector test endpoints), or cross-origin redirect; only send a stored secret to its pinned, server-saved origin (`SEC-08`, `SEC-02`).
 
 ### Unfiltered Entity Serialization & Unbounded Queries (`SEC-11`, `SEC-27`)
 
@@ -107,7 +108,7 @@ This module deep-dives untrusted input handling across boundaries in **Node.js, 
 ## Input, API & Upload Checklist
 
 - [ ] SQL, NoSQL, OS subprocess, template (SSTI), and XML/deserialization calls use safe bindings, `safe_load`, and argument arrays (`SEC-01`, `SEC-22`).
-- [ ] Outbound URL fetchers reject NUL/non-canonical IPs, block private/metadata CIDRs at dial/`undici` lookup time, and re-validate redirects (`SEC-08`).
+- [ ] Outbound URL fetchers reject NUL/non-canonical IPs, block private/metadata CIDRs at dial/`undici` lookup time, re-validate redirects, and never send stored server credentials to caller-supplied URLs/`base_url`s (`SEC-08`).
 - [ ] API responses use explicit output DTOs and cap pagination at `<= 100` (`SEC-11`, `SEC-27`).
 - [ ] Dynamic object merges/maps reject `__proto__`, `constructor`, and `prototype` (`SEC-04`).
 - [ ] File downloads and archive extractions canonicalize every path (`realpath` + base prefix, preventing Zip Slip) and uploads verify magic bytes, reject SVGs, and use UUID keys (`SEC-09`, `SEC-16`).
