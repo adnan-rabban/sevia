@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Validates all sevia skills (web, mobile, desktop), sequential rule IDs, resources, baselines.json, and plugin manifests."""
+import glob
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ERRORS = []
+
+
+def err(msg: str) -> None:
+    ERRORS.append(msg)
+
+
+def read_text(rel: str) -> str:
+    full = os.path.join(ROOT, rel)
+    if not os.path.exists(full):
+        err(f"Missing required file: {rel}")
+        return ""
+    with open(full, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def check_frontmatter(rel: str, expected_name: str) -> str:
+    text = read_text(rel)
+    if not text:
+        return ""
+    m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    if not m:
+        err(f"{rel}: missing YAML frontmatter")
+        return text
+    fm = m.group(1)
+
+    parsed = None
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        yaml = None
+
+    if yaml is not None:
+        try:
+            parsed = yaml.safe_load(fm)
+        except Exception as exc:
+            err(f"{rel}: invalid YAML frontmatter ({exc})")
+            return text
+        if not isinstance(parsed, dict):
+            err(f"{rel}: YAML frontmatter must be a mapping")
+            return text
+        name_val = parsed.get("name")
+        desc_val = parsed.get("description")
+    else:
+        for idx, line in enumerate(fm.splitlines(), start=2):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if ":" not in line:
+                continue
+            _, raw_val = line.split(":", 1)
+            val = raw_val.strip()
+            is_quoted = (
+                (val.startswith('"') and val.endswith('"') and len(val) >= 2)
+                or (val.startswith("'") and val.endswith("'") and len(val) >= 2)
+            )
+            if val and not is_quoted and val not in (">", ">-", "|", "|-") and ": " in val:
+                err(f"{rel}: line {idx} has unquoted ': ' in YAML scalar (quote the value)")
+        name_m = re.search(r"^name:\s*(\S+)\s*$", fm, re.M)
+        desc_m = re.search(r"^description:\s*(.+)$", fm, re.M)
+        name_val = name_m.group(1).strip("'\"") if name_m else None
+        desc_val = desc_m.group(1).strip().strip("'\"") if desc_m else None
+
+    if name_val != expected_name:
+        err(f"{rel}: frontmatter name mismatch (expected '{expected_name}')")
+    if not isinstance(desc_val, str) or len(desc_val.strip()) < 30:
+        err(f"{rel}: frontmatter description missing or too short")
+    return text
+
+
+def check_sequential_rules(rel: str, text: str, prefix: str, count: int) -> None:
+    found = re.findall(rf"-\s+\*\*{prefix}-(\d{{2}})\s*\(", text)
+    expected = [f"{i:02d}" for i in range(1, count + 1)]
+    if found != expected:
+        err(
+            f"{rel}: rule IDs out of order or incomplete for {prefix}-01..{prefix}-{count:02d} "
+            f"(got {len(found)} items: {found[:5]}...{found[-5:]})"
+        )
+
+
+def check_version_sync() -> None:
+    pkg = json.loads(read_text("package.json") or "{}")
+    ver = pkg.get("version")
+    if not ver:
+        err("package.json: missing version")
+        return
+
+    manifests = [
+        ".antigravity-plugin/plugin.json",
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        ".cursor-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".cline-plugin/plugin.json",
+        ".kimi-plugin/plugin.json",
+        ".qoder-plugin/plugin.json",
+        ".agents/plugins/marketplace.json",
+        ".omp-plugin/marketplace.json",
+        "gemini-extension.json",
+        "plugin.json",
+    ]
+    for rel in manifests:
+        raw = read_text(rel)
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            err(f"{rel}: invalid JSON ({exc})")
+            continue
+        if "version" in data and data["version"] != ver:
+            err(f"{rel}: version {data['version']} != package.json {ver}")
+        if "metadata" in data and isinstance(data["metadata"], dict):
+            if data["metadata"].get("version") != ver:
+                err(f"{rel}: metadata.version != {ver}")
+        for plug in data.get("plugins", []):
+            if "version" in plug and plug["version"] != ver:
+                err(f"{rel}: plugin entry version {plug['version']} != {ver}")
+
+    cl = read_text("CHANGELOG.md")
+    if cl:
+        m = re.search(r"^##\s+\[(\d+\.\d+\.\d+)\]", cl, re.M)
+        if not m or m.group(1) != ver:
+            err(f"CHANGELOG.md: latest version {m.group(1) if m else 'none'} != package.json {ver}")
+        for label, count in (("web-security", 44), ("mobile-security", 16), ("desktop-security", 16)):
+            if not re.search(rf"`{label}`:\s*{count}\s+rules", cl):
+                err(f"CHANGELOG.md: expected '`{label}`: {count} rules'")
+
+    targets = read_text("cli/targets.mjs")
+    if targets:
+        for label, count in (("web-security", 44), ("mobile-security", 16), ("desktop-security", 16)):
+            if not re.search(rf'"{label}":\s*"{count}-rule', targets):
+                err(f'cli/targets.mjs: expected "{label}": "{count}-rule..."')
+
+
+def check_resources_and_baselines() -> None:
+    expected_web_resources = [
+        "01-identity-access-session.md",
+        "02-input-api-upload-ws.md",
+        "03-logic-concurrency-dos-infra.md",
+        "04-ai-llm-mcp-agentic.md",
+        "05-supply-chain-cve-tdd-owasp2025.md",
+        "06-baas-nextjs-payments.md",
+        "07-frontend-client-web.md",
+    ]
+    for fname in expected_web_resources:
+        rel = f"skills/web-security/resources/{fname}"
+        txt = read_text(rel)
+        if "06-vibecoder" in txt:
+            err(f"{rel}: stale reference to 06-vibecoder")
+
+    read_text("skills/mobile-security/resources/01-android-ios-deep-dive.md")
+    read_text("skills/desktop-security/resources/01-electron-tauri-native-deep-dive.md")
+
+    b_raw = read_text("skills/web-security/baselines.json")
+    if b_raw:
+        try:
+            b = json.loads(b_raw)
+            for key in ("schema_version", "last_updated", "ecosystems"):
+                if key not in b:
+                    err(f"baselines.json: missing top-level key '{key}'")
+            node_rt = b.get("ecosystems", {}).get("node", {}).get("runtime_baselines", {})
+            for line in ("22_lts", "24_lts", "26_active_lts"):
+                if line not in node_rt:
+                    err(f"baselines.json: missing node runtime_baselines.{line}")
+        except json.JSONDecodeError as exc:
+            err(f"baselines.json: invalid JSON ({exc})")
+
+    read_text("skills/web-security/scripts/audit-guard.cjs")
+
+
+def check_no_hardcoded_versions() -> None:
+    b_raw = read_text("skills/web-security/baselines.json")
+    if not b_raw:
+        return
+    try:
+        b = json.loads(b_raw)
+    except json.JSONDecodeError:
+        return
+
+    versions: set[str] = set()
+
+    def walk(obj) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k not in ("advisory_notes", "advisories", "manual_review_metadata"):
+                    walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+        elif isinstance(obj, str) and re.fullmatch(r"\d+\.\d+\.\d+", obj):
+            versions.add(obj)
+
+    walk(b.get("ecosystems", {}))
+    targets = sorted(
+        glob.glob(os.path.join(ROOT, "skills", "**", "*.md"), recursive=True)
+        + glob.glob(os.path.join(ROOT, "skills", "**", "*.cjs"), recursive=True)
+    )
+    for path in targets:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        for v in sorted(versions):
+            if re.search(rf"(?<!\d){re.escape(v)}(?!\d)", text):
+                err(f"{rel}: hardcoded baseline version {v} (reference baselines.json instead)")
+
+
+def main() -> int:
+    web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
+    mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
+    dsk = check_frontmatter("skills/desktop-security/SKILL.md", "desktop-security")
+
+    check_sequential_rules("skills/web-security/SKILL.md", web, "SEC", 37)
+    check_sequential_rules("skills/web-security/SKILL.md", web, "WEB", 7)
+    check_sequential_rules("skills/mobile-security/SKILL.md", mob, "MOB", 16)
+    check_sequential_rules("skills/desktop-security/SKILL.md", dsk, "DSK", 16)
+
+    check_resources_and_baselines()
+    check_no_hardcoded_versions()
+    check_version_sync()
+
+    if ERRORS:
+        print("VALIDATION FAILED:")
+        for e in ERRORS:
+            print(f"  - {e}")
+        return 1
+
+    print(
+        "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
+        "desktop: DSK-01..16), 9 deep-dive resources, baselines.json, and 12 plugin manifests validated."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "sevia",
+  "displayName": "Sevia",
+  "version": "1.0.0",
+  "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+  "logo": "assets/sevia-icon.png",
+  "suggestedPrompts": [
+    "Audit this web/backend module using sevia in after mode",
+    "Review this API endpoint for BOLA, SSRF, and injection",
+    "Check this mobile or desktop app against sevia security rules"
+  ],
+  "author": {
+    "name": "Adnan Rabbani"
+  },
+  "repository": "https://github.com/adnan-rabban/sevia",
+  "license": "MIT",
+  "skills": [
+    "./skills/web-security",
+    "./skills/mobile-security",
+    "./skills/desktop-security"
+  ]
+}

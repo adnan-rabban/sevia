@@ -1,0 +1,66 @@
+name: Check Security Baselines
+
+on:
+  schedule:
+    - cron: "17 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: check-baselines
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          token: ${{ secrets.PR_USER_TOKEN || github.token }}
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Check upstream Node.js and OSV.dev baselines
+        id: check
+        run: node scripts/check-baselines.mjs
+
+      - name: Validate updated skills and baselines
+        if: steps.check.outputs.updated == 'true'
+        run: python3 tests/validate_skills.py
+
+      - name: Open Pull Request for updated baselines
+        if: steps.check.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PR_USER_TOKEN || github.token }}
+          COMMIT_NAME: ${{ secrets.COMMIT_USER_NAME || 'sevia-maintainer' }}
+          COMMIT_EMAIL: ${{ secrets.COMMIT_USER_EMAIL || 'maintainer@users.noreply.github.com' }}
+          UPDATE_DATE: ${{ steps.check.outputs.date }}
+        run: |
+          BRANCH="chore/baselines-${UPDATE_DATE}"
+          git config user.name "$COMMIT_NAME"
+          git config user.email "$COMMIT_EMAIL"
+          git checkout -B "$BRANCH"
+          git add skills/web-security/baselines.json
+          git commit -m "chore(baselines): bump patched versions (${UPDATE_DATE})"
+          git fetch origin "$BRANCH" 2>/dev/null || true
+          git push --force-with-lease origin "$BRANCH"
+
+          EXISTING=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING" ]; then
+            gh pr create \
+              --title "chore(baselines): update security baselines (${UPDATE_DATE})" \
+              --body-file .baseline-summary.md \
+              --base main \
+              --head "$BRANCH"
+          else
+            gh pr edit "$EXISTING" --body-file .baseline-summary.md
+          fi

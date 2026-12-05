@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-12-01",
+  "ecosystems": {
+    "node": {
+      "runtime_baselines": {
+        "22_lts": "22.23.5",
+        "24_lts": "24.22.3",
+        "26_active_lts": "26.13.1"
+      },
+      "bundled_baselines": {
+        "undici_node24": "7.30.2",
+        "undici_node26": "8.12.4",
+        "llhttp": "9.4.4",
+        "sqlite": "3.54.1",
+        "brotli": "1.2.1"
+      },
+      "packages": {
+        "next_16": "16.4.5",
+        "next_15": "15.5.29",
+        "sharp": "0.35.5",
+        "librsvg": "2.63.2",
+        "netlify_plugin_nextjs": "5.16.6",
+        "supabase_realtime": "2.111.2",
+        "supabase_auth_gotrue": "2.185.0"
+      },
+      "manual_review_metadata": {
+        "librsvg": {
+          "last_reviewed": "2026-12-01",
+          "scope": "native SVG parser bundled via sharp prebuilds or OS packages"
+        },
+        "supabase_realtime": {
+          "last_reviewed": "2026-12-01",
+          "scope": "self-hosted (managed Supabase Cloud is patched by Supabase)"
+        },
+        "supabase_auth_gotrue": {
+          "last_reviewed": "2026-12-01",
+          "scope": "self-hosted with Apple or Azure OIDC provider enabled (managed Supabase Cloud is patched by Supabase)"
+        }
+      },
+      "lockfile_install": "npm ci --ignore-scripts",
+      "audit_command": "npm audit --json",
+      "advisories": [
+        {
+          "as_of": "2026-11-11",
+          "component": "node",
+          "summary": "16 CVEs fixed across 22.x/24.x/26.x: HTTPS heap & TLS private key disclosure via early flushHeaders (CVE-2026-123864), HTTP/2 FD leak & UAF (CVE-2026-123865/123866), 24.x/26.x HTTP/2 crash & respondWithFile UAF (CVE-2026-123863/123874), TLS 1.2 renegotiation mTLS bypass (CVE-2026-123872), deferred handshake crash (CVE-2026-126051), addContext ca fail-open (CVE-2026-123867), https.Agent cache collision (CVE-2026-123877), and proxy credential leak in ERR_PROXY_INVALID_CONFIG (CVE-2026-123871)."
+        },
+        {
+          "as_of": "2026-10-21",
+          "component": "node",
+          "summary": "10 CVEs fixed: Brotli decoder out-of-bounds write RCE via zlib or HTTP Content-Encoding: br (CVE-2026-111497), DNS NUL truncation (CVE-2026-105482), non-canonical/fullwidth IP bypasses (CVE-2026-105483/106069/106072), and V8 snapshot CSPRNG reuse (CVE-2026-106074)."
+        },
+        {
+          "as_of": "2026-11-03",
+          "component": "next",
+          "summary": "Fixes across next_16/next_15: SVG-as-AVIF bypass in /_next/image (CVE-2026-119347 / GHSA-7qx7-33qx-rqx2), 'use cache' key collisions & poisoning (CVE-2026-119349/119351/119790/119350), Edge HttpOnly cookie leak via x-middleware-set-cookie (CVE-2026-119346 / GHSA-f3mh-rxg3-f5g2), and forwarded fetch() Response injection (CVE-2026-119348 / GHSA-pc58-hwjq-p385)."
+        },
+        {
+          "as_of": "2026-10-14",
+          "component": "next_and_sharp",
+          "summary": "Prior critical/high fixes: 'use cache' TypedArray RCE (GHSA-673q-mjm6-r5xr), SVG RCE via sharp/librsvg (CVE-2026-96889), Server Actions DoS (GHSA-p3m5-59mp-jv5r), /_next/image SSRF (CVE-2026-94483), metadata image dynamicParams bypass (CVE-2026-94485), and next dev MCP cross-site exposure (CVE-2026-94486)."
+        },
+        {
+          "as_of": "2026-10-30",
+          "component": "supabase",
+          "summary": "Self-hosted Realtime presence.read RLS bypass (CVE-2026-62247); self-hosted Auth/GoTrue OIDC issuer validation bypass allowing session forgery when Apple or Azure providers are enabled (CVE-2026-31813); post-Oct 30, 2026 new public tables no longer auto-grant anon/authenticated access and require explicit least-privilege GRANT to authenticated + RLS."
+        }
+      ],
+      "advisory_notes": [
+        "Compare live container runtimes and lockfile versions against runtime_baselines and packages above; see advisories[] for release context."
+      ]
+    },
+    "python": {
+      "runtime_baselines": {
+        "supported_min": "3.11"
+      },
+      "lockfile_install": "uv sync --locked --no-dev || pip install --require-hashes -r requirements.txt",
+      "audit_command": "pip-audit --format json",
+      "advisory_notes": [
+        "Enforce Pydantic v2 extra='forbid' on request DTOs, parameterized SQL bindings, yaml.safe_load(), defusedxml for XML, and IP-pinned httpx private CIDR validation."
+      ]
+    },
+    "go": {
+      "runtime_baselines": {
+        "supported_min": "1.26"
+      },
+      "lockfile_install": "go mod verify && go build -mod=readonly ./...",
+      "audit_command": "govulncheck -json ./...",
+      "advisory_notes": [
+        "Use json.Decoder.DisallowUnknownFields(), net/netip private CIDR DialContext guards, and crypto/subtle.ConstantTimeCompare."
+      ]
+    },
+    "php": {
+      "runtime_baselines": {
+        "supported_min": "8.3"
+      },
+      "lockfile_install": "composer install --no-dev --no-interaction --prefer-dist",
+      "audit_command": "composer audit --format=json",
+      "advisory_notes": [
+        "In Laravel/Symfony, use $request->validated() instead of $request->all(), define explicit $fillable (never $guarded = []), avoid unserialize() on untrusted input, and use hash_equals()."
+      ]
+    },
+    "rust": {
+      "runtime_baselines": {
+        "supported_min_edition": "2021"
+      },
+      "lockfile_install": "cargo build --locked --release",
+      "audit_command": "cargo audit --json",
+      "advisory_notes": [
+        "Verify Cargo.lock is committed, avoid unsafe blocks on untrusted input parsers, and run cargo-audit / cargo-deny for RUSTSEC advisories."
+      ]
+    },
+    "java": {
+      "runtime_baselines": {
+        "supported_min_lts": "21"
+      },
+      "lockfile_install": "./gradlew check --no-daemon (with dependencyLocking { lockAllConfigurations() }; use --write-locks only for manual lock updates)",
+      "audit_command": "dependency-check --scan . --format JSON",
+      "advisory_notes": [
+        "Disable DTD/external entities on XMLInputFactory/DocumentBuilderFactory (XXE), avoid ObjectInputStream on untrusted bytes, and pin Jackson polymorphic types."
+      ]
+    }
+  }
+}

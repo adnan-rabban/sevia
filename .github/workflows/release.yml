@@ -1,0 +1,68 @@
+name: Release to npm & GitHub
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tagged commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "Error: tagged commit is not an ancestor of origin/main"
+            exit 1
+          }
+
+      - name: Verify tag matches package.json version
+        run: |
+          node -e '
+            const pkg = require("./package.json");
+            const tag = (process.env.GITHUB_REF_NAME || "").replace(/^v/, "");
+            if (pkg.version !== tag) {
+              console.error(`Version mismatch: tag=${tag} vs package.json=${pkg.version}`);
+              process.exit(1);
+            }
+            console.log(`Verified tag v${tag} matches package.json`);
+          '
+
+      - name: Validate skills, audit-guard, and package before publish
+        run: |
+          python3 tests/validate_skills.py
+          node cli/index.mjs self-test
+          node tests/smoke_cli.mjs
+          npm pack --dry-run
+
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Create GitHub Release
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

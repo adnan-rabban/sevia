@@ -1,0 +1,15 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "sevia",
+  "displayName": "Sevia",
+  "version": "1.0.0",
+  "description": "Web, mobile, and desktop security filter with evidence-based audits.",
+  "logo": "assets/sevia-icon.png",
+  "suggestedPrompts": [
+    "Audit this web/backend module using sevia in after mode",
+    "Review this API endpoint for BOLA, SSRF, and injection",
+    "Check this mobile or desktop app against sevia security rules"
+  ],
+  "author": "Adnan Rabbani",
+  "repository": "https://github.com/adnan-rabban/sevia"
+}
