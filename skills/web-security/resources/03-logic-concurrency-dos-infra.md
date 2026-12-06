@@ -43,12 +43,6 @@ This module deep-dives business logic resilience and server infrastructure acros
   - Terminate TLS and HTTP/2 at a hardened reverse proxy (Cloudflare, Envoy, Nginx) with strict `client_max_body_size` and header timeouts, use end-to-end HTTP/2 (or strictly reject ambiguous `Content-Length` + `Transfer-Encoding` requests and non-standard whitespace in header names), and never flush response headers before consuming or rejecting the incoming request body (`SEC-27`, `SEC-31`).
   - Keep runtimes patched to `baselines.json` (`SEC-12`).
 
-### Framework Production Misconfigurations: Spring & Django (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-15`)
-
-- **Tell:** Exposing Spring Boot Actuator endpoints (`management.endpoints.web.exposure.include=*` such as `/actuator/env`, `/actuator/heapdump`, `/actuator/mappings`) publicly, evaluating untrusted input in Spring Expression Language (`SpelExpressionParser`), or deploying Django with `DEBUG = True`, `ALLOWED_HOSTS = ["*"]`, or a hardcoded `SECRET_KEY`.
-- **Why:** Public Actuator endpoints leak environment secrets and memory dumps (`SEC-11`), untrusted SpEL evaluation yields RCE (`SEC-01`), Django `DEBUG = True` leaks settings and stack traces, and `ALLOWED_HOSTS = ["*"]` enables Host header poisoning (`SEC-15`).
-- **Fix:** Restrict Spring Actuator strictly to internal management ports/auth (`health` only if public) and use `SimpleEvaluationContext` (never parsing untrusted strings as SpEL); in Django enforce `DEBUG = False`, explicit `ALLOWED_HOSTS`, env-loaded `SECRET_KEY`, `SECURE_SSL_REDIRECT = True`, and `SESSION_COOKIE_SECURE = True` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-15`).
-
 ### Stack Trace Leakage & Unredacted PII / Credential Logs (`SEC-11`, `SEC-34`)
 
 - **Tell:** Returning `err.stack` / Python tracebacks / Laravel `APP_DEBUG=true` in production API responses, or logging raw `headers`, `body`, or exception strings containing `authorization`, `cookie`, `password`, `token`, or proxy credentials (`CVE-2026-123871`).

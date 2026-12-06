@@ -41,37 +41,9 @@ This module deep-dives untrusted input handling across boundaries in **Node.js, 
   1. Reject URLs containing control/NUL bytes (`/[\x00-\x1f\x7f]/`) or non-ASCII hostnames, and allow only `https:` (or `http:` when strictly required).
   2. Resolve DNS once and validate every resolved IP against private, loopback, link-local, multicast, CGNAT (`100.64.0.0/10`), IPv4-mapped IPv6 (`::ffff:127.0.0.1`), and reserved ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`):
      - **Node.js (`fetch` / `undici`):** Global `fetch()` ignores `https.Agent`. Pass a custom `undici.Agent({ connect: { lookup: ssrfSafeLookup } })` as `dispatcher` to `fetch()`, and isolate separate `undici.Agent` pools per mTLS/CA policy (`SEC-08`).
-     - **Python (never use `assert` for security controls, as `-O`/`PYTHONOPTIMIZE` strips it):** Resolve all addresses with `socket.getaddrinfo()`, unwrap IPv4-mapped IPv6 (`ipv4_mapped`), reject non-global/multicast IPs with an explicit `if ...: raise ValueError(...)`, and **connect directly to the pinned IP** using `httpx` with `Host` header, `extensions={"sni_hostname": host}`, and `follow_redirects=False` so DNS cannot rebind between check and connect:
-       ```python
-       import ipaddress, socket, httpx
-
-       def resolve_public_ips(host: str, port: int) -> list[str]:
-           infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-           safe: list[str] = []
-           for *_, sockaddr in infos:
-               ip = ipaddress.ip_address(sockaddr[0])
-               if getattr(ip, "ipv4_mapped", None):  # ::ffff:127.0.0.1 -> 127.0.0.1
-                   ip = ip.ipv4_mapped
-               if (not ip.is_global) or ip.is_multicast:
-                   raise ValueError(f"blocked non-public address: {ip}")
-               safe.append(str(ip))
-           if not safe:
-               raise ValueError("no address resolved")
-           return safe
-
-       def fetch_pinned_https(host: str, path: str, port: int = 443) -> httpx.Response:
-           pinned_ip = resolve_public_ips(host, port)[0]
-           ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
-           return httpx.get(
-               f"https://{ip_host}:{port}{path}",
-               headers={"Host": host},
-               extensions={"sni_hostname": host},
-               follow_redirects=False,
-               timeout=10.0,
-           )
-       ```
-     - **Go:** Validate `netip.Addr` (`addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()`) inside a custom `net.Dialer.Control` hook so redirects and DNS rebinding cannot bypass the check.
-     - **PHP:** Validate resolved IPv4/IPv6 explicitly (blocking CGNAT and `::ffff:` mapped addresses in addition to `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE`), pin via `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS`, and set `CURLOPT_FOLLOWLOCATION => false`.
+     - **Python:** Resolve all addresses with `socket.getaddrinfo()`, unwrap IPv4-mapped IPv6 (`ipv4_mapped`), reject non-global/multicast IPs with an explicit `if ...: raise ValueError(...)` (never `assert`), and connect directly to the pinned IP via `httpx` with `Host`, `extensions={"sni_hostname": host}`, and `follow_redirects=False` (full code pattern in `resources/stacks/python.md`).
+     - **Go:** Validate `netip.Addr.Unmap()` (blocking loopback, private, link-local, multicast, unspecified, and CGNAT) inside `net.Dialer.Control` with `CheckRedirect` disabled or re-validated (full `ssrfSafeClient()` pattern in `resources/stacks/go.md`).
+     - **PHP:** Validate resolved IPv4/IPv6 explicitly (blocking CGNAT and `::ffff:` mapped addresses in addition to `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE`), pin via `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS`, and set `CURLOPT_FOLLOWLOCATION => false` (full cURL/Guzzle IP-pinning pattern in `resources/stacks/php.md`).
   3. Disable automatic HTTP redirects (`redirect: 'manual'` / `follow_redirects=False`) or re-validate every redirect target URL/IP before following (`SEC-08`).
   4. **Never forward stored credentials to untrusted hosts:** Even when an outbound URL resolves to a legitimate public IP (passing private-CIDR SSRF checks), never attach stored server API keys, `Authorization` headers, or cookies to a caller-supplied URL, custom `base_url` (e.g., `/test-key` or connector test endpoints), or cross-origin redirect; only send a stored secret to its pinned, server-saved origin (`SEC-08`, `SEC-02`).
 

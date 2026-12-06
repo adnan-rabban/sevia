@@ -151,6 +151,11 @@ def check_resources_and_baselines() -> None:
         "05-supply-chain-cve-tdd-owasp2025.md",
         "06-frontend-client-web.md",
         "stacks/baas-nextjs-payments.md",
+        "stacks/rust.md",
+        "stacks/java.md",
+        "stacks/python.md",
+        "stacks/go.md",
+        "stacks/php.md",
     ]
     stale_refs = (
         "06-vibecoder",
@@ -226,6 +231,21 @@ def check_no_hardcoded_versions() -> None:
                 err(f"{rel}: hardcoded baseline version {v} (reference baselines.json instead)")
 
 
+def check_budgets_and_stoplines() -> None:
+    size_caps = {
+        "skills/web-security/SKILL.md": 20 * 1024,
+        "skills/mobile-security/SKILL.md": 12 * 1024,
+        "skills/desktop-security/SKILL.md": 12 * 1024,
+    }
+    for rel, max_bytes in size_caps.items():
+        full = os.path.join(ROOT, rel)
+        if not os.path.exists(full):
+            continue
+        actual = os.path.getsize(full)
+        if actual > max_bytes:
+            err(f"{rel}: size {actual / 1024:.2f} KB exceeds {max_bytes // 1024} KB budget cap (AGENTS.md)")
+
+
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
     mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
@@ -238,6 +258,7 @@ def main() -> int:
 
     check_resources_and_baselines()
     check_no_hardcoded_versions()
+    check_budgets_and_stoplines()
     check_version_sync()
 
     if ERRORS:
@@ -248,7 +269,7 @@ def main() -> int:
 
     print(
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16), 9 deep-dive resources, baselines.json, and 12 plugin manifests validated."
+        "desktop: DSK-01..16), 14 deep-dive resources, baselines.json, and 12 plugin manifests validated."
     )
     return 0
 

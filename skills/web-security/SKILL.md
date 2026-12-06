@@ -25,6 +25,11 @@ Inspect project manifests and configs (`package.json`, `pyproject.toml`, `go.mod
 | `resources/06-frontend-client-web.md` | **ONLY** when browser UI code (`frontend_web`: React, Vue, Svelte, Next.js UI, HTML/JS) is in scope (`WEB-01` to `WEB-07`) |
 | **Conditional Stack & Language Packs** | *(Load **ONLY** when the stack's manifest/files are detected)* |
 | `resources/stacks/baas-nextjs-payments.md` | Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) |
+| `resources/stacks/rust.md` | Rust backend code (`Cargo.toml` / `.rs`: Axum, Actix-web, SQLx, Diesel, Reqwest) |
+| `resources/stacks/java.md` | Java backend code (`pom.xml` / `build.gradle*` / `.java`: Spring Boot, Spring Security, JPA/Hibernate, Jackson, Tomcat) |
+| `resources/stacks/python.md` | Python backend code (`pyproject.toml` / `requirements*.txt` / `.py`: FastAPI, Starlette, Django, Flask/Werkzeug, SQLAlchemy, `httpx`) |
+| `resources/stacks/go.md` | Go backend code (`go.mod` / `.go`: `net/http`, Gin, Echo, Chi, Fiber, GORM) |
+| `resources/stacks/php.md` | PHP backend code (`composer.json` / `.php` / `.twig`: Laravel, Livewire, Symfony, Twig, Guzzle) |
 
 ## Modes & Threat Surface
 

@@ -1,0 +1,93 @@
+# web-security-python-backend
+
+> Backend Security: Rules for AI Coding Agents. Conditional Python Backend Module (`FastAPI`, `Starlette`, `Django`, `Flask/Werkzeug`, `SQLAlchemy`, `httpx`, `PyTorch`)
+> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+
+**Activation Condition:** Load this module **only** when the project contains Python backend code (`pyproject.toml`, `requirements*.txt`, `.py` using FastAPI, Starlette, Django, Flask, SQLAlchemy, or `httpx`). All exact minimum patched runtime/PyPI versions and advisories live exclusively in `baselines.json` (`ecosystems.python.runtime_baselines`, `ecosystems.python.packages`, and `ecosystems.python.advisories`).
+
+## Patterns
+
+### `assert` Stripped in Optimized Production Runs (`SEC-03`, `SEC-08`, `SEC-34`)
+
+- **Tell:** Enforcing authorization, ownership, input bounds, or SSRF IP checks with `assert user.is_admin` or `assert ip.is_global`.
+- **Why:** Running Python with `-O` or `PYTHONOPTIMIZE=1` silently compiles away every `assert` statement, turning security checks into no-ops (`SEC-34`).
+- **Fix:** Always enforce security invariants with explicit `if ...: raise PermissionError(...)` / `HTTPException(status_code=403)` checks (`SEC-03`, `SEC-34`).
+
+### `tarfile` / `zipfile` Zip Slip & `CVE-2025-4517` (`SEC-09`, `SEC-12`)
+
+- **Tell:** Extracting untrusted archives via `tar.extractall(dest)` without `filter="data"`, running unpatched Python runtimes below `ecosystems.python.runtime_baselines` in `baselines.json`, or extracting `zipfile.ZipFile` members without verifying resolved destination paths.
+- **Why:** Unfiltered extraction writes arbitrary files via `../` or symlinks, and unpatched Python runtimes suffer **CVE-2025-4517** (CVSS 9.4) where paths exceeding `PATH_MAX` bypass `filter="data"` `os.path.realpath()` checks (`SEC-09`, `SEC-12`).
+- **Fix:** Meet `ecosystems.python.runtime_baselines` in `baselines.json`, pass `tar.extractall(dest, filter="data")` with explicit path-length/member caps, reject symlinks/hardlinks, and verify `Path(dest, member).resolve().is_relative_to(Path(dest).resolve())` for ZIP archives (`SEC-09`, `SEC-12`).
+
+### Unsafe Deserialization: `pickle`, `yaml.load()` & `torch.load()` (`SEC-01`, `SEC-04`)
+
+- **Tell:** Deserializing untrusted HTTP, cache, or queue payloads with `pickle.loads()`, `shelve`, `marshal`, `yaml.load(data)` without `SafeLoader`, or loading untrusted ML checkpoints via `torch.load(path)` without `weights_only=True`.
+- **Why:** Python `pickle` (also used internally by `torch.load()` when `weights_only=False`) executes arbitrary `__reduce__` callables during deserialization, giving immediate RCE (`SEC-01`, `SEC-04`).
+- **Fix:** Use JSON or `safetensors` for untrusted data/weights; always call `yaml.safe_load()`, `defusedxml` for XML, and `torch.load(path, map_location="cpu", weights_only=True)` when loading PyTorch weights (`SEC-01`, `SEC-04`).
+
+### IP-Pinned Outbound `httpx` / `urllib3` SSRF & Credential Forwarding (`SEC-08`, `SEC-12`)
+
+- **Tell:** Calling `httpx.get(url)` / `requests.get(url)` with `verify=False`, default redirect following, check-then-fetch DNS rebinding gaps, forwarding stored API keys to a caller-supplied `base_url`, or running `urllib3` below `baselines.json`.
+- **Why:** DNS can rebind between validation and connect, redirects pivot to `169.254.169.254` / `127.0.0.1`, forwarding stored secrets leaks keys even over public hosts, and unpatched `urllib3` leaks sensitive headers cross-origin via `ProxyManager` (`CVE-2026-44431`) (`SEC-08`, `SEC-12`).
+- **Fix:** Resolve all addresses with `socket.getaddrinfo()`, unwrap IPv4-mapped IPv6 (`ipv4_mapped`), reject non-global/multicast IPs explicitly (never via `assert`), connect directly to the pinned IP with `extensions={"sni_hostname": host}` and `follow_redirects=False`, never attach stored server credentials to caller-supplied origins, and keep `urllib3` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
+  ```python
+  import ipaddress, socket, httpx
+
+  def resolve_public_ips(host: str, port: int) -> list[str]:
+      infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+      safe: list[str] = []
+      for *_, sockaddr in infos:
+          ip = ipaddress.ip_address(sockaddr[0])
+          if getattr(ip, "ipv4_mapped", None):  # ::ffff:127.0.0.1 -> 127.0.0.1
+              ip = ip.ipv4_mapped
+          if (not ip.is_global) or ip.is_multicast:
+              raise ValueError(f"blocked non-public address: {ip}")
+          safe.append(str(ip))
+      if not safe:
+          raise ValueError("no address resolved")
+      return safe
+
+  def fetch_pinned_https(host: str, path: str, port: int = 443) -> httpx.Response:
+      pinned_ip = resolve_public_ips(host, port)[0]
+      ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+      return httpx.get(
+          f"https://{ip_host}:{port}{path}",
+          headers={"Host": host},
+          extensions={"sni_hostname": host},
+          follow_redirects=False,
+          timeout=10.0,
+      )
+  ```
+
+### Django Production Hardening, `RawSQL`/`extra()` & `mark_safe()` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-15`, `WEB-01`)
+
+- **Tell:** Deploying Django with `DEBUG = True`, `ALLOWED_HOSTS = ["*"]`, a hardcoded `SECRET_KEY`, string-interpolated `RawSQL(...)` / `.extra(where=...)`, `mark_safe(user_input)`, or Django versions below `baselines.json`.
+- **Why:** `DEBUG = True` leaks settings and tracebacks (`SEC-11`), `ALLOWED_HOSTS = ["*"]` allows Host header poisoning (`SEC-15`), interpolated `RawSQL`/`extra()` causes SQLi (`SEC-01`), `mark_safe()` disables template autoescaping (`WEB-01`), and unpatched Django suffers `RasterField` file-write and `truncatechars_html` XSS CVEs (`SEC-12`).
+- **Fix:** Enforce `DEBUG = False`, explicit `ALLOWED_HOSTS`, env-loaded `SECRET_KEY`, `SECURE_SSL_REDIRECT = True`, `SESSION_COOKIE_SECURE = True`, pass user values only via `params` tuples (never string interpolation in `RawSQL`/`.extra()`), avoid `mark_safe()` on untrusted strings, and keep `Django` >= `baselines.json` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-12`, `SEC-15`).
+
+### FastAPI / Starlette Middleware, `Depends()` & Request Limits (`SEC-03`, `SEC-04`, `SEC-11`, `SEC-15`, `SEC-27`)
+
+- **Tell:** Mounting `TrustedHostMiddleware` with default `allowed_hosts=["*"]`, combining `CORSMiddleware(allow_origins=["*"], allow_credentials=True)`, returning raw SQLAlchemy models without `response_model`, skipping ownership checks inside `Depends(...)` / DAL queries, or running unpatched `starlette`, `python-multipart`, or `Werkzeug` below `baselines.json`.
+- **Why:** Wildcard `allowed_hosts` allows Host header injection (`SEC-15`), unframed ORM objects leak password hashes (`SEC-11`), and unpatched Starlette/Werkzeug/python-multipart versions expose form-limit DoS (`CVE-2026-54283`), Windows UNC `StaticFiles` SSRF (`CVE-2026-48818`), and Windows device-name DoS in `safe_join()` (`CVE-2026-102598`) (`SEC-12`, `SEC-27`).
+- **Fix:** Configure `TrustedHostMiddleware(allowed_hosts=["api.example.com"])`, parse bodies with Pydantic v2 `ConfigDict(extra="forbid")`, serialize responses via explicit `response_model`, enforce auth + owner predicates in `Depends(...)` and queries, and keep `starlette`, `python-multipart`, and `Werkzeug` >= `baselines.json` (`SEC-03`, `SEC-04`, `SEC-11`, `SEC-12`, `SEC-15`, `SEC-27`).
+
+### Jinja2 SSTI, `Markup()` & `SandboxedEnvironment` Breakout (`SEC-01`, `SEC-12`, `WEB-01`)
+
+- **Tell:** Building templates from untrusted input (`jinja2.Template(user_input)`), wrapping untrusted strings with `markupsafe.Markup(user_input)`, or running `SandboxedEnvironment` on `Jinja2` below `baselines.json`.
+- **Why:** Direct template compilation yields immediate RCE (`SEC-01`), `Markup()` bypasses HTML escaping (`WEB-01`), and unpatched Jinja2 permits sandbox breakout via the `|attr` filter (`CVE-2025-27516`, CVSS 8.8) (`SEC-12`).
+- **Fix:** Load templates strictly from static files with `autoescape=True`, pass untrusted values only as template context variables, and keep `Jinja2` >= `baselines.json` (`SEC-01`, `SEC-12`, `WEB-01`).
+
+### PyPI Supply Chain, `.pth` Persistence & Auth/Image Packages (`SEC-12`, `SEC-32`)
+
+- **Tell:** Installing unpinned PyPI dependencies in CI without hashes/lockfiles, ignoring unexpected `.pth` files in `site-packages`, or running `Authlib` / `Pillow` below `baselines.json`.
+- **Why:** Compromised PyPI packages plant `.pth` files that auto-execute on every Python startup without an explicit `import`, while unpatched `Authlib` (`CVE-2026-27962` JWK header injection) and `Pillow` (`CVE-2026-42310`/`112900` parser DoS/heap flaws) compromise authentication and image pipelines (`SEC-06`, `SEC-09`, `SEC-12`).
+- **Fix:** Install deterministically with `uv sync --locked --no-dev` or `pip install --require-hashes -r requirements.txt`, run `pip-audit --format json`, and keep `Authlib` and `Pillow` >= `baselines.json` (`SEC-12`, `SEC-32`).
+
+## Python Backend Security Checklist
+
+- [ ] Zero `assert` statements used for authorization, ownership, or SSRF guards (`SEC-34`).
+- [ ] `tarfile.extractall()` uses `filter="data"` on a patched Python runtime (`>= baselines.json`) and `zipfile` validates canonical destination prefixes (`SEC-09`, `SEC-12`).
+- [ ] No `pickle.loads()`, `yaml.load()`, or `torch.load(..., weights_only=False)` on untrusted inputs (`SEC-01`, `SEC-04`).
+- [ ] Outbound `httpx`/`requests` pins resolved public IPs (`sni_hostname`, `follow_redirects=False`, strict TLS) and never forwards stored secrets to caller-supplied `base_url`s (`SEC-08`).
+- [ ] Django enforces `DEBUG = False`, explicit `ALLOWED_HOSTS`, parameterized `RawSQL`, and no untrusted `mark_safe()`; FastAPI enforces `TrustedHostMiddleware`, Pydantic `extra="forbid"`, and `response_model` (`SEC-01`, `SEC-04`, `SEC-11`, `SEC-15`).
+- [ ] Templates load from static files with `autoescape=True` and no untrusted `Markup()`; `pip-audit` passes and PyPI packages meet `ecosystems.python.packages` in `baselines.json` (`SEC-01`, `SEC-12`, `SEC-32`).
