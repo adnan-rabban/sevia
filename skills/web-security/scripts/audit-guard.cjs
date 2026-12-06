@@ -30,6 +30,8 @@ const IGNORE_DIRS = new Set([
   'target',
 ]);
 
+const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.(?:agents|claude|cursor|gemini|devin|kiro|qoder|windsurf|github)\/skills(?:\/|$)/i;
+
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB guard for minified/dump files
 
 const CODE_EXTS = new Set([
@@ -44,6 +46,7 @@ const CODE_EXTS = new Set([
   '.py',
   '.go',
   '.php',
+  '.twig',
   '.rs',
   '.java',
   '.sql',
@@ -57,11 +60,11 @@ const ENTRY_POINT_PATTERNS = [
   { type: 'nextjs_use_cache', regex: /['"]use cache['"]/ },
   {
     type: 'http_route_handler',
-    regex: /(?:\bexport\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\b|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"])/,
+    regex: /(?:\bexport\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\b|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"])/,
   },
   {
     type: 'webhook_or_payment',
-    regex: /\b(?:webhook|stripe|midtrans|xendit|constructEvent|timingSafeEqual|compare_digest|ConstantTimeCompare|hash_equals)\b/i,
+    regex: /\b(?:webhook|stripe|midtrans|xendit|constructEvent|timingSafeEqual|compare_digest|ConstantTimeCompare|hash_equals|ct_eq)\b/i,
   },
   {
     type: 'concurrency_or_payment',
@@ -69,7 +72,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'auth_or_session',
-    regex: /(?:\b(?:getSession|getUser|verifyIdToken|jwt\.(?:verify|decode|sign)|Authorization|express-session|next-auth|getServerSession|clerkMiddleware)\b|\bAuth::|\bDepends\s*\()/,
+    regex: /(?:\b(?:getSession|getUser|verifyIdToken|jwt\.(?:verify|decode|sign|Parse|ParseWithClaims)|jsonwebtoken::|Authorization|express-session|next-auth|getServerSession|clerkMiddleware|SecurityFilterChain|authorizeHttpRequests|NewCrossOriginProtection|AddInsecureBypassPattern)\b|\b(?:Auth|Gate)::|\$this->authorize\s*\(|#\[IsGranted\b|\bDepends\s*\(|@PreAuthorize\b)/,
   },
   {
     type: 'database_migration_or_rls',
@@ -85,13 +88,312 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'file_upload_or_ssrf',
-    regex: /\b(?:multer|formidable|busboy|UploadFile|FormFile|undici|axios\.|httpx\.|requests\.(?:get|post|request)|urllib\.request|aiohttp|http\.Get|file_get_contents|curl_exec)\b|\b(?:sharp|fetch|got|ky)\s*\(/,
+    regex: /\b(?:multer|formidable|busboy|UploadFile|FormFile|undici|axios\.|httpx\.|requests\.(?:get|post|request)|urllib\.request|urllib3\.|aiohttp|http\.(?:Get|Post|Head|DefaultClient)|InsecureSkipVerify|file_get_contents|curl_exec|CURLOPT_SSL_VERIFYPEER|reqwest::|danger_accept_invalid_certs|danger_accept_invalid_hostnames|RestTemplate|RestClient|WebClient|X509TrustManager)\b|\bHttp::(?:get|post|put|patch|delete|withOptions|withoutVerifying)\b|['"]verify['"]\s*=>\s*false\b|\b(?:sharp|fetch|got|ky)\s*\(|\bverify\s*=\s*False\b/,
   },
   {
     type: 'injection_or_deserialization_sink',
-    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML)\b|\$queryRawUnsafe\b|\b(?:pickle\.loads|yaml\.load|unserialize)\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"])/,
+    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open)\b|\bexec\.Command(?:Context)?\b|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"])/,
   },
 ];
+
+const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
+const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
+const DOCKER_COMPOSE_RE = /^docker-compose.*\.ya?ml$|^compose.*\.ya?ml$/i;
+const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.go$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php)$)/;
+const RED_FLAGS_NOTE =
+  'Heuristic single-line pattern leads only (test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST.';
+
+const RED_FLAG_RULES = [
+  {
+    id: 'tls_reject_unauthorized_false',
+    rule: 'SEC-08',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext, base) => JS_TS_EXTS.has(ext) || (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
+    regex: /\brejectUnauthorized\s*:\s*false\b|\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0\b/,
+    message: 'TLS certificate verification disabled in Node.js',
+  },
+  {
+    id: 'tls_python_verify_false',
+    rule: 'SEC-08',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\bverify\s*=\s*False\b/,
+    message: 'TLS certificate verification disabled (verify=False)',
+  },
+  {
+    id: 'tls_go_insecure_skip_verify',
+    rule: 'SEC-08',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.go',
+    regex: /\bInsecureSkipVerify\s*:\s*true\b/,
+    message: 'TLS certificate verification disabled (InsecureSkipVerify: true)',
+  },
+  {
+    id: 'tls_rust_danger_accept_invalid',
+    rule: 'SEC-08',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\bdanger_accept_invalid_(?:certs|hostnames)\s*\(\s*true\s*\)/,
+    message: 'TLS certificate/hostname verification disabled in Rust HTTP client',
+  },
+  {
+    id: 'tls_php_verify_disabled',
+    rule: 'SEC-08',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.php',
+    regex: /\bHttp::withoutVerifying\s*\(|\bCURLOPT_SSL_VERIFYPEER\s*(?:=>|,)\s*(?:false|0)\b|['"]verify['"]\s*=>\s*false\b/,
+    message: 'TLS certificate verification disabled in PHP HTTP client',
+  },
+  {
+    id: 'py_pickle_loads',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\bpickle\.loads?\s*\(/,
+    message: 'Unsafe Python pickle deserialization',
+  },
+  {
+    id: 'py_yaml_unsafe_load',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\byaml\.load\s*\((?![^)]*SafeLoader)/,
+    message: 'yaml.load() called without SafeLoader (use yaml.safe_load())',
+  },
+  {
+    id: 'py_torch_load_unrestricted',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\btorch\.load\s*\((?![^)]*weights_only\s*=\s*True)/,
+    message: 'torch.load() called without weights_only=True (pickle RCE risk)',
+  },
+  {
+    id: 'py_subprocess_shell_true',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\bsubprocess\.(?:run|Popen|call|check_output|check_call)\s*\([^)]*\bshell\s*=\s*True\b/,
+    message: 'Python subprocess invoked with shell=True',
+  },
+  {
+    id: 'java_jackson_default_typing',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.java',
+    regex: /\benableDefaultTyping\s*\(/,
+    message: 'Jackson enableDefaultTyping() enables polymorphic deserialization RCE',
+  },
+  {
+    id: 'java_object_input_stream',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.java',
+    regex: /\bnew\s+ObjectInputStream\s*\(/,
+    message: 'Raw Java ObjectInputStream deserialization',
+  },
+  {
+    id: 'prisma_raw_unsafe',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    regex: /\$(?:query|execute)RawUnsafe\s*\(/,
+    message: 'Prisma unsafe raw SQL helper ($queryRawUnsafe/$executeRawUnsafe)',
+  },
+  {
+    id: 'php_unsafe_unserialize',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.php',
+    regex: /\bunserialize\s*\((?![^)]*allowed_classes['"]?\s*=>\s*false)/,
+    message: 'PHP unserialize() without allowed_classes => false',
+  },
+  {
+    id: 'php_symfony_shell_commandline',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.php',
+    regex: /\bProcess::fromShellCommandline\s*\(/,
+    message: 'Symfony Process::fromShellCommandline() invokes a shell',
+  },
+  {
+    id: 'go_exec_shell_invocation',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.go',
+    regex: /\bexec\.Command(?:Context)?\s*\([^)]*["'`](?:sh|bash|cmd(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|\/[cC])["'`]/,
+    message: 'Go exec.Command invokes a shell interpreter',
+  },
+  {
+    id: 'js_fallback_secret',
+    rule: 'SEC-02',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    regex: /\b(?:JWT_SECRET|SESSION_SECRET|AUTH_SECRET|SECRET_KEY|API_SECRET|APP_KEY)\b[^\n]{0,30}(?:\|\||\?\?)\s*['"][^'"]{3,}['"]/,
+    message: 'Hardcoded fallback secret literal',
+  },
+  {
+    id: 'py_fallback_secret',
+    rule: 'SEC-02',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /os\.environ\.get\(\s*['"](?:SECRET_KEY|JWT_SECRET|SESSION_SECRET|API_SECRET)['"]\s*,\s*['"][^'"]{3,}['"]\s*\)/,
+    message: 'Hardcoded fallback secret in os.environ.get()',
+  },
+  {
+    id: 'laravel_unguarded_model',
+    rule: 'SEC-04',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.php',
+    regex: /\$guarded\s*=\s*\[\s*\]/,
+    message: 'Eloquent mass-assignment guard disabled ($guarded = [])',
+  },
+  {
+    id: 'jwt_alg_none',
+    rule: 'SEC-06',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => CODE_EXTS.has(ext),
+    regex: /\balgorithms?\s*[:=]\s*\[[^\]]*['"]none['"]/i,
+    message: 'JWT verification permits alg="none"',
+  },
+  {
+    id: 'nextjs_dangerously_allow_svg',
+    rule: 'SEC-09',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext, base) => base.startsWith('next.config.') || JS_TS_EXTS.has(ext),
+    regex: /\bdangerouslyAllowSVG\s*:\s*true\b/,
+    message: 'Next.js Image Optimizer dangerouslyAllowSVG enabled',
+  },
+  {
+    id: 'py_archive_extractall_unfiltered',
+    rule: 'SEC-09',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\.extractall\s*\((?![^)]*\bfilter\s*=)/,
+    message: 'Unfiltered Python archive extractall() (Zip Slip / CVE-2025-4517 risk)',
+  },
+  {
+    id: 'django_debug_true',
+    rule: 'SEC-11',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /^\s*DEBUG\s*=\s*True\b/,
+    message: 'Django DEBUG = True enabled',
+  },
+  {
+    id: 'env_app_debug_true',
+    rule: 'SEC-11',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base) => base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base),
+    regex: /^\s*APP_DEBUG\s*=\s*true\b/i,
+    message: 'APP_DEBUG=true leaks stack traces and secrets in production',
+  },
+  {
+    id: 'cors_wildcard_with_credentials',
+    rule: 'SEC-15',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.py',
+    regex: /(?:origin\s*:\s*['"]\*['"][^\n]*credentials\s*:\s*true|credentials\s*:\s*true[^\n]*origin\s*:\s*['"]\*['"]|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][^\n]*allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[^\n]*allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
+    message: 'Wildcard CORS origin combined with credentials=true',
+  },
+  {
+    id: 'django_wildcard_allowed_hosts',
+    rule: 'SEC-15',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /\bALLOWED_HOSTS\s*=\s*\[\s*['"]\*['"]\s*\]/,
+    message: 'Django ALLOWED_HOSTS wildcard permits Host header poisoning',
+  },
+  {
+    id: 'laravel_wildcard_trust_proxies',
+    rule: 'SEC-15',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.php',
+    regex: /\btrustProxies\s*\([^)]*['"]\*['"]/,
+    message: 'Laravel trustProxies("*") trusts spoofable forwarding headers',
+  },
+  {
+    id: 'docker_privileged_container',
+    rule: 'SEC-31',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base) => DOCKER_COMPOSE_RE.test(base),
+    regex: /^\s*privileged\s*:\s*true\b/,
+    message: 'Docker container runs in privileged mode',
+  },
+  {
+    id: 'docker_exposed_db_port',
+    rule: 'SEC-31',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base) => DOCKER_COMPOSE_RE.test(base),
+    regex: /^\s*-\s*['"]?(?:0\.0\.0\.0:)?(?:5432:5432|6379:6379|27017:27017|3306:3306)['"]?\s*$/,
+    message: 'Database/cache port bound to 0.0.0.0 (bind to 127.0.0.1 instead)',
+  },
+  {
+    id: 'gha_pull_request_target',
+    rule: 'SEC-32',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, _base, posixRel) => GITHUB_WORKFLOW_RE.test(posixRel),
+    regex: /\bpull_request_target\b/,
+    message: 'GitHub Actions pull_request_target trigger requires strict untrusted-PR isolation',
+  },
+  {
+    id: 'firebase_open_rules',
+    rule: 'SEC-36',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rules',
+    regex: /\ballow\s+(?:read|write|get|list|create|update|delete)(?:\s*,\s*(?:read|write|get|list|create|update|delete))*\s*:\s*if\s+true\b/,
+    message: 'Firebase rules allow unrestricted public access (if true)',
+  },
+  {
+    id: 'supabase_grant_all_anon',
+    rule: 'SEC-36',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.sql',
+    regex: /\bGRANT\s+ALL\b[^\n]*\bTO\s+anon\b/i,
+    message: 'Over-broad GRANT ALL ... TO anon privilege on database object',
+  },
+  {
+    id: 'react_unsanitized_dangerous_html',
+    rule: 'WEB-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    regex: /dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:(?![^}]*(?:DOMPurify|sanitize))/,
+    message: 'dangerouslySetInnerHTML used without visible sanitization',
+  },
+];
+
+function isCommentLine(lineText, ext, base = '') {
+  const trimmed = lineText.trim();
+  if (!trimmed) return true;
+  if (base.startsWith('.env') || ext === '.py' || ext === '.yml' || ext === '.yaml' || ext === '') {
+    return trimmed.startsWith('#');
+  }
+  if (ext === '.sql') {
+    return trimmed.startsWith('--') || trimmed.startsWith('/*');
+  }
+  if (ext === '.php') {
+    if (trimmed.startsWith('#[')) return false; // PHP 8 attribute
+    return trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('/*') || /^\*(?:\s|$)/.test(trimmed);
+  }
+  if (ext === '.vue' || ext === '.svelte' || ext === '.twig') {
+    return trimmed.startsWith('<!--') || trimmed.startsWith('{#');
+  }
+  return trimmed.startsWith('//') || trimmed.startsWith('/*') || /^\*(?:\s|$)/.test(trimmed);
+}
+
+function isTestOrFixturePath(posixRel, base) {
+  return TEST_DIR_RE.test(posixRel) || TEST_FILE_RE.test(base);
+}
+
+function isRedFlagCandidateFile(ext, base, posixRel) {
+  return (
+    CODE_EXTS.has(ext) ||
+    base.startsWith('.env') ||
+    DOCKER_COMPOSE_RE.test(base) ||
+    GITHUB_WORKFLOW_RE.test(posixRel)
+  );
+}
 
 function toPosixPath(p) {
   return p.split(path.sep).join('/');
@@ -101,7 +403,7 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function walkFiles(dir, results = []) {
+function walkFiles(dir, results = [], rootDir = dir) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -112,7 +414,9 @@ function walkFiles(dir, results = []) {
     if (IGNORE_DIRS.has(entry.name)) continue;
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walkFiles(fullPath, results);
+      const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+      if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
+      walkFiles(fullPath, results, rootDir);
     } else if (entry.isFile()) {
       results.push(fullPath);
     }
@@ -233,11 +537,15 @@ function isManifestOrInfra(base, posixRelPath) {
 
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
+  const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
+  const includeTests = Boolean(options.includeTests);
   const resolvedRoot = path.resolve(targetDir || '.');
   const allFiles = walkFiles(resolvedRoot);
   const fileCache = new Map();
   const stacks = detectStacks(allFiles, fileCache);
   const entryPoints = [];
+  const redFlags = [];
+  let skippedTestFiles = 0;
 
   for (const filePath of allFiles) {
     const ext = path.extname(filePath);
@@ -248,28 +556,55 @@ function buildInventory(targetDir = '.', options = {}) {
     if (isManifestOrInfra(base, posixRel)) {
       const cat = GITHUB_WORKFLOW_RE.test(posixRel) ? 'ci_workflow' : 'infra_or_manifest';
       entryPoints.push({ file: posixRel, line: 1, categories: [cat] });
-      if (!CODE_EXTS.has(ext)) continue;
     }
 
-    if (!CODE_EXTS.has(ext)) continue;
+    const scanCode = CODE_EXTS.has(ext);
+    let applicableRedFlags = [];
+    if (isRedFlagCandidateFile(ext, base, posixRel)) {
+      if (!includeTests && isTestOrFixturePath(posixRel, base)) {
+        skippedTestFiles++;
+      } else {
+        applicableRedFlags = RED_FLAG_RULES.filter((r) => r.matchFile(ext, base, posixRel));
+      }
+    }
+
+    if (!scanCode && applicableRedFlags.length === 0) continue;
 
     const content = fileCache.get(filePath) ?? safeReadText(filePath);
     if (!content) continue;
 
     const lines = content.split(/\r?\n/);
     lines.forEach((lineText, idx) => {
-      const matched = [];
-      for (const pat of ENTRY_POINT_PATTERNS) {
-        if (pat.regex.test(lineText)) {
-          matched.push(pat.type);
+      if (scanCode) {
+        const matched = [];
+        for (const pat of ENTRY_POINT_PATTERNS) {
+          if (pat.regex.test(lineText)) {
+            matched.push(pat.type);
+          }
+        }
+        if (matched.length > 0) {
+          entryPoints.push({
+            file: posixRel,
+            line: idx + 1,
+            categories: matched,
+          });
         }
       }
-      if (matched.length > 0) {
-        entryPoints.push({
-          file: posixRel,
-          line: idx + 1,
-          categories: matched,
-        });
+
+      if (applicableRedFlags.length > 0 && !isCommentLine(lineText, ext, base)) {
+        for (const rf of applicableRedFlags) {
+          if (rf.regex.test(lineText)) {
+            redFlags.push({
+              id: rf.id,
+              rule: rf.rule,
+              signal: rf.signal,
+              requires_falsification: true,
+              file: posixRel,
+              line: idx + 1,
+              message: rf.message,
+            });
+          }
+        }
       }
     });
   }
@@ -280,8 +615,15 @@ function buildInventory(targetDir = '.', options = {}) {
       summaryByCategory[cat] = (summaryByCategory[cat] || 0) + 1;
     }
   }
+  const redFlagsByRule = {};
+  for (const rf of redFlags) {
+    redFlagsByRule[rf.rule] = (redFlagsByRule[rf.rule] || 0) + 1;
+  }
+
   const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
   const returned = truncated ? entryPoints.slice(0, maxEntries) : entryPoints;
+  const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
+  const returnedRedFlags = redFlagsTruncated ? redFlags.slice(0, maxRedFlags) : redFlags;
 
   return {
     target: resolvedRoot,
@@ -295,6 +637,35 @@ function buildInventory(targetDir = '.', options = {}) {
     truncated,
     summary_by_category: summaryByCategory,
     entry_points: returned,
+    red_flags_note: RED_FLAGS_NOTE,
+    red_flags_include_tests: includeTests,
+    red_flags_skipped_test_files: skippedTestFiles,
+    total_red_flags: redFlags.length,
+    returned_red_flags: returnedRedFlags.length,
+    red_flags_truncated: redFlagsTruncated,
+    red_flags_by_rule: redFlagsByRule,
+    red_flags: returnedRedFlags,
+  };
+}
+
+function scanRedFlags(targetDir = '.', options = {}) {
+  const inv = buildInventory(targetDir, {
+    maxEntries: 0,
+    maxRedFlags: options.maxRedFlags ?? 100,
+    includeTests: Boolean(options.includeTests),
+  });
+  return {
+    target: inv.target,
+    detected_stacks: inv.detected_stacks,
+    total_files_scanned: inv.total_files_scanned,
+    red_flags_note: inv.red_flags_note,
+    include_tests: inv.red_flags_include_tests,
+    skipped_test_files: inv.red_flags_skipped_test_files,
+    total_red_flags: inv.total_red_flags,
+    returned_red_flags: inv.returned_red_flags,
+    truncated: inv.red_flags_truncated,
+    red_flags_by_rule: inv.red_flags_by_rule,
+    red_flags: inv.red_flags,
   };
 }
 
@@ -549,20 +920,25 @@ function runSelfTest() {
   // Multi-language, monorepo, CI, Firebase, Vue, Svelte, NestJS, Go, PHP inventory test
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-guard-test-'));
   let inv;
+  let invWithTests;
   try {
     const fixtures = {
       '.github/workflows/deploy.yml': 'on: pull_request_target\njobs: {}\n',
       'apps/web/next.config.mjs': 'export default { images: { dangerouslyAllowSVG: true } };\n',
       'apps/nest/users.controller.ts': '@Controller("users")\n@Post()\nasync create() { return prisma.$queryRawUnsafe(q); }\n',
-      'apps/go/main.go': 'r.POST("/orders", handler)\n',
+      'apps/go/main.go': 'import "text/template"\nr.POST("/orders", handler)\n_, _ = jwt.ParseWithClaims(tok, claims, keyFn)\n_ = &tls.Config{InsecureSkipVerify: true}\n_ = exec.Command("sh", "-c", cmd)\n_ = db.Raw(q)\n',
       'apps/gochi/main.go': 'r := chi.NewRouter()\nr.Get("/orders/{id}", getOrder)\nr.Post("/orders", createOrder)\n',
-      'apps/java/UserController.java': '@RestController\npublic class UserController {\n  @GetMapping("/users/{id}") public User get() { return null; }\n}\n',
-      'apps/rust/main.rs': '#[get("/orders/{id}")]\nasync fn get_order() {}\nfn app() { Router::new().route("/pay", post(pay)); }\n',
-      'apps/api/main.py': '@app.post("/pay")\ndef pay():\n    yaml.load("raw")\n',
-      'apps/php/routes.php': 'Route::post("/charge", fn() => unserialize($x));\n',
+      'apps/java/UserController.java': '@RestController\npublic class UserController {\n  @GetMapping("/users/{id}") @PreAuthorize("hasRole(\'USER\')") public User get() { new SpelExpressionParser(); new RestTemplate(); return null; }\n}\n',
+      'apps/rust/main.rs': '#[get("/orders/{id}")]\nasync fn get_order() { let _ = reqwest::get("https://x"); let _ = sqlx::raw_sql("SELECT 1"); }\nfn app() { Router::new().route("/pay", post(pay)); }\n',
+      'apps/api/main.py': '@app.post("/pay")\ndef pay():\n    yaml.load("raw")\n    torch.load("m.pt")\n    httpx.get("https://x", verify=False)\n',
+      'apps/php/routes.php': 'Route::post("/charge", fn() => unserialize($x));\n#[Route("/posts/{id}")]\n#[IsGranted("edit", "post")]\nHttp::withoutVerifying()->get($url);\n',
+      'apps/php/view.twig': '<div>{{ bio | raw }}</div>\n',
       'apps/svelte/Page.svelte': '<div>{@html userHtml}</div>\n',
       'apps/vue/App.vue': '<div v-html="raw"></div>\n',
       'firestore.rules': 'match /users/{uid} { allow read, write: if true; }\n',
+      'tests/auth.test.ts': 'const a = { rejectUnauthorized: false };\n',
+      'apps/py/test_client.py': 'httpx.get("https://x", verify=False)\n',
+      'apps/go/client_test.go': '_ = &tls.Config{InsecureSkipVerify: true}\n',
     };
     for (const [rel, content] of Object.entries(fixtures)) {
       const full = path.join(tmpDir, rel);
@@ -570,6 +946,7 @@ function runSelfTest() {
       fs.writeFileSync(full, content);
     }
     inv = buildInventory(tmpDir);
+    invWithTests = buildInventory(tmpDir, { includeTests: true });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -582,15 +959,53 @@ function runSelfTest() {
   assert(hasEntry('apps/nest/users.controller.ts', 'http_route_handler'), 'inventories NestJS @Controller/@Post');
   assert(hasEntry('apps/nest/users.controller.ts', 'injection_or_deserialization_sink'), 'inventories prisma.$queryRawUnsafe');
   assert(hasEntry('apps/go/main.go', 'http_route_handler'), 'inventories Go Gin/Echo r.POST("/orders")');
+  assert(hasEntry('apps/go/main.go', 'auth_or_session'), 'inventories Go jwt.ParseWithClaims auth boundary');
+  assert(hasEntry('apps/go/main.go', 'file_upload_or_ssrf'), 'inventories Go InsecureSkipVerify TLS/SSRF sink');
+  assert(hasEntry('apps/go/main.go', 'injection_or_deserialization_sink'), 'inventories Go text/template, exec.Command, and db.Raw sinks');
   assert(hasEntry('apps/gochi/main.go', 'http_route_handler'), 'inventories Go chi r.Get/r.Post');
   assert(hasEntry('apps/java/UserController.java', 'http_route_handler'), 'inventories Java Spring @RestController/@GetMapping');
+  assert(hasEntry('apps/java/UserController.java', 'auth_or_session'), 'inventories Java Spring @PreAuthorize');
+  assert(hasEntry('apps/java/UserController.java', 'injection_or_deserialization_sink'), 'inventories Java SpelExpressionParser sink');
+  assert(hasEntry('apps/java/UserController.java', 'file_upload_or_ssrf'), 'inventories Java RestTemplate SSRF sink');
   assert(hasEntry('apps/rust/main.rs', 'http_route_handler'), 'inventories Rust actix #[get] and axum .route()');
-  assert(hasEntry('apps/api/main.py', 'injection_or_deserialization_sink'), 'inventories yaml.load("raw")');
+  assert(hasEntry('apps/rust/main.rs', 'file_upload_or_ssrf'), 'inventories Rust reqwest:: SSRF sink');
+  assert(hasEntry('apps/rust/main.rs', 'injection_or_deserialization_sink'), 'inventories Rust sqlx::raw_sql sink');
+  assert(hasEntry('apps/api/main.py', 'injection_or_deserialization_sink'), 'inventories yaml.load("raw") and torch.load()');
+  assert(hasEntry('apps/api/main.py', 'file_upload_or_ssrf'), 'inventories Python httpx.get / verify=False sink');
   assert(hasEntry('apps/php/routes.php', 'injection_or_deserialization_sink'), 'inventories PHP unserialize($x)');
+  assert(hasEntry('apps/php/routes.php', 'http_route_handler'), 'inventories Laravel Route::post and Symfony #[Route]');
+  assert(hasEntry('apps/php/routes.php', 'auth_or_session'), 'inventories Symfony #[IsGranted] auth boundary');
+  assert(hasEntry('apps/php/routes.php', 'file_upload_or_ssrf'), 'inventories Laravel Http::withoutVerifying SSRF/TLS sink');
+  assert(hasEntry('apps/php/view.twig', 'injection_or_deserialization_sink'), 'inventories Twig {{ ... | raw }} sink');
   assert(hasEntry('apps/svelte/Page.svelte', 'injection_or_deserialization_sink'), 'inventories Svelte {@html}');
   assert(hasEntry('apps/vue/App.vue', 'injection_or_deserialization_sink'), 'inventories Vue v-html');
   assert(hasEntry('firestore.rules', 'firebase_rules'), 'inventories Firestore multi-verb allow read, write:');
   assert(inv.summary_by_category.http_route_handler >= 2, 'computes summary_by_category counts');
+  const hasRedFlag = (file, id) => inv.red_flags.some((rf) => rf.file === file && rf.id === id);
+  assert(hasRedFlag('apps/web/next.config.mjs', 'nextjs_dangerously_allow_svg'), 'flags dangerouslyAllowSVG in next.config.mjs');
+  assert(hasRedFlag('apps/go/main.go', 'tls_go_insecure_skip_verify'), 'flags Go InsecureSkipVerify red flag');
+  assert(hasRedFlag('apps/api/main.py', 'tls_python_verify_false'), 'flags Python verify=False red flag');
+  assert(hasRedFlag('apps/php/routes.php', 'tls_php_verify_disabled'), 'flags Laravel Http::withoutVerifying red flag');
+  assert(hasRedFlag('firestore.rules', 'firebase_open_rules'), 'flags open Firestore allow read, write: if true');
+  assert(hasRedFlag('.github/workflows/deploy.yml', 'gha_pull_request_target'), 'flags GitHub Actions pull_request_target');
+  assert(
+    isNonEmptyString(inv.red_flags_note) &&
+      inv.red_flags.every((rf) => rf.signal === 'HIGH_RISK_PATTERN' && rf.requires_falsification === true),
+    'annotates red_flags with heuristic signal and requires_falsification'
+  );
+  assert(
+    inv.red_flags_skipped_test_files === 3 &&
+      !inv.red_flags.some((rf) => rf.file === 'tests/auth.test.ts' || rf.file === 'apps/py/test_client.py' || rf.file === 'apps/go/client_test.go'),
+    'skips test/fixture files from red_flags by default'
+  );
+  assert(
+    invWithTests.red_flags_include_tests === true &&
+      invWithTests.red_flags_skipped_test_files === 0 &&
+      invWithTests.red_flags.some((rf) => rf.file === 'tests/auth.test.ts' && rf.id === 'tls_reject_unauthorized_false') &&
+      invWithTests.red_flags.some((rf) => rf.file === 'apps/py/test_client.py' && rf.id === 'tls_python_verify_false') &&
+      invWithTests.red_flags.some((rf) => rf.file === 'apps/go/client_test.go' && rf.id === 'tls_go_insecure_skip_verify'),
+    'scans test/fixture files when includeTests is enabled'
+  );
 
   // Truncation cap test + MOB/DSK + --root file:line verification
   const tmpCap = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-guard-cap-'));
@@ -673,7 +1088,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>]\n  node audit-guard.cjs validate <findings.json> [--root <dir>]\n  node audit-guard.cjs self-test'
+    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests]\n  node audit-guard.cjs validate <findings.json> [--root <dir>]\n  node audit-guard.cjs self-test'
   );
 }
 
@@ -686,11 +1101,15 @@ if (require.main === module) {
   if (command === 'inventory') {
     let targetDir = '.';
     let maxEntries = 200;
+    let maxRedFlags = 100;
+    let includeTests = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === '--help' || arg === '-h') {
         printUsage();
         process.exit(0);
+      } else if (arg === '--include-tests') {
+        includeTests = true;
       } else if (arg === '--max-entries') {
         const nextVal = rest[++i];
         if (nextVal === undefined || nextVal.startsWith('-')) {
@@ -703,6 +1122,18 @@ if (require.main === module) {
           process.exit(1);
         }
         maxEntries = parsed;
+      } else if (arg === '--max-red-flags') {
+        const nextVal = rest[++i];
+        if (nextVal === undefined || nextVal.startsWith('-')) {
+          console.error('Missing value for --max-red-flags.');
+          process.exit(1);
+        }
+        const parsed = Number(nextVal);
+        if (!Number.isInteger(parsed) || parsed < 0) {
+          console.error('Invalid --max-red-flags value (expected non-negative integer).');
+          process.exit(1);
+        }
+        maxRedFlags = parsed;
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${arg}`);
         printUsage();
@@ -711,7 +1142,7 @@ if (require.main === module) {
         targetDir = arg;
       }
     }
-    console.log(JSON.stringify(buildInventory(targetDir, { maxEntries }), null, 2));
+    console.log(JSON.stringify(buildInventory(targetDir, { maxEntries, maxRedFlags, includeTests }), null, 2));
   } else if (command === 'validate') {
     let findingsPath = null;
     let rootDir = null;
@@ -762,4 +1193,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildInventory, validateFindings, isValidSecRule };
+module.exports = { buildInventory, scanRedFlags, validateFindings, isValidSecRule, isTestOrFixturePath, RED_FLAG_RULES };

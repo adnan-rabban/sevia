@@ -41,7 +41,7 @@ function printHelp(themeMode) {
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Audit Guard Subcommands"),
-      `${palette.accent("inventory [path]")}     Map attack-surface entry points in a repository`,
+      `${palette.accent("inventory [path]")}     Map entry points & heuristic red flags (--include-tests)`,
       `${palette.accent("validate <file>")}      Validate structured findings JSON against evidence rules`,
       `${palette.accent("self-test")}            Run built-in audit-guard unit tests`,
     ],

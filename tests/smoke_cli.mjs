@@ -67,7 +67,13 @@ try {
   assert(!fs.existsSync(path.join(workDir, "~")), "tilde custom-dir does not create literal ~ folder");
 
   run(["--doctor", "--dir", workDir]);
-  run(["inventory", workDir]);
+  const invRes = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", workDir], {
+    encoding: "utf8",
+  });
+  assert(invRes.status === 0, "inventory exits cleanly");
+  const invJson = JSON.parse(invRes.stdout);
+  assert(invJson.total_red_flags === 0, "inventory ignores installed agent skill directories (.agents/skills, .claude/skills)");
+  run(["inventory", workDir, "--include-tests"]);
   run(["inventory", "--help"]);
 
   const findingsFile = path.join(tmp, "findings.json");

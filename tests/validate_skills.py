@@ -245,6 +245,16 @@ def check_budgets_and_stoplines() -> None:
         if actual > max_bytes:
             err(f"{rel}: size {actual / 1024:.2f} KB exceeds {max_bytes // 1024} KB budget cap (AGENTS.md)")
 
+    guard_txt = read_text("skills/web-security/scripts/audit-guard.cjs")
+    if guard_txt:
+        m = re.search(r"const\s+RED_FLAG_RULES\s*=\s*\[(.*?)\n\];", guard_txt, re.S)
+        if not m:
+            err("skills/web-security/scripts/audit-guard.cjs: could not locate RED_FLAG_RULES")
+        else:
+            rule_count = len(re.findall(r"^\s*id:\s*'[^']+',", m.group(1), re.M))
+            if rule_count == 0 or rule_count > 40:
+                err(f"skills/web-security/scripts/audit-guard.cjs: RED_FLAG_RULES count {rule_count} outside stop-line bounds (1..40)")
+
 
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
