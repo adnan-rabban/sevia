@@ -149,14 +149,26 @@ def check_resources_and_baselines() -> None:
         "03-logic-concurrency-dos-infra.md",
         "04-ai-llm-mcp-agentic.md",
         "05-supply-chain-cve-tdd-owasp2025.md",
+        "06-frontend-client-web.md",
+        "stacks/baas-nextjs-payments.md",
+    ]
+    stale_refs = (
+        "06-vibecoder",
         "06-baas-nextjs-payments.md",
         "07-frontend-client-web.md",
-    ]
+        "08-rust-backend.md",
+    )
     for fname in expected_web_resources:
         rel = f"skills/web-security/resources/{fname}"
         txt = read_text(rel)
-        if "06-vibecoder" in txt:
-            err(f"{rel}: stale reference to 06-vibecoder")
+        for stale in stale_refs:
+            if stale in txt:
+                err(f"{rel}: stale reference to {stale}")
+
+    web_skill_txt = read_text("skills/web-security/SKILL.md")
+    for stale in stale_refs:
+        if stale in web_skill_txt:
+            err(f"skills/web-security/SKILL.md: stale reference to {stale}")
 
     read_text("skills/mobile-security/resources/01-android-ios-deep-dive.md")
     read_text("skills/desktop-security/resources/01-electron-tauri-native-deep-dive.md")

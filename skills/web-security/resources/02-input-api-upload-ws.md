@@ -3,7 +3,7 @@
 > Backend Security: Rules for AI Coding Agents. Multi-Language Injection, API, Uploads & WebSockets Module
 > Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
 
-This module deep-dives untrusted input handling across boundaries in **Node.js, Python, Go, and PHP/Laravel**: SQL/NoSQL/OS/SSTI injection, XXE & unsafe deserialization, SSRF and DNS/IP/TLS bypasses, Path Traversal, REST/GraphQL DTO framing, file/SVG uploads, and WebSockets. For Next.js `/_next/image`, `"use cache"`, and Supabase Realtime specifics, see `resources/06-baas-nextjs-payments.md`.
+This module deep-dives untrusted input handling across boundaries in **Node.js, Python, Go, and PHP/Laravel**: SQL/NoSQL/OS/SSTI injection, XXE & unsafe deserialization, SSRF and DNS/IP/TLS bypasses, Path Traversal, REST/GraphQL DTO framing, file/SVG uploads, and WebSockets. For Next.js `/_next/image`, `"use cache"`, and Supabase Realtime specifics, see `resources/stacks/baas-nextjs-payments.md`.
 
 ## How to Use This Module
 

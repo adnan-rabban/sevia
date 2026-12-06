@@ -3,7 +3,7 @@
 > Backend Security: Rules for AI Coding Agents. Multi-Language Concurrency, DoS, Async Workers, Privacy & Infrastructure Module
 > Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
 
-This module deep-dives business logic resilience and server infrastructure across **Node.js, Python, Go, PHP/Laravel, and Docker/Linux**: TOCTOU race conditions, idempotency, async worker re-authorization, streaming/decompression caps, structured log redaction, and container/TLS hardening. For Node.js-specific HTTP/2, Brotli, and HTTPS heap-leak CVEs, see `baselines.json` and `resources/06-baas-nextjs-payments.md`.
+This module deep-dives business logic resilience and server infrastructure across **Node.js, Python, Go, PHP/Laravel, and Docker/Linux**: TOCTOU race conditions, idempotency, async worker re-authorization, streaming/decompression caps, structured log redaction, and container/TLS hardening. For Node.js-specific HTTP/2, Brotli, and HTTPS heap-leak CVEs, see `baselines.json` and `resources/stacks/baas-nextjs-payments.md`.
 
 ## How to Use This Module
 

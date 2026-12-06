@@ -16,13 +16,15 @@ Inspect project manifests and configs (`package.json`, `pyproject.toml`, `go.mod
 | :--- | :--- |
 | `baselines.json` | Checking patched runtime/package minimums or ecosystem audit commands (`SEC-12`, `SEC-32`) |
 | `scripts/audit-guard.cjs` | Running `after` mode `inventory` or schema/`file:line` `validate` checks |
+| **Core Modules (By Problem / Surface)** | |
 | `resources/01-identity-access-session.md` | Login, passwords, JWT/sessions, OAuth/OIDC (RFC 9700), BOLA/BOPLA, cookies, AEAD crypto |
 | `resources/02-input-api-upload-ws.md` | SQL/NoSQL/OS/SSTI injection, XXE, SSRF/DNS/TLS, path traversal, uploads/SVG, WebSockets |
 | `resources/03-logic-concurrency-dos-infra.md` | TOCTOU races, idempotency, async worker re-auth, DoS/decompression caps, log redaction, Docker/TLS |
 | `resources/04-ai-llm-mcp-agentic.md` | LLM wrappers, RAG isolation, MCP servers/tool poisoning, Denial-of-Wallet, AI security slop |
 | `resources/05-supply-chain-cve-tdd-owasp2025.md` | Lockfiles, 3-Gate patch rollout, CI SHA pinning, negative security testing, OWASP/ASVS mapping |
-| `resources/06-baas-nextjs-payments.md` | **ONLY** when Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) are detected |
-| `resources/07-frontend-client-web.md` | **ONLY** when browser UI code (`frontend_web`: React, Vue, Svelte, Next.js UI, HTML/JS) is in scope (`WEB-01` to `WEB-07`) |
+| `resources/06-frontend-client-web.md` | **ONLY** when browser UI code (`frontend_web`: React, Vue, Svelte, Next.js UI, HTML/JS) is in scope (`WEB-01` to `WEB-07`) |
+| **Conditional Stack & Language Packs** | *(Load **ONLY** when the stack's manifest/files are detected)* |
+| `resources/stacks/baas-nextjs-payments.md` | Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) |
 
 ## Modes & Threat Surface
 
@@ -92,14 +94,14 @@ Full remediation patterns live in `resources/01` through `resources/05`.
 
 ### Conditional Stack Pack (`SEC-35` to `SEC-37`, Next.js / Supabase / Firebase ONLY)
 
-*(Mark `N/A` if stack not detected. Load `resources/06-baas-nextjs-payments.md`.)*
+*(Mark `N/A` if stack not detected. Load `resources/stacks/baas-nextjs-payments.md`.)*
 - **SEC-35 (Frontend Env Prefix & Server Isolation):** Never assign server secrets (`OPENAI_API_KEY`, `STRIPE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `sb_secret_*`, DB URLs) to public prefixes (`NEXT_PUBLIC_*`, `VITE_*`, `EXPO_PUBLIC_*`, `PUBLIC_*`, `REACT_APP_*`); enforce `import 'server-only'` on secret modules.
 - **SEC-36 (Supabase RLS, Post-Oct 30 Grants, RPCs & Firebase Rules):** Enable RLS on every `public` table and `storage.objects` policy, grant least privilege to `authenticated` (never `GRANT ALL ... TO anon`), revoke `PUBLIC`/`anon` execute on `SECURITY DEFINER` RPCs, and forbid open `firestore.rules`/`storage.rules` (`if true`).
 - **SEC-37 (Next.js Server Actions, Edge Functions & `getUser()` Auth):** Authenticate every `"use server"` Action with `await supabase.auth.getUser()` (never `getSession()`), validate with `Zod`, scope mutations to `user.id`, and avoid `--no-verify-jwt` on authenticated Supabase Edge Functions.
 
 ### Conditional Browser Web Pack (`WEB-01` to `WEB-07`, `frontend_web` ONLY, OWASP ASVS 5.0)
 
-*(Mark `N/A` for pure API/CLI/worker services. Load `resources/07-frontend-client-web.md`.)*
+*(Mark `N/A` for pure API/CLI/worker services. Load `resources/06-frontend-client-web.md`.)*
 - **WEB-01 (DOM XSS & Safe Rendering, ASVS V3.2 / V1.3):** Sanitize unavoidable untrusted HTML/Markdown (`DOMPurify`) before `dangerouslySetInnerHTML`, `v-html`, `{@html}`, or `innerHTML`; allowlist `https:`/`http:`/`mailto:` on dynamic `href`/`src`.
 - **WEB-02 (Browser Auth Token Storage, ASVS V3.3 / V7.2):** Store session/refresh tokens in server-set `HttpOnly; Secure; SameSite=Lax` cookies (BFF) rather than `localStorage` or `sessionStorage`.
 - **WEB-03 (CSP, Nonce & Clickjacking Defense, ASVS V3.4):** Enforce strict `Content-Security-Policy` without `'unsafe-inline'`/`'unsafe-eval'` in `script-src` (use per-request nonces/hashes), lock `object-src 'none'`, `base-uri 'self'`, and set `frame-ancestors 'none'` (or explicit allowlist) plus `X-Frame-Options: DENY`.

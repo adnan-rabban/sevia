@@ -3,7 +3,7 @@
 > Backend Security: Rules for AI Coding Agents. Multi-Language AI, LLM, MCP & Code Slop Audit Module
 > Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
 
-This module deep-dives AI/LLM application wrappers, RAG pipelines, Model Context Protocol (MCP) servers (TypeScript & Python SDKs), **OWASP Top 10 for LLM Applications (2026)** (`LLM01:2026`–`LLM10:2026`), **OWASP Top 10 for Agentic Applications (`ASI01`–`ASI10`, 2026)**, and AI-generated security anti-patterns ("AI security slop"). For Next.js `next dev` MCP endpoints and Supabase Oct 30 grant slop, see `resources/06-baas-nextjs-payments.md`.
+This module deep-dives AI/LLM application wrappers, RAG pipelines, Model Context Protocol (MCP) servers (TypeScript & Python SDKs), **OWASP Top 10 for LLM Applications (2026)** (`LLM01:2026`–`LLM10:2026`), **OWASP Top 10 for Agentic Applications (`ASI01`–`ASI10`, 2026)**, and AI-generated security anti-patterns ("AI security slop"). For Next.js `next dev` MCP endpoints and Supabase Oct 30 grant slop, see `resources/stacks/baas-nextjs-payments.md`.
 
 ## How to Use This Module
 

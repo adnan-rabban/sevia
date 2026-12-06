@@ -3,7 +3,7 @@
 > Backend Security: Rules for AI Coding Agents. Multi-Language Identity, Access & Session Module
 > Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
 
-This module deep-dives identity, authentication, OAuth 2.0 / OIDC (RFC 9700), object/property-level authorization (BOLA/BOPLA), session cookies, constant-time comparisons, and AEAD cryptography across **Node.js/TypeScript, Python (FastAPI/Django), Go, and PHP (Laravel)**. For Next.js Edge cookie leaks and Supabase `getUser()` / RLS specifics, see `resources/06-baas-nextjs-payments.md`.
+This module deep-dives identity, authentication, OAuth 2.0 / OIDC (RFC 9700), object/property-level authorization (BOLA/BOPLA), session cookies, constant-time comparisons, and AEAD cryptography across **Node.js/TypeScript, Python (FastAPI/Django), Go, and PHP (Laravel)**. For Next.js Edge cookie leaks and Supabase `getUser()` / RLS specifics, see `resources/stacks/baas-nextjs-payments.md`.
 
 ## How to Use This Module
 
