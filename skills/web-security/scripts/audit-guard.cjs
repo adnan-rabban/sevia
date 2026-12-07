@@ -30,7 +30,7 @@ const IGNORE_DIRS = new Set([
   'target',
 ]);
 
-const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.(?:agents|claude|cursor|gemini|devin|kiro|qoder|windsurf|github)\/skills(?:\/|$)/i;
+const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB guard for minified/dump files
 
@@ -72,7 +72,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'auth_or_session',
-    regex: /(?:\b(?:getSession|getUser|verifyIdToken|jwt\.(?:verify|decode|sign|Parse|ParseWithClaims)|jsonwebtoken::|Authorization|express-session|next-auth|getServerSession|clerkMiddleware|SecurityFilterChain|authorizeHttpRequests|NewCrossOriginProtection|AddInsecureBypassPattern)\b|\b(?:Auth|Gate)::|\$this->authorize\s*\(|#\[IsGranted\b|\bDepends\s*\(|@PreAuthorize\b)/,
+    regex: /(?:\b(?:getSession|getUser|verifyIdToken|verifyAuthenticationResponse|verifyRegistrationResponse|jwt\.(?:verify|decode|sign|Parse|ParseWithClaims)|jsonwebtoken::|Authorization|express-session|next-auth|getServerSession|clerkMiddleware|SecurityFilterChain|authorizeHttpRequests|NewCrossOriginProtection|AddInsecureBypassPattern|set_config)\b|\b(?:Auth|Gate)::|\$this->authorize\s*\(|#\[IsGranted\b|\bDepends\s*\(|@PreAuthorize\b)/,
   },
   {
     type: 'database_migration_or_rls',
@@ -84,21 +84,23 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'ai_or_mcp_tool',
-    regex: /(?:\b(?:McpServer|FastMCP|StreamableHTTPServerTransport|OpenAI|Anthropic|GoogleGenerativeAI|GoogleGenAI|generateText|streamText|langchain|llamaindex)\b|@mcp\.tool\b)/,
+    regex: /(?:\b(?:McpServer|FastMCP|StreamableHTTPServerTransport|OpenAI|Anthropic|GoogleGenerativeAI|GoogleGenAI|generateText|streamText|langchain|llamaindex)\b|@mcp\.tool\b|sampling\/createMessage)/,
   },
   {
     type: 'file_upload_or_ssrf',
-    regex: /\b(?:multer|formidable|busboy|UploadFile|FormFile|undici|axios\.|httpx\.|requests\.(?:get|post|request)|urllib\.request|urllib3\.|aiohttp|http\.(?:Get|Post|Head|DefaultClient)|InsecureSkipVerify|file_get_contents|curl_exec|CURLOPT_SSL_VERIFYPEER|reqwest::|danger_accept_invalid_certs|danger_accept_invalid_hostnames|RestTemplate|RestClient|WebClient|X509TrustManager)\b|\bHttp::(?:get|post|put|patch|delete|withOptions|withoutVerifying)\b|['"]verify['"]\s*=>\s*false\b|\b(?:sharp|fetch|got|ky)\s*\(|\bverify\s*=\s*False\b/,
+    regex: /\b(?:multer|formidable|busboy|UploadFile|FormFile|undici|axios\.|httpx\.|requests\.(?:get|post|request)|urllib\.request|urllib3\.|aiohttp|http\.(?:Get|Post|Head|DefaultClient)|InsecureSkipVerify|file_get_contents|curl_exec|CURLOPT_SSL_VERIFYPEER|reqwest::|danger_accept_invalid_certs|danger_accept_invalid_hostnames|RestTemplate|RestClient|WebClient|X509TrustManager|puppeteer|playwright|WeasyPrint)\b|\bHttp::(?:get|post|put|patch|delete|withOptions|withoutVerifying)\b|['"]verify['"]\s*=>\s*false\b|\b(?:sharp|fetch|got|ky)\s*\(|\bverify\s*=\s*False\b|text\/event-stream/,
   },
   {
     type: 'injection_or_deserialization_sink',
-    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open)\b|\bexec\.Command(?:Context)?\b|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"])/,
+    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open)\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"])/,
   },
 ];
 
 const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
 const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
 const DOCKER_COMPOSE_RE = /^docker-compose.*\.ya?ml$|^compose.*\.ya?ml$/i;
+const DOCKERFILE_RE = /^Dockerfile(?:\..+)?$|\.Dockerfile$/i;
+const REQUIREMENTS_RE = /^requirements.*\.txt$/i;
 const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.go$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php)$)/;
 const RED_FLAGS_NOTE =
@@ -361,12 +363,70 @@ const RED_FLAG_RULES = [
     regex: /dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:(?![^}]*(?:DOMPurify|sanitize))/,
     message: 'dangerouslySetInnerHTML used without visible sanitization',
   },
+  {
+    id: 'node_vm_run_in_context',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    regex: /\bvm\.runIn(?:New|This)?Context\s*\(/,
+    message: 'Node.js vm.runIn*Context() is not a security sandbox for untrusted code',
+  },
+  {
+    id: 'py_jwt_verify_signature_false',
+    rule: 'SEC-06',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.py',
+    regex: /['"]verify_signature['"]\s*:\s*False\b/,
+    message: 'PyJWT signature verification explicitly disabled (verify_signature: False)',
+  },
+  {
+    id: 'pip_extra_index_url',
+    rule: 'SEC-12',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base, posixRel) =>
+      REQUIREMENTS_RE.test(base) || DOCKERFILE_RE.test(base) || GITHUB_WORKFLOW_RE.test(posixRel),
+    regex: /--extra-index-url\b/,
+    message: 'pip --extra-index-url is vulnerable to Dependency Confusion across registries',
+  },
+  {
+    id: 'supabase_rls_user_metadata',
+    rule: 'SEC-36',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.sql',
+    regex: /auth\.jwt\(\)[^\n]*(?:->|->>)\s*['"]user_metadata['"]|\braw_user_meta_data\b/i,
+    message: 'SQL/RLS references user-writable user_metadata (use app_metadata or a server-managed table)',
+  },
+  {
+    id: 'iframe_sandbox_scripts_same_origin',
+    rule: 'WEB-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) =>
+      JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte' || ext === '.html' || ext === '.php' || ext === '.twig',
+    regex: /\bsandbox\s*=\s*['"][^'"]*(?:allow-scripts[^'"]*allow-same-origin|allow-same-origin[^'"]*allow-scripts)[^'"]*['"]/i,
+    message: 'iframe combines allow-scripts and allow-same-origin (breaks sandbox isolation on same-origin content)',
+  },
+  {
+    id: 'js_postmessage_wildcard',
+    rule: 'WEB-05',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte',
+    regex: /\bpostMessage\s*\([^\n;]+,\s*['"]\*['"]\s*(?:,[^\n)]*)?\)/,
+    message: 'postMessage() uses wildcard "*" targetOrigin (specify an exact origin)',
+  },
 ];
 
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
-  if (base.startsWith('.env') || ext === '.py' || ext === '.yml' || ext === '.yaml' || ext === '') {
+  if (
+    base.startsWith('.env') ||
+    REQUIREMENTS_RE.test(base) ||
+    DOCKERFILE_RE.test(base) ||
+    ext === '.py' ||
+    ext === '.yml' ||
+    ext === '.yaml' ||
+    ext === ''
+  ) {
     return trimmed.startsWith('#');
   }
   if (ext === '.sql') {
@@ -376,7 +436,7 @@ function isCommentLine(lineText, ext, base = '') {
     if (trimmed.startsWith('#[')) return false; // PHP 8 attribute
     return trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('/*') || /^\*(?:\s|$)/.test(trimmed);
   }
-  if (ext === '.vue' || ext === '.svelte' || ext === '.twig') {
+  if (ext === '.vue' || ext === '.svelte' || ext === '.twig' || ext === '.html') {
     return trimmed.startsWith('<!--') || trimmed.startsWith('{#');
   }
   return trimmed.startsWith('//') || trimmed.startsWith('/*') || /^\*(?:\s|$)/.test(trimmed);
@@ -389,8 +449,11 @@ function isTestOrFixturePath(posixRel, base) {
 function isRedFlagCandidateFile(ext, base, posixRel) {
   return (
     CODE_EXTS.has(ext) ||
+    ext === '.html' ||
     base.startsWith('.env') ||
     DOCKER_COMPOSE_RE.test(base) ||
+    DOCKERFILE_RE.test(base) ||
+    REQUIREMENTS_RE.test(base) ||
     GITHUB_WORKFLOW_RE.test(posixRel)
   );
 }
@@ -1088,7 +1151,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests]\n  node audit-guard.cjs validate <findings.json> [--root <dir>]\n  node audit-guard.cjs self-test'
+    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]\n  node audit-guard.cjs validate <findings.json> [--root <dir>]\n  node audit-guard.cjs self-test'
   );
 }
 
@@ -1103,6 +1166,7 @@ if (require.main === module) {
     let maxEntries = 200;
     let maxRedFlags = 100;
     let includeTests = false;
+    let failOnRedFlags = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === '--help' || arg === '-h') {
@@ -1110,6 +1174,8 @@ if (require.main === module) {
         process.exit(0);
       } else if (arg === '--include-tests') {
         includeTests = true;
+      } else if (arg === '--fail-on-red-flags') {
+        failOnRedFlags = true;
       } else if (arg === '--max-entries') {
         const nextVal = rest[++i];
         if (nextVal === undefined || nextVal.startsWith('-')) {
@@ -1142,7 +1208,9 @@ if (require.main === module) {
         targetDir = arg;
       }
     }
-    console.log(JSON.stringify(buildInventory(targetDir, { maxEntries, maxRedFlags, includeTests }), null, 2));
+    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, includeTests });
+    console.log(JSON.stringify(result, null, 2));
+    if (failOnRedFlags && result.total_red_flags > 0) process.exit(2);
   } else if (command === 'validate') {
     let findingsPath = null;
     let rootDir = null;
