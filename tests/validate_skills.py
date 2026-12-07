@@ -272,6 +272,37 @@ def check_no_hardcoded_versions() -> None:
                 err(f"{rel}: hardcoded baseline version {v} (reference baselines.json instead)")
 
 
+def check_resource_structure() -> None:
+    skill_groups = {
+        "web-security": (3, 4),
+        "mobile-security": (5, 5),
+        "desktop-security": (5, 5),
+    }
+    for skill, (min_patterns, min_checks) in skill_groups.items():
+        other_skills = [s for s in skill_groups if s != skill]
+        res_dir = os.path.join(ROOT, "skills", skill, "resources")
+        for path in sorted(glob.glob(os.path.join(res_dir, "**", "*.md"), recursive=True)):
+            rel = os.path.relpath(path, ROOT).replace("\\", "/")
+            txt = read_text(rel)
+            if not txt:
+                continue
+            tell_n = len(re.findall(r"\*\*Tell:\*\*", txt))
+            why_n = len(re.findall(r"\*\*Why:\*\*", txt))
+            fix_n = len(re.findall(r"\*\*Fix:\*\*", txt))
+            if tell_n < min_patterns or why_n < min_patterns or fix_n < min_patterns:
+                err(
+                    f"{rel}: structural depth below floor (Tell={tell_n}, Why={why_n}, Fix={fix_n}; min {min_patterns})"
+                )
+            if not re.search(r"^## .*Checklist\b", txt, re.M):
+                err(f"{rel}: missing '## ... Checklist' section")
+            chk_n = len(re.findall(r"^- \[ \] ", txt, re.M))
+            if chk_n < min_checks:
+                err(f"{rel}: checklist has only {chk_n} items (min {min_checks})")
+            for other in other_skills:
+                if f"../{other}" in txt or f"skills/{other}" in txt:
+                    err(f"{rel}: forbidden cross-skill file dependency on {other}")
+
+
 def check_budgets_and_stoplines() -> None:
     size_caps = {
         "skills/web-security/SKILL.md": 20 * 1024,
@@ -284,7 +315,7 @@ def check_budgets_and_stoplines() -> None:
             continue
         actual = os.path.getsize(full)
         if actual > max_bytes:
-            err(f"{rel}: size {actual / 1024:.2f} KB exceeds {max_bytes // 1024} KB budget cap (AGENTS.md)")
+            err(f"{rel}: size {actual / 1024:.2f} KB exceeds {max_bytes // 1024} KB budget cap")
 
     guard_txt = read_text("skills/web-security/scripts/audit-guard.cjs")
     if guard_txt:
@@ -308,6 +339,7 @@ def main() -> int:
     check_sequential_rules("skills/desktop-security/SKILL.md", dsk, "DSK", 16)
 
     check_resources_and_baselines()
+    check_resource_structure()
     check_no_hardcoded_versions()
     check_budgets_and_stoplines()
     check_version_sync()
