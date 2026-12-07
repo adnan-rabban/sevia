@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="sevia: Multi-Platform Security Skills for AI Coding Agents" width="100%" />
+  <img src="https://raw.githubusercontent.com/adnan-rabban/sevia/main/assets/banner.png" alt="sevia: Multi-Platform Security Skills for AI Coding Agents" width="100%" />
 </p>
 
 <h3 align="center">Anti-slop preventive security guardrails and structured offline audits for AI coding agents.</h3>
@@ -105,7 +105,7 @@ Illustrative comparison of one vulnerable module, audited and remediated without
 
 | Without `sevia` | With `sevia` |
 | :---: | :---: |
-| <img src="assets/before-web.png" alt="Web security without sevia" width="100%" /> | <img src="assets/after-web.png" alt="Web security with sevia" width="100%" /> |
+| <img src="https://raw.githubusercontent.com/adnan-rabban/sevia/main/assets/before-web.png" alt="Web security without sevia" width="100%" /> | <img src="https://raw.githubusercontent.com/adnan-rabban/sevia/main/assets/after-web.png" alt="Web security with sevia" width="100%" /> |
 
 ```text
 Without sevia (illustrative):
@@ -121,7 +121,7 @@ With sevia (illustrative):
 
 | Without `sevia` | With `sevia` |
 | :---: | :---: |
-| <img src="assets/before-client.png" alt="Mobile and desktop security without sevia" width="100%" /> | <img src="assets/after-client.png" alt="Mobile and desktop security with sevia" width="100%" /> |
+| <img src="https://raw.githubusercontent.com/adnan-rabban/sevia/main/assets/before-client.png" alt="Mobile and desktop security without sevia" width="100%" /> | <img src="https://raw.githubusercontent.com/adnan-rabban/sevia/main/assets/after-client.png" alt="Mobile and desktop security with sevia" width="100%" /> |
 
 - **Mobile:** Replaces plaintext `AsyncStorage`/`redux-persist`/`get_storage`/`hive` with hardware Keychain/Keystore vaults, enforces Android 14+ DCL `setReadOnly()` and `ContentProvider`/`IntentSanitizer` safety, iOS `FileProtectionType.complete` + uninstall sentinel, Expo OTA code signing, Flutter `dart:io` TLS adapters, and Rust/C++ FFI panic/OOM containment.
 - **Desktop:** Locks down Electron Fuses/ASAR + `contextBridge` `_event` stripping + 2026 IPC advisories, Tauri v2 `capabilities` + `assetProtocol` + `WEBVIEW2` scrubbing, Windows Named Pipes/reparse-point LPE/`ProcessImageLoadPolicy`, macOS Data Protection Keychain/`.pkg` TOCTOU/XPC, and Linux Flatpak/Polkit/`SO_PEERCRED`/`prctl`.
