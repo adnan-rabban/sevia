@@ -4,37 +4,98 @@
 
 **Activation Condition:** Load this module **only** when `src-tauri/`, `tauri.conf.json`, or `@tauri-apps/*` exists. Pair with [`../01-windows-platform.md`](../01-windows-platform.md), [`../02-macos-platform.md`](../02-macos-platform.md), and/or [`../03-linux-platform.md`](../03-linux-platform.md) **only for the OS(es) actually targeted**—this file covers Tauri v2 / Rust-specific deltas with zero OS duplication.
 
-## 1. Tauri v2 Capabilities, CSP & Protocol Advisories (`DSK-01`, `DSK-05`, `DSK-12`)
+## Patterns
 
-- **Least-Privilege `capabilities`:** Keep `src-tauri/capabilities/*.json` scoped to explicit window labels and minimal permissions. Never grant `fs:allow-read-file` / `fs:allow-write-file` with `**` wildcards (scope to `$APPDATA/**` or use OS file picker dialogs), and never expose local-only IPC capabilities to remote web origins.
-- **Keep Tauri Core & Plugins Patched (`cargo audit`):**
-  - Patch `tauri` against remote-origin IPC confusion (`CVE-2026-42184`, allowing remote pages to invoke local-only commands).
-  - Prefer **`tauri-plugin-opener`** with explicit `https://`/`mailto:` allowlists over legacy `tauri-plugin-shell` `open` (`CVE-2025-31477` protocol scope bypass allowing `file://`/`smb://`/`nfs://`).
-- **Hardened `tauri.conf.json` Security Defaults:** Enforce a tight `csp` (`default-src 'self'; script-src 'self'; object-src 'none'`), keep `dangerousDisableAssetCspModification: false`, and enable `freezePrototype: true` where compatible with frontend dependencies.
+### Overbroad `capabilities`, Wildcard `remote.urls` & Origin-Confusion Advisories (`DSK-01`, `DSK-12`)
 
-## 2. Windows WebView2 Env Injection (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`) (`DSK-01`, `DSK-16`)
+- **Tell:** Assigning `fs:allow-read-file` / `fs:allow-write-file` with `**` wildcards, attaching privileged local IPC capabilities to windows that load remote web origins or wildcard `remote.urls` (e.g., `https://*.example.com`), or running unpatched `tauri` / plugin crates.
+- **Why:** Wildcard FS scopes give any WebView XSS full disk read/write. Subdomain takeovers or XSS on any matched `remote.urls` domain gain IPC access. Unpatched Tauri v2 builds expose remote-origin local-IPC confusion (`CVE-2026-42184` / `GHSA-7gmj-67g7-phm9`, where `http://<scheme>.attacker.com` passed `is_local_url()`), fetch IPC access-control bypasses (`GHSA-w28w-mhc8-qvjv`), and broad default FS permissions (`GHSA-9g54-6x48-9vpw`) (`DSK-01`, `DSK-12`).
+- **Fix:** Scope `src-tauri/capabilities/*.json` strictly per window label with minimal permissions and narrow path scopes (prefer OS file-picker dialogs over broad FS globs), never expose local-only commands to remote/wildcard origins, and run `cargo audit` on every release build (`DSK-01`, `DSK-12`):
+  ```json
+  // src-tauri/capabilities/main.json
+  {
+    "identifier": "main-capability",
+    "windows": ["main"],
+    "permissions": [
+      "core:default",
+      { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://**" }] }
+    ]
+  }
+  ```
 
-On Windows, local processes or user environment/registry policies can inject `--remote-debugging-port` or `--proxy-server` into Tauri's WebView2 runtime via `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (analogous to `NODE_OPTIONS` in Electron):
-- Clear `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` at single-threaded entry in production builds **before** initializing WebView2 (`main.rs` before spawning threads/Tauri builder).
-- Isolate `data_directory` across distinct WebView contexts so caches and storage do not leak between windows with different trust levels.
+### `assetProtocol` (`asset://`) Scope Exposure, CSP & `freezePrototype` (`DSK-01`, `DSK-02`)
 
-## 3. Cryptographically Verified Auto-Updates (`tauri-plugin-updater`) (`DSK-04`)
+- **Tell:** Enabling `app.security.assetProtocol` (`convertFileSrc`) with `"scope": ["**"]`, setting `csp: null` or `dangerousDisableAssetCspModification: true`, loading untrusted remote CDN scripts, or omitting `freezePrototype`.
+- **Why:** A wildcard `assetProtocol` scope allows any WebView XSS to read arbitrary files from the user's filesystem via `fetch(convertFileSrc(...))`. Disabling CSP or prototype freezing enables script injection and prototype pollution of internal Tauri IPC objects (`DSK-01`, `DSK-02`).
+- **Fix:** Restrict `assetProtocol.scope` to narrow subdirectories (`$APPDATA/media/*`, `$RESOURCE/*`), enforce a strict `csp` (`default-src 'self' ipc: http://ipc.localhost; object-src 'none'`), keep `dangerousDisableAssetCspModification: false`, and enable `freezePrototype: true` where compatible with frontend dependencies (`DSK-01`, `DSK-02`).
 
-Configure `tauri-plugin-updater` with mandatory **Ed25519** signature verification in `tauri.conf.json`:
-- Set `"bundle": { "createUpdaterArtifacts": true }` so release builds generate `.sig` files automatically.
-- Embed the raw string content of your `.key.pub` file under `plugins.updater.pubkey` and serve `endpoints` strictly over **HTTPS** (never set `dangerousInsecureTransportProtocol: true` in production).
-- Keep `TAURI_SIGNING_PRIVATE_KEY` and its password exclusively in CI/CD secret storage, never committed to Git or bundled into the app.
+### Legacy `tauri-plugin-shell` `open` & Deep-Link / Single-Instance Validation (`DSK-05`)
 
-## 4. Rust IPC, Path Traversal, Sidecars & Memory/Log Hygiene (`DSK-02`, `DSK-11`, `DSK-12`, `DSK-16`)
+- **Tell:** Calling legacy `tauri-plugin-shell` `open` on user-controlled URLs, or forwarding incoming `tauri-plugin-deep-link` / `tauri-plugin-single-instance` URIs directly to `opener`, WebView navigation, or `std::process::Command`.
+- **Why:** Legacy `tauri-plugin-shell` `open` suffered scope bypasses (`CVE-2025-31477` / `GHSA-c9pr-q8gx-3mgp`) allowing `file://`, `smb://`, and `nfs://` launches. Unvalidated deep-link URIs from browsers or local apps can trigger unauthorized local actions or flag injection (`DSK-05`).
+- **Fix:** Migrate to **`tauri-plugin-opener`** with explicit `https://` / `mailto:` allowlists in capabilities, combine `tauri-plugin-single-instance` (`features = ["deep-link"]`) with `tauri-plugin-deep-link`, and validate every incoming URI via `url::Url::parse` against an allowlist of schemes, routes, and typed parameters before acting (`DSK-05`).
 
-- **Rust `Path::join()` Replacement Footgun (`DSK-02`):** `Path::new(&base).join(untrusted)` **replaces `base` completely** if `untrusted` is an absolute path (`"/etc/passwd"` or `"C:\\..."`). Reject `Component::RootDir`, `Component::Prefix`, and `Component::ParentDir` before joining, then verify `std::fs::canonicalize()` starts with the canonical base directory.
-- **Sidecar (`externalBin`) Argument Safety:** Never expose arbitrary shell execution via `shell:allow-execute`; validate every argument against a strict Rust allowlist and pass `--` before positional inputs in `Command::new(...)`.
-- **Release Overflows, Panics & Secret Redaction:** Enable `[profile.release] overflow-checks = true` in `Cargo.toml` (Rust wraps integers silently in `--release`), avoid `.unwrap()`/`.expect()` on untrusted `#[tauri::command]` inputs, wrap tokens/keys in `secrecy::SecretString` so `#[derive(Debug)]` never leaks secrets into local logs, isolate `unsafe`/FFI blocks, and run `cargo audit` on every release build.
+### `tauri-plugin-store` Plaintext JSON & Unencrypted `tauri-plugin-sql` (`DSK-03`, `DSK-10`)
+
+- **Tell:** Persisting OAuth tokens, API keys, passwords, or regulated PII in `tauri-plugin-store`, WebView `localStorage`, or default unencrypted `tauri-plugin-sql` SQLite files under `$APPDATA`.
+- **Why:** `tauri-plugin-store` writes **unencrypted plaintext JSON** to disk, and default `tauri-plugin-sql` SQLite databases are plaintext—any local process, backup copy, or XSS read exposes stored credentials immediately (`DSK-03`, `DSK-10`).
+- **Fix:** Reserve `tauri-plugin-store` strictly for non-sensitive UI preferences (themes, window layout). Store tokens and encryption keys in OS-native vaults via the `keyring` crate (macOS Keychain, Windows Credential Manager, Linux Secret Service) or encrypted vaults (`tauri-plugin-stronghold`), and encrypt sensitive offline SQLite data (e.g., SQLCipher with key in OS keyring) (`DSK-03`, `DSK-10`).
+
+### Windows WebView2 Env Injection (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`) & `data_directory` (`DSK-01`, `DSK-16`)
+
+- **Tell:** Launching Tauri on Windows without scrubbing `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, or sharing a single WebView2 `data_directory` across windows with distinct trust levels or browser flags.
+- **Why:** Local processes or user env/registry settings can inject `--remote-debugging-port` or `--proxy-server` into WebView2 via `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (analogous to `NODE_OPTIONS` in Electron). Shared `data_directory` paths leak cookies/storage between untrusted and privileged windows and cause profile lock corruption (`DSK-01`, `DSK-16`).
+- **Fix:** Clear `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` at single-threaded entry in `main.rs` before spawning threads or initializing Tauri (note: `std::env::remove_var` requires `unsafe` in Rust 2024 edition), and assign unique `data_directory` paths to isolated WebViews (`DSK-01`, `DSK-16`):
+  ```rust
+  fn main() {
+      // SAFETY: called once at single-threaded startup before spawning threads or WebView2
+      #[cfg(all(windows, not(debug_assertions)))]
+      unsafe { std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"); }
+
+      tauri::Builder::default()
+          .run(tauri::generate_context!())
+          .expect("error while running tauri application");
+  }
+  ```
+
+### Cryptographically Verified Auto-Updates (`tauri-plugin-updater`) (`DSK-04`)
+
+- **Tell:** Serving updater endpoints over HTTP (`dangerousInsecureTransportProtocol: true`), passing a file path instead of the raw public key string under `plugins.updater.pubkey`, committing `TAURI_SIGNING_PRIVATE_KEY` to Git, or running CI release builds without checking that `.sig` artifacts were produced.
+- **Why:** Unsigned or HTTP-fetched updates turn network/CDN tampering into immediate RCE. If `TAURI_SIGNING_PRIVATE_KEY` is missing in CI, `tauri build` completes without failing while silently omitting `.sig` files, breaking production signature verification (`DSK-04`).
+- **Fix:** Enable `"createUpdaterArtifacts": true`, embed the raw Ed25519 public key string under `plugins.updater.pubkey`, serve `endpoints` strictly over HTTPS, keep `TAURI_SIGNING_PRIVATE_KEY` (and password) exclusively in CI secrets, and assert `.sig` generation in release workflows (`DSK-04`):
+  ```json
+  // src-tauri/tauri.conf.json (security + updater excerpt)
+  {
+    "app": {
+      "security": {
+        "csp": "default-src 'self' ipc: http://ipc.localhost; object-src 'none'",
+        "dangerousDisableAssetCspModification": false,
+        "freezePrototype": true,
+        "assetProtocol": { "enable": true, "scope": ["$APPDATA/media/*"] }
+      }
+    },
+    "bundle": { "createUpdaterArtifacts": true },
+    "plugins": {
+      "updater": {
+        "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6...",
+        "endpoints": ["https://updates.example.com/latest.json"]
+      }
+    }
+  }
+  ```
+
+### Rust IPC `Path::join()` Trap, `externalBin` Sidecars & Memory/Log Hygiene (`DSK-02`, `DSK-11`, `DSK-12`, `DSK-16`)
+
+- **Tell:** Calling `Path::new(&base).join(untrusted)` inside `#[tauri::command]`, granting `shell:allow-execute` for arbitrary sidecar flags, compiling `--release` without overflow checks, using `.unwrap()`/`.expect()` on IPC payloads, or deriving `Debug` on structs containing secrets.
+- **Why:** Rust's `Path::join()` **completely replaces `base`** when `untrusted` is an absolute path (`"/etc/passwd"` or `"C:\\..."`). Release builds silently wrap integer overflows by default; panicking on malformed IPC crashes the desktop app; `#[derive(Debug)]` leaks plaintext tokens into local log files (`DSK-02`, `DSK-11`).
+- **Fix:** Reject `Component::RootDir`, `Component::Prefix(_)`, and `Component::ParentDir` before `Path::join()` and verify `std::fs::canonicalize()` starts with the canonical base directory; pass `--` before positional arguments to allowlisted `externalBin` sidecars; enable `[profile.release] overflow-checks = true`; return typed `Result<_, String>` errors (no `.unwrap()` on untrusted input); wrap secrets in `secrecy::SecretString`; and audit `unsafe` blocks + `cargo audit` on every release (`DSK-02`, `DSK-11`, `DSK-12`, `DSK-16`).
 
 ## Tauri v2 Security Checklist
 
-- [ ] `src-tauri/capabilities/` scopes permissions per window with no wildcard `**` FS or remote local-IPC exposure; `tauri` & plugins pass `cargo audit` (`DSK-01`, `DSK-12`).
-- [ ] External links use `tauri-plugin-opener` with strict `https://`/`mailto:` allowlists; `csp` is tight, `dangerousDisableAssetCspModification: false`, and `freezePrototype: true` where compatible (`DSK-01`, `DSK-05`).
-- [ ] Windows production startup clears `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` before WebView2 initialization (`DSK-01`, `DSK-16`).
-- [ ] `tauri-plugin-updater` enforces HTTPS `endpoints` and pinned Ed25519 `pubkey` (`TAURI_SIGNING_PRIVATE_KEY` kept out of Git) (`DSK-04`).
-- [ ] Rust IPC commands reject `RootDir`/`Prefix`/`ParentDir` before `Path::join()`, pass `--` to `externalBin` sidecars, enable `overflow-checks = true`, and wrap secrets in `secrecy::SecretString` (`DSK-02`, `DSK-11`).
+- [ ] `src-tauri/capabilities/` scopes permissions per window with no wildcard `**` FS or remote/wildcard local-IPC exposure, and `cargo audit` verifies patched `tauri` (`CVE-2026-42184`, `GHSA-w28w-mhc8-qvjv`) and plugins (`DSK-01`, `DSK-12`).
+- [ ] `assetProtocol.scope` is narrowly constrained (never `["**"]`), `csp` is tight, `dangerousDisableAssetCspModification: false`, and `freezePrototype: true` where compatible (`DSK-01`, `DSK-02`).
+- [ ] External links use `tauri-plugin-opener` with explicit `https://`/`mailto:` allowlists, and `deep-link`/`single-instance` URIs are strictly parsed and allowlisted (`DSK-05`).
+- [ ] Zero tokens or PII stored in plaintext `tauri-plugin-store` or `localStorage`; secrets use OS keyring / encrypted vaults (`DSK-03`, `DSK-10`).
+- [ ] Windows production startup clears `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` at single-threaded entry and isolates `data_directory` per WebView context (`DSK-01`, `DSK-16`).
+- [ ] `tauri-plugin-updater` enforces HTTPS `endpoints`, raw Ed25519 `pubkey`, `createUpdaterArtifacts: true`, and CI-only `TAURI_SIGNING_PRIVATE_KEY` with verified `.sig` output (`DSK-04`).
+- [ ] Rust IPC rejects `RootDir`/`Prefix`/`ParentDir` before `Path::join()`, passes `--` to `externalBin` sidecars, enables `overflow-checks = true`, avoids `.unwrap()` on IPC inputs, and wraps secrets in `secrecy::SecretString` (`DSK-02`, `DSK-11`).
