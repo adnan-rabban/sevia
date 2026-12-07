@@ -8,9 +8,9 @@
 
 ### Rust Mobile TLS Bypass & `rustls-platform-verifier` Android JVM Init (`MOB-03`, `MOB-13`)
 
-- **Tell:** Shipping `reqwest` / `rustls` with `danger_accept_invalid_certs(true)` or `danger_accept_invalid_hostnames(true)`, assuming `webpki-roots` honors Android `network_security_config.xml` / iOS `NSPinnedDomains`, or enabling `rustls-platform-verifier` on Android without calling `init_hosted(&mut env)` from JNI.
-- **Why:** Rust's standalone TLS stack ignores OS XML/plist trust rules completely. Disabling cert validation opens MitM interception; skipping Android JVM initialization panics on the first TLS handshake (`Expect rustls-platform-verifier to be initialized`) because Android trust verification lives inside ART/JVM (`MOB-03`, `MOB-13`).
-- **Fix:** Use **`rustls-platform-verifier`** (`ClientConfig::with_platform_verifier()` -> `SecTrustEvaluateWithError` on iOS; on Android, depend on `com.rustls_platform_verifier:rustls-platform-verifier-android` via Gradle and call `init_hosted(&mut env)` in `Application.onCreate` before any TLS request) or implement explicit SPKI pinning with backup pins in Rust (`MOB-03`, `MOB-13`):
+- **Tell:** Shipping `reqwest` / `rustls` with `danger_accept_invalid_certs(true)` or `danger_accept_invalid_hostnames(true)`, keeping the deprecated `rustls` `ring` crypto provider (or stripping PQC defaults via `default-features = false` on older `rustls`), assuming `webpki-roots` honors Android `network_security_config.xml` / iOS `NSPinnedDomains`, or enabling `rustls-platform-verifier` on Android without calling `init_hosted(&mut env)` from JNI.
+- **Why:** Rust's standalone TLS stack ignores OS XML/plist trust rules completely. Disabling cert validation opens MitM interception; `ring` lacks hybrid post-quantum key exchange (`X25519MLKEM768`) and is deprecated in current `rustls`; skipping Android JVM initialization panics on the first TLS handshake (`Expect rustls-platform-verifier to be initialized`) because Android trust verification lives inside ART/JVM (`MOB-03`, `MOB-13`).
+- **Fix:** Use current **`rustls` with `aws-lc-rs`** (audit transitive providers via `cargo tree -i rustls -i ring`) paired with **`rustls-platform-verifier`** (`ClientConfig::with_platform_verifier()` -> `SecTrustEvaluateWithError` on iOS; on Android, depend on `com.rustls_platform_verifier:rustls-platform-verifier-android` via Gradle and call `init_hosted(&mut env)` in `Application.onCreate` before any TLS request) or implement explicit SPKI pinning with backup pins in Rust (`MOB-03`, `MOB-13`):
   ```rust
   #[no_mangle]
   pub extern "C" fn Java_com_example_app_NativeLib_initTls(mut env: jni::JNIEnv, _cls: jni::objects::JClass) {
@@ -20,11 +20,11 @@
   }
   ```
 
-### FFI Panic Containment (`catch_unwind`), Release Overflows & Unbounded Deserialization (`MOB-11`, `MOB-12`)
+### FFI Panic Containment (`catch_unwind`), `unsafe` Unwind Safety & Unbounded Deserialization (`MOB-11`, `MOB-12`)
 
-- **Tell:** Exposing `pub extern "C"` entry points without `std::panic::catch_unwind`, calling `.unwrap()`/`bincode::deserialize(slice)` without a byte cap on data crossing FFI/IPC/network, or building `--release` without integer overflow checks.
-- **Why:** Unwinding a panic across `extern "C"` / JNI / Swift FFI aborts the entire mobile app (or triggers UB). Default `bincode::deserialize` has **no allocation limit**, so a crafted length prefix inside an FFI buffer triggers instant gigabyte allocation and OOM termination; release Rust wraps integer overflows silently (`MOB-11`, `MOB-12`).
-- **Fix:** Wrap custom FFI entry points with `std::panic::catch_unwind` returning typed error codes (or generate safe bindings with `UniFFI` / `flutter_rust_bridge`), cap deserialization sizes explicitly (`with_limit(...)`), enable `[profile.release] overflow-checks = true`, audit every `unsafe` pointer/slice length conversion, and run `cargo audit` on every release (`MOB-11`, `MOB-12`):
+- **Tell:** Exposing `pub extern "C"` entry points without `std::panic::catch_unwind`, temporarily breaking pointer/slice invariants inside `unsafe` blocks without a `Drop` guard (or trusting safe caller trait impls for bounds), parsing deeply nested FFI formats without recursion-depth caps, calling `.unwrap()`/`bincode::deserialize(slice)` without a byte cap on data crossing FFI/IPC/network, building `--release` without integer overflow checks, or updating crates without lockfile/cooldown controls.
+- **Why:** Unwinding a panic across `extern "C"` / JNI / Swift FFI aborts the entire mobile app (or triggers UB), and unwinding inside `unsafe` exposes half-initialized state when destructors run. Safe Rust also aborts unrecoverably on stack overflow from unbounded recursion, and its safety relies on a current `rustc` compiler/`std`. Default `bincode::deserialize` has **no allocation limit**, so a crafted length prefix inside an FFI buffer triggers instant gigabyte allocation and OOM termination; release Rust wraps integer overflows silently; and malicious `crates.io` releases execute arbitrary code via `build.rs`/proc-macros during mobile builds (`MOB-11`, `MOB-12`).
+- **Fix:** Wrap custom FFI entry points with `std::panic::catch_unwind` returning typed error codes (or generate safe bindings with `UniFFI` / `flutter_rust_bridge`), guard `unsafe` invariants against unwinding with `Drop` guards and never trust non-`unsafe` trait outputs for memory safety, cap recursion depth and deserialization sizes explicitly (`with_limit(...)`), enable `[profile.release] overflow-checks = true`, keep `rustc` current, configure `[registry] global-min-publish-age` in `.cargo/config.toml` (Rust 1.100+), build with `--locked`, and run `cargo audit` / `cargo deny` directly against RustSec on every release (`MOB-11`, `MOB-12`):
   ```rust
   use bincode::Options;
   let parsed: Payload = bincode::DefaultOptions::new()
@@ -69,8 +69,8 @@
 
 ## Native FFI (Rust / C++) Mobile Checklist
 
-- [ ] Rust networking uses `rustls-platform-verifier` (with Android Gradle + JNI `init_hosted` before first TLS request) or explicit SPKI pinning, with zero `danger_accept_invalid_certs(true)` (`MOB-03`, `MOB-13`).
-- [ ] Custom FFI entry points wrap logic in `catch_unwind` (or UniFFI / `flutter_rust_bridge`), deserializers enforce strict byte caps (`with_limit`), `[profile.release] overflow-checks = true` is set, and `cargo audit` passes (`MOB-11`, `MOB-12`).
+- [ ] Rust networking uses current `rustls` with `aws-lc-rs` (not deprecated `ring`, audited via `cargo tree`) plus `rustls-platform-verifier` (Android Gradle + JNI `init_hosted` before first TLS request) or explicit SPKI pinning, with zero `danger_accept_invalid_certs(true)` (`MOB-03`, `MOB-13`).
+- [ ] Custom FFI entry points wrap logic in `catch_unwind` (or UniFFI / `flutter_rust_bridge`), `unsafe` blocks are unwind-safe (`Drop` guards), parsers/deserializers cap recursion depth and byte sizes (`with_limit`), `[profile.release] overflow-checks = true` is set, `rustc` is current, and `--locked` builds pass `cargo audit` / `cargo deny` (`MOB-11`, `MOB-12`).
 - [ ] Zero secrets hardcoded in `.so`/`.xcframework`; runtime secrets use `secrecy`/`zeroize` or `explicit_bzero`/`OPENSSL_cleanse` (never plain `memset`); comparisons use `CRYPTO_memcmp`/`ConstantTimeEq` and OS CSPRNGs (`MOB-01`, `MOB-02`, `MOB-10`).
 - [ ] C/C++ NDK builds preserve `FORTIFY_SOURCE=2`, stack protector, PIE, full RELRO, `noexecstack`, and `-fvisibility=hidden`, with bounds-checked parsers and immutable library paths (`MOB-11`, `MOB-12`).
 - [ ] JNI code checks `env->ExceptionCheck()` after fallible calls and calls `DeleteLocalRef` inside loops (`MOB-11`, `MOB-12`).
