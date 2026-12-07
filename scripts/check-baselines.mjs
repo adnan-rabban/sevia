@@ -67,10 +67,10 @@ async function checkNodeReleases(baselines, changes) {
   }
 }
 
-async function checkOsvPackage(pkgName, currentVersion, majorPin) {
+async function checkOsvPackage(pkgName, currentVersion, majorPin, ecosystem = "npm", minorPin = null) {
   const body = {
     version: currentVersion,
-    package: { name: pkgName, ecosystem: "npm" },
+    package: { name: pkgName, ecosystem },
   };
   const data = await fetchJson("https://api.osv.dev/v1/query", {
     method: "POST",
@@ -92,6 +92,7 @@ async function checkOsvPackage(pkgName, currentVersion, majorPin) {
           const parsed = parseSemver(ev.fixed);
           if (!parsed) continue;
           if (majorPin != null && parsed[0] !== majorPin) continue;
+          if (minorPin != null && parsed[1] !== minorPin) continue;
           if (cmpSemver(ev.fixed, highestFix) > 0) {
             highestFix = ev.fixed;
           }
@@ -134,21 +135,219 @@ async function checkNpmPackages(baselines, changes) {
   }
 }
 
-function checkManualReviewStaleness(baselines) {
-  const meta = baselines?.ecosystems?.node?.manual_review_metadata || {};
-  const nowMs = Date.now();
-  const maxAgeDays = 30;
-  for (const [key, entry] of Object.entries(meta)) {
-    const reviewed = entry && typeof entry.last_reviewed === "string" ? Date.parse(entry.last_reviewed) : NaN;
-    if (Number.isNaN(reviewed)) {
-      console.warn(`Warning: manual_review_metadata.${key} is missing a valid last_reviewed date.`);
-      continue;
+async function checkRustCrates(baselines, changes) {
+  const tracked = [
+    { key: "actix_web", pkg: "actix-web", majorPin: 4, minorPin: null },
+    { key: "actix_http", pkg: "actix-http", majorPin: 3, minorPin: null },
+    { key: "actix_files", pkg: "actix-files", majorPin: 0, minorPin: 7 },
+    { key: "rustls", pkg: "rustls", majorPin: 0, minorPin: 23 },
+    { key: "h2", pkg: "h2", majorPin: 0, minorPin: 4 },
+    { key: "sqlx", pkg: "sqlx", majorPin: 0, minorPin: 8 },
+  ];
+
+  const pkgs = baselines?.ecosystems?.rust?.packages;
+  if (!pkgs) return;
+  for (const item of tracked) {
+    const current = pkgs[item.key];
+    if (!current) continue;
+    try {
+      const result = await checkOsvPackage(item.pkg, current, item.majorPin, "crates.io", item.minorPin);
+      if (result) {
+        pkgs[item.key] = result.fixed;
+        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+        changes.push(`- \`${item.pkg}\` (\`rust.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      }
+    } catch (err) {
+      console.warn(`Warning: skipped OSV check for crates.io/${item.pkg}: ${err.message}`);
     }
-    const ageDays = Math.floor((nowMs - reviewed) / (24 * 60 * 60 * 1000));
-    if (ageDays > maxAgeDays) {
+  }
+}
+
+async function checkMavenPackages(baselines, changes) {
+  const tracked = [
+    { key: "spring_boot_4", pkg: "org.springframework.boot:spring-boot", majorPin: 4, minorPin: 0 },
+    { key: "spring_boot_3_5", pkg: "org.springframework.boot:spring-boot", majorPin: 3, minorPin: 5 },
+    { key: "spring_security_7", pkg: "org.springframework.security:spring-security-web", majorPin: 7, minorPin: 0 },
+    { key: "spring_security_6_5", pkg: "org.springframework.security:spring-security-web", majorPin: 6, minorPin: 5 },
+    { key: "spring_webmvc_7", pkg: "org.springframework:spring-webmvc", majorPin: 7, minorPin: 0 },
+    { key: "tomcat_11", pkg: "org.apache.tomcat.embed:tomcat-embed-core", majorPin: 11, minorPin: 0 },
+    { key: "tomcat_10_1", pkg: "org.apache.tomcat.embed:tomcat-embed-core", majorPin: 10, minorPin: 1 },
+    { key: "jackson_databind_2_21", pkg: "com.fasterxml.jackson.core:jackson-databind", majorPin: 2, minorPin: 21 },
+    { key: "jackson_databind_2_18", pkg: "com.fasterxml.jackson.core:jackson-databind", majorPin: 2, minorPin: 18 },
+    { key: "jackson_databind_3_2", pkg: "tools.jackson.core:jackson-databind", majorPin: 3, minorPin: 2 },
+  ];
+
+  const pkgs = baselines?.ecosystems?.java?.packages;
+  if (!pkgs) return;
+  for (const item of tracked) {
+    const current = pkgs[item.key];
+    if (!current) continue;
+    try {
+      const result = await checkOsvPackage(item.pkg, current, item.majorPin, "Maven", item.minorPin);
+      if (result) {
+        pkgs[item.key] = result.fixed;
+        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+        changes.push(`- \`${item.pkg}\` (\`java.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      }
+    } catch (err) {
+      console.warn(`Warning: skipped OSV check for Maven/${item.pkg}: ${err.message}`);
+    }
+  }
+}
+
+async function checkPypiPackages(baselines, changes) {
+  const tracked = [
+    { key: "django_6_1", pkg: "Django", majorPin: 6, minorPin: 1 },
+    { key: "django_5_2_lts", pkg: "Django", majorPin: 5, minorPin: 2 },
+    { key: "starlette", pkg: "starlette", majorPin: 1, minorPin: null },
+    { key: "werkzeug", pkg: "Werkzeug", majorPin: 3, minorPin: 1 },
+    { key: "pillow", pkg: "pillow", majorPin: 13, minorPin: null },
+    { key: "authlib", pkg: "Authlib", majorPin: 1, minorPin: null },
+    { key: "urllib3", pkg: "urllib3", majorPin: 2, minorPin: null },
+    { key: "python_multipart", pkg: "python-multipart", majorPin: 0, minorPin: 0 },
+    { key: "jinja2", pkg: "Jinja2", majorPin: 3, minorPin: 1 },
+  ];
+
+  const pkgs = baselines?.ecosystems?.python?.packages;
+  if (!pkgs) return;
+  for (const item of tracked) {
+    const current = pkgs[item.key];
+    if (!current) continue;
+    try {
+      const result = await checkOsvPackage(item.pkg, current, item.majorPin, "PyPI", item.minorPin);
+      if (result) {
+        pkgs[item.key] = result.fixed;
+        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+        changes.push(`- \`${item.pkg}\` (\`python.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      }
+    } catch (err) {
+      console.warn(`Warning: skipped OSV check for PyPI/${item.pkg}: ${err.message}`);
+    }
+  }
+}
+
+async function checkGoModules(baselines, changes) {
+  const stdlibLines = [
+    { key: "1_27_min", majorPin: 1, minorPin: 27 },
+    { key: "1_26_min", majorPin: 1, minorPin: 26 },
+  ];
+  const runtimes = baselines?.ecosystems?.go?.runtime_baselines;
+  if (runtimes) {
+    for (const item of stdlibLines) {
+      const current = runtimes[item.key];
+      if (!current) continue;
+      try {
+        const result = await checkOsvPackage("stdlib", current, item.majorPin, "Go", item.minorPin);
+        if (result) {
+          runtimes[item.key] = result.fixed;
+          const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+          changes.push(`- \`go/stdlib\` (\`go.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        }
+      } catch (err) {
+        console.warn(`Warning: skipped OSV check for Go/stdlib (${item.key}): ${err.message}`);
+      }
+    }
+  }
+
+  const tracked = [
+    { key: "x_crypto", pkg: "golang.org/x/crypto", majorPin: 0, minorPin: null },
+    { key: "x_net", pkg: "golang.org/x/net", majorPin: 0, minorPin: null },
+    { key: "x_oauth2", pkg: "golang.org/x/oauth2", majorPin: 0, minorPin: null },
+    { key: "fiber_v2", pkg: "github.com/gofiber/fiber/v2", majorPin: 2, minorPin: null },
+    { key: "fiber_v3", pkg: "github.com/gofiber/fiber/v3", majorPin: 3, minorPin: null },
+    { key: "gin", pkg: "github.com/gin-gonic/gin", majorPin: 1, minorPin: null },
+    { key: "echo_v4", pkg: "github.com/labstack/echo/v4", majorPin: 4, minorPin: null },
+    { key: "chi_v5", pkg: "github.com/go-chi/chi/v5", majorPin: 5, minorPin: null },
+    { key: "golang_jwt_v5", pkg: "github.com/golang-jwt/jwt/v5", majorPin: 5, minorPin: null },
+  ];
+
+  const pkgs = baselines?.ecosystems?.go?.packages;
+  if (!pkgs) return;
+  for (const item of tracked) {
+    const current = pkgs[item.key];
+    if (!current) continue;
+    try {
+      const result = await checkOsvPackage(item.pkg, current, item.majorPin, "Go", item.minorPin);
+      if (result) {
+        pkgs[item.key] = result.fixed;
+        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+        changes.push(`- \`${item.pkg}\` (\`go.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      }
+    } catch (err) {
+      console.warn(`Warning: skipped OSV check for Go/${item.pkg}: ${err.message}`);
+    }
+  }
+}
+
+async function checkPackagistPackages(baselines, changes) {
+  const tracked = [
+    { key: "laravel_13", pkg: "laravel/framework", majorPin: 13, minorPin: null },
+    { key: "laravel_12", pkg: "laravel/framework", majorPin: 12, minorPin: null },
+    { key: "symfony_http_foundation_8", pkg: "symfony/http-foundation", majorPin: 8, minorPin: null },
+    { key: "symfony_http_foundation_7", pkg: "symfony/http-foundation", majorPin: 7, minorPin: null },
+    { key: "symfony_http_foundation_6_4", pkg: "symfony/http-foundation", majorPin: 6, minorPin: 4 },
+    { key: "symfony_security_http_8", pkg: "symfony/security-http", majorPin: 8, minorPin: null },
+    { key: "symfony_security_http_7", pkg: "symfony/security-http", majorPin: 7, minorPin: null },
+    { key: "symfony_http_kernel_8", pkg: "symfony/http-kernel", majorPin: 8, minorPin: null },
+    { key: "symfony_http_kernel_7", pkg: "symfony/http-kernel", majorPin: 7, minorPin: null },
+    { key: "twig", pkg: "twig/twig", majorPin: 3, minorPin: null },
+    { key: "livewire_4", pkg: "livewire/livewire", majorPin: 4, minorPin: null },
+    { key: "livewire_3", pkg: "livewire/livewire", majorPin: 3, minorPin: null },
+    { key: "guzzle_8", pkg: "guzzlehttp/guzzle", majorPin: 8, minorPin: null },
+    { key: "guzzle_7", pkg: "guzzlehttp/guzzle", majorPin: 7, minorPin: null },
+  ];
+
+  const pkgs = baselines?.ecosystems?.php?.packages;
+  if (!pkgs) return;
+  for (const item of tracked) {
+    const current = pkgs[item.key];
+    if (!current) continue;
+    try {
+      const result = await checkOsvPackage(item.pkg, current, item.majorPin, "Packagist", item.minorPin);
+      if (result) {
+        pkgs[item.key] = result.fixed;
+        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+        changes.push(`- \`${item.pkg}\` (\`php.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      }
+    } catch (err) {
+      console.warn(`Warning: skipped OSV check for Packagist/${item.pkg}: ${err.message}`);
+    }
+  }
+}
+
+function checkManualReviewStaleness(baselines) {
+  const nowMs = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const maxAgeDays = 30;
+
+  const staleAfterDays = baselines?.freshness_policy?.stale_after_days ?? 45;
+  const lastUpdated = typeof baselines?.last_updated === "string" ? Date.parse(baselines.last_updated) : NaN;
+  if (Number.isNaN(lastUpdated)) {
+    console.warn("Warning: baselines.json is missing a valid last_updated date.");
+  } else {
+    const fileAgeDays = Math.floor((nowMs - lastUpdated) / dayMs);
+    if (fileAgeDays > staleAfterDays) {
       console.warn(
-        `Warning: manual baseline "${key}" was last reviewed ${ageDays} days ago (${entry.last_reviewed}); verify upstream releases.`
+        `Warning: baselines.json last_updated is ${fileAgeDays} days old (${baselines.last_updated}, policy stale_after_days=${staleAfterDays}); review upstream runtimes and advisories.`
       );
+    }
+  }
+
+  for (const [ecoName, eco] of Object.entries(baselines?.ecosystems || {})) {
+    const meta = eco?.manual_review_metadata;
+    if (!meta || typeof meta !== "object") continue;
+    for (const [key, entry] of Object.entries(meta)) {
+      const reviewed = entry && typeof entry.last_reviewed === "string" ? Date.parse(entry.last_reviewed) : NaN;
+      if (Number.isNaN(reviewed)) {
+        console.warn(`Warning: ecosystems.${ecoName}.manual_review_metadata.${key} is missing a valid last_reviewed date.`);
+        continue;
+      }
+      const ageDays = Math.floor((nowMs - reviewed) / dayMs);
+      if (ageDays > maxAgeDays) {
+        console.warn(
+          `Warning: manual baseline "${ecoName}.${key}" was last reviewed ${ageDays} days ago (${entry.last_reviewed}); verify upstream releases.`
+        );
+      }
     }
   }
 }
@@ -166,6 +365,11 @@ async function main() {
   }
 
   await checkNpmPackages(baselines, changes);
+  await checkRustCrates(baselines, changes);
+  await checkMavenPackages(baselines, changes);
+  await checkPypiPackages(baselines, changes);
+  await checkGoModules(baselines, changes);
+  await checkPackagistPackages(baselines, changes);
 
   if (changes.length === 0) {
     console.log("All security baselines are up to date.");

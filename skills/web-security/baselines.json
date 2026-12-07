@@ -1,6 +1,15 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-01",
+  "last_updated": "2026-12-07",
+  "freshness_policy": {
+    "stale_after_days": 45,
+    "precedence": [
+      "live_lockfile_audit_command",
+      "baselines_json_minimum_floor"
+    ],
+    "floor_semantics": "Versions below a listed baseline indicate an unpatched line (report UNVERIFIED until confirmed in the live lockfile or container runtime). Versions at or above a baseline are NOT guaranteed CVE-free after last_updated, and newer unlisted major/minor runtime branches are NOT out-of-policy.",
+    "when_stale": "If the current date exceeds last_updated by more than stale_after_days, warn the user that baselines.json may lag upstream advisories and rely on the ecosystem audit_command."
+  },
   "ecosystems": {
     "node": {
       "runtime_baselines": {
@@ -73,52 +82,208 @@
     },
     "python": {
       "runtime_baselines": {
-        "supported_min": "3.11"
+        "supported_min": "3.11",
+        "3_11_min": "3.11.18",
+        "3_12_min": "3.12.16",
+        "3_13_min": "3.13.18",
+        "3_14_min": "3.14.10",
+        "3_15_min": "3.15.2"
+      },
+      "manual_review_metadata": {
+        "cpython_runtimes": {
+          "last_reviewed": "2026-12-07",
+          "scope": "CPython 3.11-3.15 active/security branches (3.10 reached EOL Oct 2026)"
+        }
+      },
+      "packages": {
+        "django_6_1": "6.1.4",
+        "django_5_2_lts": "5.2.20",
+        "starlette": "1.3.1",
+        "werkzeug": "3.1.9",
+        "pillow": "13.0.0",
+        "authlib": "1.9.8",
+        "urllib3": "2.8.0",
+        "python_multipart": "0.0.31",
+        "jinja2": "3.1.6"
       },
       "lockfile_install": "uv sync --locked --no-dev || pip install --require-hashes -r requirements.txt",
       "audit_command": "pip-audit --format json",
+      "advisories": [
+        {
+          "as_of": "2026-11-30",
+          "component": "cpython_and_web",
+          "summary": "CPython tarfile filter='data' PATH_MAX realpath bypass (CVE-2025-4517, CVSS 9.4); Django RasterField file-write & truncatechars_html XSS (CVE-2026-124827/115868); Starlette form-limit DoS & Windows UNC StaticFiles SSRF (CVE-2026-54283/48818); Werkzeug safe_join Windows device-name DoS (CVE-2026-102598)."
+        },
+        {
+          "as_of": "2026-11-30",
+          "component": "auth_http_parsers",
+          "summary": "Authlib JWK header injection & OIDC hash bypass (CVE-2026-27962/28498); urllib3 ProxyManager cross-origin header leak & chunked DoS (CVE-2026-44431/97687); Pillow PDF/FITS/heap parser CVEs (CVE-2026-42310/40192/112900); python-multipart DoS & traversal (CVE-2026-42561/24486); Jinja2 SandboxedEnvironment |attr breakout (CVE-2025-27516)."
+        }
+      ],
       "advisory_notes": [
-        "Enforce Pydantic v2 extra='forbid' on request DTOs, parameterized SQL bindings, yaml.safe_load(), defusedxml for XML, and IP-pinned httpx private CIDR validation."
+        "Enforce Pydantic v2 extra='forbid' on request DTOs, parameterized SQL bindings, yaml.safe_load(), defusedxml, torch.load(..., weights_only=True), tarfile filter='data' on patched runtimes, and IP-pinned httpx private CIDR validation."
       ]
     },
     "go": {
       "runtime_baselines": {
-        "supported_min": "1.26"
+        "supported_min": "1.26",
+        "1_27_min": "1.27.4",
+        "1_26_min": "1.26.11"
+      },
+      "packages": {
+        "x_crypto": "0.59.0",
+        "x_net": "0.62.0",
+        "x_oauth2": "0.27.0",
+        "fiber_v2": "2.52.14",
+        "fiber_v3": "3.4.0",
+        "gin": "1.9.1",
+        "echo_v4": "4.16.3",
+        "chi_v5": "5.4.0",
+        "golang_jwt_v5": "5.2.2"
       },
       "lockfile_install": "go mod verify && go build -mod=readonly ./...",
       "audit_command": "govulncheck -json ./...",
+      "advisories": [
+        {
+          "as_of": "2026-11-30",
+          "component": "stdlib_and_x",
+          "summary": "Go 1.27/1.26 net/http HTTP/1 CONNECT desync, HTTP/2 HPACK crash & MaxBytesReader race (CVE-2026-94439/97032/97054) and crypto/x509 distrust (CVE-2026-111943); x/crypto SSH auth/DoS & deprecated openpgp (CVE-2026-56854/56855/78662, GO-2026-5932); x/net HTML quadratic DoS & HTTP/2 flow control (CVE-2026-78661/97045/78663); x/oauth2 token OOM (CVE-2025-22868)."
+        },
+        {
+          "as_of": "2026-11-30",
+          "component": "web_frameworks_and_jwt",
+          "summary": "Echo static double-unescape traversal, HSTS bypass & Open Redirect (CVE-2026-118654/118655/118656/118657); Fiber v2/v3 route-param panic, UUIDv4 zero fallback, AutoFormat XSS & X-Real-IP spoofing (CVE-2026-25882/42554/45045, CVE-2025-66630); Chi RealIP XFF spoofing & RedirectSlashes Open Redirect (CVE-2026-72816/114437, CVE-2025-71405); golang-jwt/v5 header OOM (CVE-2025-30204)."
+        }
+      ],
       "advisory_notes": [
-        "Use json.Decoder.DisallowUnknownFields(), net/netip private CIDR DialContext guards, and crypto/subtle.ConstantTimeCompare."
+        "Use os.OpenRoot() for confined filesystem access, net.Dialer.Control IP pinning, http.Server timeouts + http.MaxBytesReader, json.Decoder.DisallowUnknownFields(), html/template, and crypto/subtle.ConstantTimeCompare."
       ]
     },
     "php": {
       "runtime_baselines": {
-        "supported_min": "8.3"
+        "supported_min": "8.3",
+        "8_3_min": "8.3.37",
+        "8_4_min": "8.4.28",
+        "8_5_min": "8.5.13",
+        "8_6_min": "8.6.0"
+      },
+      "manual_review_metadata": {
+        "php_runtimes": {
+          "last_reviewed": "2026-12-07",
+          "scope": "PHP 8.3-8.6 supported branches verified against php.net/releases (8.2 reaches EOL Dec 2026)"
+        }
+      },
+      "packages": {
+        "laravel_13": "13.44.1",
+        "laravel_12": "12.74.0",
+        "symfony_http_foundation_8": "8.1.7",
+        "symfony_http_foundation_7": "7.4.19",
+        "symfony_http_foundation_6_4": "6.4.46",
+        "symfony_security_http_8": "8.1.11",
+        "symfony_security_http_7": "7.4.23",
+        "symfony_http_kernel_8": "8.1.11",
+        "symfony_http_kernel_7": "7.4.23",
+        "twig": "3.27.0",
+        "livewire_4": "4.4.8",
+        "livewire_3": "3.8.3",
+        "guzzle_8": "8.0.1",
+        "guzzle_7": "7.15.2"
       },
       "lockfile_install": "composer install --no-dev --no-interaction --prefer-dist",
       "audit_command": "composer audit --format=json",
+      "advisories": [
+        {
+          "as_of": "2026-11-30",
+          "component": "laravel_and_livewire",
+          "summary": "Laravel 13/12 Sanctum lowest-ID user resolution, Broadcasting JSONP token leak, temporary signed URL expiration bypass & MySQL exists validation bypass (CVE-2026-142636/142622/142645/142643); Laravel 11 is EOL; Livewire v3 property-hydration & upload RCE (CVE-2025-54068, CVE-2024-47823) and v4 #[Authorize] parameter-order bypass (GHSA-mhf7-xp6r-6qrc)."
+        },
+        {
+          "as_of": "2026-11-30",
+          "component": "symfony_twig_guzzle",
+          "summary": "Symfony IpUtils IPv6 transition bypass, HeaderUtils ReDoS, Inline Fragment Forwarded-header injection, X509 DN spoofing & programmatic login checkPostAuth bypass (CVE-2026-48736/108082/123339/45063/123746); Twig sandbox bypasses & use-tag code injection (CVE-2026-24425/46633/46635/47732/48805); Guzzle HTTPS-proxy cleartext downgrade & host-only cookie leak (CVE-2026-55568/67355)."
+        }
+      ],
       "advisory_notes": [
-        "In Laravel/Symfony, use $request->validated() instead of $request->all(), define explicit $fillable (never $guarded = []), avoid unserialize() on untrusted input, and use hash_equals()."
+        "In Laravel/Symfony, use $request->validated() instead of $request->all(), define explicit $fillable (never $guarded = []), lock sensitive Livewire properties with #[Locked], avoid unserialize() and phar:// wrappers on untrusted input, and use hash_equals()."
       ]
     },
     "rust": {
       "runtime_baselines": {
-        "supported_min_edition": "2021"
+        "supported_min_edition": "2021",
+        "recommended_edition": "2024"
+      },
+      "manual_review_metadata": {
+        "rust_editions": {
+          "last_reviewed": "2026-12-07",
+          "scope": "Rust Cargo editions and MSRV guidance (crates verified via crates.io OSV)"
+        }
+      },
+      "packages": {
+        "actix_web": "4.18.2",
+        "actix_http": "3.21.3",
+        "actix_files": "0.7.4",
+        "rustls": "0.23.46",
+        "h2": "0.4.16",
+        "sqlx": "0.8.1"
       },
       "lockfile_install": "cargo build --locked --release",
       "audit_command": "cargo audit --json",
+      "advisories": [
+        {
+          "as_of": "2026-11-30",
+          "component": "actix_and_h2",
+          "summary": "Actix decompression OOM & Brotli large-window DoS (RUSTSEC-2026-0447/0448/0455), HTTP/1 request smuggling & keep-alive timeout bypass (RUSTSEC-2026-0446/0552/0553/0554), Windows 8.3 short-name hidden file disclosure in actix-files (RUSTSEC-2026-0443), and hyper/h2 unbounded empty DATA frame DoS (RUSTSEC-2026-0258)."
+        },
+        {
+          "as_of": "2026-11-15",
+          "component": "rustls_and_sqlx",
+          "summary": "rustls TLS 1.3 encryption-level boundary, Debug secret leakage, and Brotli cert decompression DoS (RUSTSEC-2026-0285/0346/0348); sqlx binary protocol truncation overflow (RUSTSEC-2024-0363)."
+        }
+      ],
       "advisory_notes": [
-        "Verify Cargo.lock is committed, avoid unsafe blocks on untrusted input parsers, and run cargo-audit / cargo-deny for RUSTSEC advisories."
+        "Verify Cargo.lock is committed, avoid unsafe blocks on untrusted input parsers, enable [profile.release] overflow-checks = true, and run cargo-audit / cargo-deny for RUSTSEC advisories."
       ]
     },
     "java": {
       "runtime_baselines": {
-        "supported_min_lts": "21"
+        "supported_min_lts": "21",
+        "21_lts_min": "21.0.13",
+        "25_lts_min": "25.0.5"
+      },
+      "manual_review_metadata": {
+        "openjdk_lts": {
+          "last_reviewed": "2026-12-07",
+          "scope": "OpenJDK/Temurin Java 21 LTS and 25 LTS CPU security releases (Maven packages verified via OSV)"
+        }
+      },
+      "packages": {
+        "spring_boot_4": "4.0.6",
+        "spring_boot_3_5": "3.5.14",
+        "spring_security_7": "7.0.6",
+        "spring_security_6_5": "6.5.11",
+        "spring_webmvc_7": "7.0.9",
+        "tomcat_11": "11.0.29",
+        "tomcat_10_1": "10.1.62",
+        "jackson_databind_2_21": "2.21.8",
+        "jackson_databind_2_18": "2.18.12",
+        "jackson_databind_3_2": "3.2.4"
       },
       "lockfile_install": "./gradlew check --no-daemon (with dependencyLocking { lockAllConfigurations() }; use --write-locks only for manual lock updates)",
       "audit_command": "dependency-check --scan . --format JSON",
+      "advisories": [
+        {
+          "as_of": "2026-11-30",
+          "component": "spring",
+          "summary": "Spring Boot/Security EndpointRequest & PathRequest trailing-slash authorization bypass (CVE-2026-59414), Jersey/Actuator health path-collision auth bypasses (CVE-2026-22731/22733), and Spring WebMVC security patches (GHSA-j9f9-w8pj-32f8, GHSA-pc63-qcmh-9cmg)."
+        },
+        {
+          "as_of": "2026-11-30",
+          "component": "tomcat_and_jackson",
+          "summary": "Apache Tomcat 11.0.x/10.1.x TLS & DoS security releases (CVE-2026-95517, CVE-2026-68525) and jackson-databind 2.x/3.x polymorphic validation bypass & DoS fixes (CVE-2026-110879, CVE-2026-54512)."
+        }
+      ],
       "advisory_notes": [
-        "Disable DTD/external entities on XMLInputFactory/DocumentBuilderFactory (XXE), avoid ObjectInputStream on untrusted bytes, and pin Jackson polymorphic types."
+        "Disable DTD/external entities on XMLInputFactory/DocumentBuilderFactory (XXE), avoid ObjectInputStream on untrusted bytes, pin Jackson polymorphic types with BasicPolymorphicTypeValidator, and avoid EOL open-source Spring lines where fixes are commercial-only."
       ]
     }
   }

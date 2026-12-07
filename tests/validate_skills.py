@@ -182,9 +182,19 @@ def check_resources_and_baselines() -> None:
     if b_raw:
         try:
             b = json.loads(b_raw)
-            for key in ("schema_version", "last_updated", "ecosystems"):
+            for key in ("schema_version", "last_updated", "freshness_policy", "ecosystems"):
                 if key not in b:
                     err(f"baselines.json: missing top-level key '{key}'")
+            fp = b.get("freshness_policy")
+            if isinstance(fp, dict):
+                if not isinstance(fp.get("stale_after_days"), int) or fp.get("stale_after_days", 0) <= 0:
+                    err("baselines.json: freshness_policy.stale_after_days must be a positive integer")
+                if not isinstance(fp.get("precedence"), list) or not fp.get("precedence"):
+                    err("baselines.json: freshness_policy.precedence must be a non-empty list")
+                if not isinstance(fp.get("floor_semantics"), str) or not fp.get("floor_semantics").strip():
+                    err("baselines.json: freshness_policy.floor_semantics must be a non-empty string")
+            elif "freshness_policy" in b:
+                err("baselines.json: freshness_policy must be an object")
             node_rt = b.get("ecosystems", {}).get("node", {}).get("runtime_baselines", {})
             for line in ("22_lts", "24_lts", "26_active_lts"):
                 if line not in node_rt:
