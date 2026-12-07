@@ -175,7 +175,23 @@ def check_resources_and_baselines() -> None:
         if stale in web_skill_txt:
             err(f"skills/web-security/SKILL.md: stale reference to {stale}")
 
-    read_text("skills/mobile-security/resources/01-android-ios-deep-dive.md")
+    expected_mobile_resources = [
+        "01-android-platform.md",
+        "02-ios-platform.md",
+        "stacks/react-native-expo.md",
+        "stacks/flutter.md",
+        "stacks/native-ffi-rust-cpp.md",
+    ]
+    for fname in expected_mobile_resources:
+        rel = f"skills/mobile-security/resources/{fname}"
+        txt = read_text(rel)
+        if "01-android-ios-deep-dive.md" in txt:
+            err(f"{rel}: stale reference to 01-android-ios-deep-dive.md")
+
+    mob_skill_txt = read_text("skills/mobile-security/SKILL.md")
+    if "01-android-ios-deep-dive.md" in mob_skill_txt:
+        err("skills/mobile-security/SKILL.md: stale reference to 01-android-ios-deep-dive.md")
+
     read_text("skills/desktop-security/resources/01-electron-tauri-native-deep-dive.md")
 
     b_raw = read_text("skills/web-security/baselines.json")
@@ -289,7 +305,7 @@ def main() -> int:
 
     print(
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16), 14 deep-dive resources, baselines.json, and 12 plugin manifests validated."
+        "desktop: DSK-01..16), 18 deep-dive resources, baselines.json, and 12 plugin manifests validated."
     )
     return 0
 
