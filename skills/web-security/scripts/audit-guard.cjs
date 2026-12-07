@@ -1,5 +1,5 @@
 /**
- * audit-guard.cjs (sevia v1.0.0)
+ * audit-guard.cjs (sevia v1.0.1)
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
  * Usage:

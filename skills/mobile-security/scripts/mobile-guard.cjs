@@ -1,5 +1,5 @@
 /**
- * mobile-guard.cjs (sevia v1.0.0)
+ * mobile-guard.cjs (sevia v1.0.1)
  * Standalone zero-dependency mobile attack-surface inventory and evidence-based findings validator.
  *
  * Usage:

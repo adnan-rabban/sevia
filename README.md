@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/sevia"><img src="https://img.shields.io/npm/v/sevia?style=flat-square&color=cb3837&label=npm" alt="npm version" /></a>
-  <a href="https://github.com/adnan-rabban/sevia/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adnan-rabban/sevia/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status" /></a>
+  <a href="https://github.com/adnan-rabban/sevia/actions/workflows/ci.yml"><img src="https://github.com/adnan-rabban/sevia/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
   <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22+" /></a>
   <a href="https://skills.sh/adnan-rabban/sevia"><img src="https://img.shields.io/badge/skills.sh-3%20skills-0A0A0A?style=flat-square" alt="skills.sh" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f4c430?style=flat-square" alt="MIT license" /></a>

@@ -2,6 +2,12 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [1.0.1] - 2026-12-08
+
+### Fixed
+- Updated `README.md` asset image links to raw GitHub URLs so screenshots and banners render cleanly on `npmjs.com`.
+- Replaced the slow `shields.io` workflow status badge with GitHub's native CI badge and switched the `skills.sh` badge to a stable status badge so both GitHub and `npmjs.com` render without broken or error badges.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
