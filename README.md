@@ -2,10 +2,10 @@
   <img src="assets/banner.png" alt="sevia: Multi-Platform Security Skills for AI Coding Agents" width="100%" />
 </p>
 
-<h3 align="center">Preventive security guardrails and structured offline audits for AI coding agents.</h3>
+<h3 align="center">Anti-slop preventive security guardrails and structured offline audits for AI coding agents.</h3>
 
 <p align="center">
-  <strong>76 rules</strong> across 3 platforms &nbsp;&middot;&nbsp; Zero dependencies &nbsp;&middot;&nbsp; 100% offline audit-guard
+  <strong>76 rules</strong> across 3 platforms &nbsp;&middot;&nbsp; <strong>22</strong> CI-verified deep-dive resources &nbsp;&middot;&nbsp; Zero dependencies &nbsp;&middot;&nbsp; 100% offline audit-guard
 </p>
 
 <p align="center">
@@ -80,13 +80,13 @@ pi install git:github.com/adnan-rabban/sevia
 
 ## Platform Coverage (76 Rules)
 
-`sevia` splits security rules by runtime surface so your agent loads only the guardrails your codebase needs: `web-security` covers backend and browser web code, while `mobile-security` and `desktop-security` cover client-side hardening. Architecture stays yours; insecure shortcuts never ship.
+`sevia` is a **preventive security guardrail** (`during` mode) and **structured offline auditor** (`after` mode) designed to **complement** SAST/SCA tools (such as Semgrep, CodeQL, Trail of Bits rulesets, and native lockfile scanners) by blocking insecure AI-generated patterns before they enter a diff. Rules split by runtime surface so your agent loads only the OS and stack packs your codebase uses: `web-security` covers backend and browser web code, while `mobile-security` and `desktop-security` cover client-side hardening across 22 `Tell / Why / Fix` deep-dive resources with checklists.
 
 | Platform | Skill | Rules &amp; Standards | Key Surfaces Covered |
 | :--- | :--- | :--- | :--- |
 | **Web (Backend &amp; Browser)** | **`web-security`** | `SEC-01`–`SEC-37` + conditional `WEB-01`–`WEB-07` *(OWASP 2025 / LLM 2026 / ASVS 5.0)* | Node.js, Python, Go, PHP/Laravel, Rust, Java; auth/OAuth/BOLA, SSRF, payments, AI/LLM/MCP, Docker/CI, Next.js/Supabase/Firebase, browser UI guards, 12 deep-dive resources, `baselines.json`, and `audit-guard.cjs` |
-| **Mobile (Client)** | **`mobile-security`** | `MOB-01`–`MOB-16` *(OWASP MASVS v2.1 / MASTG v2)* | Android, iOS, Expo/React Native, Flutter, Rust/C++ FFI; Keychain/Keystore vaults, `network_security_config`, SPKI pinning, Play Integrity / App Attest, tapjacking/task hijacking, WebViews, deep links + 5 composable OS &amp; stack resources |
-| **Desktop (Client)** | **`desktop-security`** | `DSK-01`–`DSK-16` | Electron, Tauri, and OS-level desktop hardening (Windows, macOS, Linux); renderer/IPC isolation, Electron Fuses &amp; ASAR integrity, Flatpak/Snap/macOS sandboxing, DPAPI/Keychain/libsecret, code signing &amp; auto-updaters + 5 composable OS &amp; stack resources |
+| **Mobile (Client)** | **`mobile-security`** | `MOB-01`–`MOB-16` *(OWASP MASVS v2.1 / MASTG v2)* | Composable 2-layer OS + stack packs (5 resources): **Android 10–17** (Keystore StrongBox, `ContentProvider` SQLi, `FileProvider`, `IntentSanitizer`, Android 14+ DCL `setReadOnly()`, Play Integrity), **iOS 18/26/27+** (`FileProtectionType.complete`, Keychain uninstall guard, App Attest `signCount`, `os.Logger`), **Expo/React Native** (CNG plugins, `expo-updates` signing, `redux-persist`/Zustand traps), **Flutter** (`dart:io` BoringSSL, v10&rarr;v11 storage, release `print()` leaks), and **Rust/C++ NDK FFI** (`rustls-platform-verifier`, `catch_unwind`, `bincode` caps, DSE-safe zeroization) |
+| **Desktop (Client)** | **`desktop-security`** | `DSK-01`–`DSK-16` | Composable 2-layer OS + framework packs (5 resources): **Windows 11** (per-user DPAPI, Named Pipe squatting/SQOS, `ProcessImageLoadPolicy`, elevated reparse-point LPE, MotW), **macOS 15/26/27+** (Data Protection Keychain, `.pkg` root TOCTOU, XPC `setCodeSigningRequirement`, Sparkle EdDSA), **Linux** (Wayland/Flatpak escape blocks, Polkit `system-bus-name`, `SO_PEERCRED`, `prctl(PR_SET_DUMPABLE, 0)`), **Electron** (`@electron/fuses`, `contextBridge` `_event` strip, `asarUnpack` gap, 2025–2026 advisories), and **Tauri v2** (`capabilities`, `assetProtocol`, `tauri-plugin-store` trap, Windows `WEBVIEW2` scrubbing, Ed25519 updater) |
 
 ## Structured Offline Audits (`audit-guard.cjs`)
 
@@ -123,8 +123,8 @@ With sevia (illustrative):
 | :---: | :---: |
 | <img src="assets/before-client.png" alt="Mobile and desktop security without sevia" width="100%" /> | <img src="assets/after-client.png" alt="Mobile and desktop security with sevia" width="100%" /> |
 
-- **Mobile:** Replaces `AsyncStorage`/plaintext secrets with hardware Keychain/Keystore vaults, cert pinning, and Android `network_security_config`.
-- **Desktop:** Locks down Electron Fuses/ASAR, Tauri v2 capabilities, OS sandboxing, and signed auto-updates.
+- **Mobile:** Replaces plaintext `AsyncStorage`/`redux-persist`/`get_storage`/`hive` with hardware Keychain/Keystore vaults, enforces Android 14+ DCL `setReadOnly()` and `ContentProvider`/`IntentSanitizer` safety, iOS `FileProtectionType.complete` + uninstall sentinel, Expo OTA code signing, Flutter `dart:io` TLS adapters, and Rust/C++ FFI panic/OOM containment.
+- **Desktop:** Locks down Electron Fuses/ASAR + `contextBridge` `_event` stripping + 2026 IPC advisories, Tauri v2 `capabilities` + `assetProtocol` + `WEBVIEW2` scrubbing, Windows Named Pipes/reparse-point LPE/`ProcessImageLoadPolicy`, macOS Data Protection Keychain/`.pkg` TOCTOU/XPC, and Linux Flatpak/Polkit/`SO_PEERCRED`/`prctl`.
 
 ## Modes & CLI
 
