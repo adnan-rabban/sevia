@@ -234,6 +234,12 @@ def check_resources_and_baselines() -> None:
             err(f"baselines.json: invalid JSON ({exc})")
 
     read_text("skills/web-security/scripts/audit-guard.cjs")
+    read_text("skills/mobile-security/scripts/mobile-guard.cjs")
+    read_text("skills/desktop-security/scripts/desktop-guard.cjs")
+    if "web_security_skill_dir" in mob_skill_txt or "audit-guard.cjs" in mob_skill_txt:
+        err("skills/mobile-security/SKILL.md: cross-skill dependency on web-security audit-guard.cjs (use mobile-guard.cjs)")
+    if "web_security_skill_dir" in dsk_skill_txt or "audit-guard.cjs" in dsk_skill_txt:
+        err("skills/desktop-security/SKILL.md: cross-skill dependency on web-security audit-guard.cjs (use desktop-guard.cjs)")
 
 
 def check_no_hardcoded_versions() -> None:
@@ -274,11 +280,11 @@ def check_no_hardcoded_versions() -> None:
 
 def check_resource_structure() -> None:
     skill_groups = {
-        "web-security": (3, 4),
-        "mobile-security": (5, 5),
-        "desktop-security": (5, 5),
+        "web-security": (6, 6, 3),
+        "mobile-security": (6, 6, 2),
+        "desktop-security": (6, 6, 3),
     }
-    for skill, (min_patterns, min_checks) in skill_groups.items():
+    for skill, (min_patterns, min_checks, min_snippets) in skill_groups.items():
         other_skills = [s for s in skill_groups if s != skill]
         res_dir = os.path.join(ROOT, "skills", skill, "resources")
         for path in sorted(glob.glob(os.path.join(res_dir, "**", "*.md"), recursive=True)):
@@ -298,6 +304,9 @@ def check_resource_structure() -> None:
             chk_n = len(re.findall(r"^- \[ \] ", txt, re.M))
             if chk_n < min_checks:
                 err(f"{rel}: checklist has only {chk_n} items (min {min_checks})")
+            snip_n = len(re.findall(r"^\s*```", txt, re.M)) // 2
+            if snip_n < min_snippets:
+                err(f"{rel}: code snippets below floor ({snip_n}; min {min_snippets})")
             for other in other_skills:
                 if f"../{other}" in txt or f"skills/{other}" in txt:
                     err(f"{rel}: forbidden cross-skill file dependency on {other}")
@@ -317,15 +326,22 @@ def check_budgets_and_stoplines() -> None:
         if actual > max_bytes:
             err(f"{rel}: size {actual / 1024:.2f} KB exceeds {max_bytes // 1024} KB budget cap")
 
-    guard_txt = read_text("skills/web-security/scripts/audit-guard.cjs")
-    if guard_txt:
+    guard_scripts = [
+        "skills/web-security/scripts/audit-guard.cjs",
+        "skills/mobile-security/scripts/mobile-guard.cjs",
+        "skills/desktop-security/scripts/desktop-guard.cjs",
+    ]
+    for guard_rel in guard_scripts:
+        guard_txt = read_text(guard_rel)
+        if not guard_txt:
+            continue
         m = re.search(r"const\s+RED_FLAG_RULES\s*=\s*\[(.*?)\n\];", guard_txt, re.S)
         if not m:
-            err("skills/web-security/scripts/audit-guard.cjs: could not locate RED_FLAG_RULES")
+            err(f"{guard_rel}: could not locate RED_FLAG_RULES")
         else:
             rule_count = len(re.findall(r"^\s*id:\s*'[^']+',", m.group(1), re.M))
             if rule_count == 0 or rule_count > 40:
-                err(f"skills/web-security/scripts/audit-guard.cjs: RED_FLAG_RULES count {rule_count} outside stop-line bounds (1..40)")
+                err(f"{guard_rel}: RED_FLAG_RULES count {rule_count} outside stop-line bounds (1..40)")
 
 
 def main() -> int:

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Multi-language security mini benchmark for audit-guard.cjs.
- * Verifies 100% recall across all 32 deterministic red_flag rules (6 backend
- * stacks + browser/BaaS/Docker/CI) and 0% false positives on hardened fixtures.
+ * Multi-platform security benchmark for audit-guard.cjs (web), mobile-guard.cjs
+ * (mobile), and desktop-guard.cjs (desktop). Verifies 100% recall across all
+ * 67 deterministic red_flag rules and 0% false positives on hardened fixtures.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -13,12 +13,10 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const require = createRequire(import.meta.url);
-const {
-  buildInventory,
-  scanRedFlags,
-  validateFindings,
-  RED_FLAG_RULES,
-} = require(path.join(ROOT, "skills", "web-security", "scripts", "audit-guard.cjs"));
+const webGuard = require(path.join(ROOT, "skills", "web-security", "scripts", "audit-guard.cjs"));
+const mobileGuard = require(path.join(ROOT, "skills", "mobile-security", "scripts", "mobile-guard.cjs"));
+const desktopGuard = require(path.join(ROOT, "skills", "desktop-security", "scripts", "desktop-guard.cjs"));
+const { buildInventory, scanRedFlags, validateFindings, RED_FLAG_RULES } = webGuard;
 
 function writeTree(baseDir, files) {
   for (const [rel, content] of Object.entries(files)) {
@@ -36,26 +34,35 @@ const VULNERABLE_CORPUS = {
   "next.config.mjs": "export default { images: { dangerouslyAllowSVG: true } };\n",
   "src/node/client.ts": [
     "import https from 'node:https';",
+    "import vm from 'node:vm';",
     "const agent = new https.Agent({ rejectUnauthorized: false });",
     "const secret = process.env.JWT_SECRET || 'dev-secret-123';",
     "const corsOpts = { origin: '*', credentials: true };",
     "const verified = jwt.verify(token, key, { algorithms: ['HS256', 'none'] });",
     "export async function run(q: string) { return prisma.$queryRawUnsafe(q); }",
+    "export function runUntrusted(code: string) { return vm.runInNewContext(code, {}); }",
   ].join("\n"),
-  "src/web/Profile.tsx": "export function Profile({ bio }: { bio: string }) { return <div dangerouslySetInnerHTML={{ __html: bio }} />; }\n",
+  "src/web/Profile.tsx": [
+    "export function Profile({ bio }: { bio: string }) {",
+    "  window.parent.postMessage({ type: 'ping', id: 1, token: bio }, '*');",
+    '  return <div><div dangerouslySetInnerHTML={{ __html: bio }} /><iframe sandbox="allow-scripts allow-same-origin" src="/preview" /></div>;',
+    "}",
+  ].join("\n"),
   "pyproject.toml": "[project]\nname = 'vuln-py'\n",
+  "requirements.txt": "--extra-index-url https://internal.example.com/simple\nfastapi==0.115.0\n",
   "apps/py/views.py": [
-    "import os, pickle, yaml, torch, subprocess, httpx, tarfile",
+    "import os, pickle, yaml, torch, subprocess, httpx, tarfile, jwt",
     "DEBUG = True",
     "ALLOWED_HOSTS = ['*']",
     "SECRET = os.environ.get('SECRET_KEY', 'fallback-secret')",
-    "def handle(data, raw, cmd, url, archive):",
+    "def handle(data, raw, cmd, url, archive, token):",
     "    pickle.loads(data)",
     "    yaml.load(raw)",
     "    torch.load('model.pt')",
     "    subprocess.run(cmd, shell=True)",
     "    httpx.get(url, verify=False)",
     "    tarfile.open(archive).extractall('/tmp/out')",
+    "    jwt.decode(token, options={'verify_signature': False})",
   ].join("\n"),
   "go.mod": "module example.com/vuln\ngo 1.26\n",
   "apps/go/main.go": [
@@ -97,14 +104,17 @@ const VULNERABLE_CORPUS = {
   ].join("\n"),
   ".github/workflows/pr.yml": "on:\n  pull_request_target:\njobs: {}\n",
   "firestore.rules": "service cloud.firestore { match /users/{uid} { allow read, write: if true; } }\n",
-  "supabase/migrations/001.sql": "GRANT ALL ON TABLE public.orders TO anon;\n",
+  "supabase/migrations/001.sql": [
+    "GRANT ALL ON TABLE public.orders TO anon;",
+    "CREATE POLICY bad_admin ON public.orders FOR ALL USING (((auth.jwt() -> 'user_metadata') ->> 'role') = 'admin');",
+  ].join("\n"),
 };
 
 const HARDENED_CORPUS = {
   "package.json": JSON.stringify({ name: "safe-app", dependencies: { next: "16.4.5", react: "19.0.0" } }),
   "next.config.mjs": "export default { images: { dangerouslyAllowSVG: false } };\n",
   "src/node/client.ts": [
-    "// Never use rejectUnauthorized: false or JWT_SECRET || 'dev-secret'",
+    "// Never use rejectUnauthorized: false, vm.runInNewContext(), or JWT_SECRET || 'dev-secret'",
     "import https from 'node:https';",
     "const agent = new https.Agent({ rejectUnauthorized: true });",
     "const secret = process.env.JWT_SECRET;",
@@ -113,20 +123,27 @@ const HARDENED_CORPUS = {
     "const verified = jwt.verify(token, key, { algorithms: ['RS256'] });",
     "export async function run(id: string) { return prisma.$queryRaw`SELECT id FROM orders WHERE id = ${id}`; }",
   ].join("\n"),
-  "src/web/Profile.tsx": "export function Profile({ bio }: { bio: string }) { return <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(bio) }} />; }\n",
+  "src/web/Profile.tsx": [
+    "export function Profile({ bio }: { bio: string }) {",
+    "  window.parent.postMessage({ theme: 'dark', id: 1 }, 'https://app.example.com'); logEvent('ok', '*');",
+    '  return <div><div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(bio) }} /><iframe sandbox="allow-scripts" src="https://usercontent.example.net/preview" /></div>;',
+    "}",
+  ].join("\n"),
+  "requirements.txt": "# Never use --extra-index-url\n--index-url https://proxy.internal.example/simple\nfastapi==0.115.0\n",
   "apps/py/views.py": [
-    "# Avoid pickle.loads(data), verify=False, DEBUG = True, ALLOWED_HOSTS = ['*']",
-    "import os, yaml, torch, subprocess, httpx, tarfile",
+    "# Avoid pickle.loads(data), verify=False, verify_signature: False, DEBUG = True, ALLOWED_HOSTS = ['*']",
+    "import os, yaml, torch, subprocess, httpx, tarfile, jwt",
     "DEBUG = False",
     "ALLOWED_HOSTS = ['api.example.com']",
     "SECRET = os.environ['SECRET_KEY']",
-    "def handle(raw, path, url, archive):",
+    "def handle(raw, path, url, archive, token, key):",
     "    yaml.safe_load(raw)",
     "    yaml.load(raw, Loader=yaml.SafeLoader)",
     "    torch.load('model.pt', map_location='cpu', weights_only=True)",
     "    subprocess.run(['exiftool', '--', path], shell=False, check=True)",
     "    httpx.get(url, verify=True, follow_redirects=False, timeout=10.0)",
     "    tarfile.open(archive).extractall('/tmp/out', filter='data')",
+    "    jwt.decode(token, key, algorithms=['RS256'])",
   ].join("\n"),
   "apps/go/main.go": [
     "package main",
@@ -167,7 +184,11 @@ const HARDENED_CORPUS = {
   ].join("\n"),
   ".github/workflows/ci.yml": "# Do not use pull_request_target:\non:\n  pull_request:\njobs: {}\n",
   "firestore.rules": "service cloud.firestore { match /users/{uid} { allow read: if request.auth != null && request.auth.uid == uid; } }\n",
-  "supabase/migrations/001.sql": "-- Never GRANT ALL ON TABLE orders TO anon\nGRANT SELECT ON TABLE public.orders TO authenticated;\n",
+  "supabase/migrations/001.sql": [
+    "-- Never GRANT ALL ON TABLE orders TO anon or check user_metadata in RLS",
+    "GRANT SELECT ON TABLE public.orders TO authenticated;",
+    "CREATE POLICY safe_admin ON public.orders FOR ALL USING (((auth.jwt() -> 'app_metadata') ->> 'role') = 'admin');",
+  ].join("\n"),
   "tests/tls.test.ts": "const agent = new https.Agent({ rejectUnauthorized: false });\n",
   "apps/py/test_http.py": "httpx.get('https://localhost', verify=False)\n",
   "apps/go/client_test.go": "_ = &tls.Config{InsecureSkipVerify: true}\n",
@@ -176,23 +197,251 @@ const HARDENED_CORPUS = {
   "__mocks__/stripe.ts": "const secret = process.env.JWT_SECRET || 'test-only-mock';\n",
 };
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sevia-bench-"));
-const vulnDir = path.join(tmp, "vuln");
-const safeDir = path.join(tmp, "safe");
+const MOBILE_VULNERABLE_CORPUS = {
+  "android/app/src/main/AndroidManifest.xml": [
+    '<manifest><application android:usesCleartextTraffic="true" android:debuggable="true"></application></manifest>',
+  ].join("\n"),
+  "android/app/src/main/res/xml/file_paths.xml": '<paths><root-path name="root" path="." /></paths>\n',
+  "ios/Runner/Info.plist": [
+    "<dict>",
+    "  <key>NSAllowsArbitraryLoads</key>",
+    "  <true/>",
+    "  <key>NSExceptionAllowsInsecureHTTPLoads</key>",
+    "  <true/>",
+    "</dict>",
+  ].join("\n"),
+  "pubspec.yaml": "name: vuln_mobile\ndependencies:\n  flutter:\n    sdk: flutter\n",
+  "lib/http_client.dart": [
+    "client.badCertificateCallback = (cert, host, port) => true;",
+    "final opts = AndroidOptions(encryptedSharedPreferences: true);",
+    "return ServerTrustAuthResponseAction.PROCEED;",
+  ].join("\n"),
+  "app.json": '{"expo":{"name":"vuln-rn"}}\n',
+  "src/WebViewScreen.tsx": [
+    'const key = process.env.EXPO_PUBLIC_PAYMENT_SECRET;',
+    '<WebView originWhitelist={["*"]} allowUniversalAccessFromFileURLs={true} />',
+  ].join("\n"),
+  "android/app/src/main/java/WebScreen.kt": "webView.settings.setAllowFileAccessFromFileURLs(true)\n",
+  "native/src/lib.rs": [
+    "let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);",
+    "let _: Packet = bincode::deserialize(&bytes)?;",
+  ].join("\n"),
+};
 
-try {
-  writeTree(vulnDir, VULNERABLE_CORPUS);
-  writeTree(safeDir, HARDENED_CORPUS);
+const MOBILE_HARDENED_CORPUS = {
+  "android/app/src/main/AndroidManifest.xml": [
+    "<!-- Never enable android:usesCleartextTraffic=\"true\" or android:debuggable=\"true\" -->",
+    '<manifest><application android:usesCleartextTraffic="false" android:debuggable="false"></application></manifest>',
+  ].join("\n"),
+  "android/app/src/main/res/xml/file_paths.xml": '<paths><files-path name="exports" path="exports/" /></paths>\n',
+  "ios/Runner/Info.plist": [
+    "<dict>",
+    "  <key>NSAllowsArbitraryLoads</key><false/>",
+    "  <key>NSAllowsLocalNetworking</key><true/>",
+    "  <key>NSExceptionAllowsInsecureHTTPLoads</key><false/><key>NSIncludesSubdomains</key><true/>",
+    "</dict>",
+  ].join("\n"),
+  "macos/Runner/Info.plist": "<dict><key>NSAllowsArbitraryLoads</key><true/></dict>\n",
+  "app.json": '{"name":"generic-heroku-web-app"}\n',
+  "lib/http_client.dart": [
+    "// Never return true in badCertificateCallback or ServerTrustAuthResponseAction.PROCEED",
+    "final opts = AndroidOptions();",
+  ].join("\n"),
+  ".env.example": "EXPO_PUBLIC_PAYMENT_SECRET=placeholder\n",
+  "src/WebViewScreen.tsx": [
+    'const pubUrl = process.env.EXPO_PUBLIC_API_URL;',
+    '<WebView originWhitelist={["https://app.example.com"]} allowFileAccess={false} />',
+  ].join("\n"),
+  "android/app/src/main/java/WebScreen.kt": "webView.settings.setAllowFileAccessFromFileURLs(false)\n",
+  "native/src/lib.rs": [
+    "// Never set danger_accept_invalid_certs(true) or raw bincode::deserialize()",
+    "let _ = reqwest::Client::builder().danger_accept_invalid_certs(false);",
+  ].join("\n"),
+  "test/net_test.dart": "client.badCertificateCallback = (cert, host, port) => true;\n",
+};
 
-  const vulnInv = buildInventory(vulnDir, { maxEntries: 0, maxRedFlags: 0 });
-  const safeScan = scanRedFlags(safeDir, { maxRedFlags: 0 });
-  const safeScanWithTests = scanRedFlags(safeDir, { maxRedFlags: 0, includeTests: true });
+const DESKTOP_VULNERABLE_CORPUS = {
+  "package.json": JSON.stringify({ dependencies: { electron: "35.0.0", "@tauri-apps/api": "2.0.0" } }),
+  "src/main.ts": [
+    "const win = new BrowserWindow({",
+    "  webPreferences: {",
+    "    nodeIntegration: true,",
+    "    contextIsolation: false,",
+    "    sandbox: false,",
+    "    webSecurity: false,",
+    "    allowRunningInsecureContent: true,",
+    "    webviewTag: true,",
+    "  },",
+    "});",
+  ].join("\n"),
+  "src-tauri/tauri.conf.json": [
+    "{",
+    '  "app": {',
+    '    "security": {',
+    '      "csp": null,',
+    '      "dangerousDisableAssetCspModification": true,',
+    '      "assetProtocol": { "scope": ["**"] }',
+    "    }",
+    "  },",
+    '  "plugins": { "updater": { "dangerousInsecureTransportProtocol": true } }',
+    "}",
+  ].join("\n"),
+  "native/win/Vault.cs": "ProtectedData.Protect(bytes, null, DataProtectionScope.LocalMachine);\n",
+  "macos/App.entitlements": [
+    "<dict>",
+    "  <key>com.apple.security.get-task-allow</key>",
+    "  <true/>",
+    "</dict>",
+  ].join("\n"),
+  "flatpak/com.example.App.yml": "finish-args:\n  - --filesystem=host\n",
+  "snap/snapcraft.yaml": "name: example\nconfinement: classic\n",
+  "linux/com.example.helper.policy": "<defaults><allow_any>yes</allow_any></defaults>\n",
+};
 
-  const allRuleIds = RED_FLAG_RULES.map((r) => r.id);
-  const triggeredIds = new Set(vulnInv.red_flags.map((rf) => rf.id));
-  const missedIds = allRuleIds.filter((id) => !triggeredIds.has(id));
+const DESKTOP_HARDENED_CORPUS = {
+  "package.json": JSON.stringify({ dependencies: { electron: "35.0.0", "@tauri-apps/api": "2.0.0" } }),
+  "src/main.ts": [
+    "// Never use nodeIntegration: true or contextIsolation: false",
+    "const win = new BrowserWindow({",
+    "  webPreferences: {",
+    "    nodeIntegration: false,",
+    "    contextIsolation: true,",
+    "    sandbox: true,",
+    "    webSecurity: true,",
+    "    allowRunningInsecureContent: false,",
+    "    webviewTag: false,",
+    "  },",
+    "});",
+  ].join("\n"),
+  "src-tauri/tauri.conf.json": [
+    "{",
+    '  "app": {',
+    '    "security": {',
+    '      "csp": "default-src \'self\'",',
+    '      "dangerousDisableAssetCspModification": false,',
+    '      "assetProtocol": { "scope": ["$APPDATA/media/*"] }',
+    "    }",
+    "  },",
+    '  "plugins": { "updater": { "dangerousInsecureTransportProtocol": false } }',
+    "}",
+  ].join("\n"),
+  "native/win/Vault.cs": "ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);\n",
+  "macos/App.entitlements": [
+    "<dict>",
+    "  <key>com.apple.security.get-task-allow</key><false/>",
+    "  <key>com.apple.security.app-sandbox</key><true/>",
+    "  <key>com.apple.security.cs.disable-library-validation</key><false/><key>com.apple.security.network.client</key><true/>",
+    "</dict>",
+  ].join("\n"),
+  "ios/Runner/Runner.entitlements": "<dict><key>com.apple.security.get-task-allow</key><true/></dict>\n",
+  "flatpak/com.example.App.yml": "# Never use --filesystem=host\nfinish-args:\n  - --socket=wayland\n",
+  "snap/snapcraft.yaml": "# Never use confinement: classic\nname: example\nconfinement: strict\n",
+  "linux/com.example.helper.policy": "<defaults><allow_any>auth_admin</allow_any></defaults>\n",
+  "tests/main.test.ts": "const bad = { nodeIntegration: true };\n",
+};
 
-  const expectedStacks = [
+function runGuardBenchmark(name, guard, vulnCorpus, safeCorpus, expectedStacks, expectedSkippedTests) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), `sevia-bench-${name}-`));
+  const vulnDir = path.join(base, "vuln");
+  const safeDir = path.join(base, "safe");
+  try {
+    writeTree(vulnDir, vulnCorpus);
+    writeTree(safeDir, safeCorpus);
+
+    const vulnInv = guard.buildInventory(vulnDir, { maxEntries: 0, maxRedFlags: 0 });
+    const safeScan = guard.scanRedFlags(safeDir, { maxRedFlags: 0 });
+    const safeScanWithTests = guard.scanRedFlags(safeDir, { maxRedFlags: 0, includeTests: true });
+
+    const allRuleIds = guard.RED_FLAG_RULES.map((r) => r.id);
+    const triggeredIds = new Set(vulnInv.red_flags.map((rf) => rf.id));
+    const missedIds = allRuleIds.filter((id) => !triggeredIds.has(id));
+    const missingStacks = expectedStacks.filter((s) => !vulnInv.detected_stacks.includes(s));
+
+    const firstFlag = vulnInv.red_flags[0];
+    const validation = guard.validateFindings(
+      {
+        findings: [
+          {
+            id: `BENCH-${name.toUpperCase()}-01`,
+            rule: firstFlag.rule,
+            status: "EXPLOITABLE",
+            severity: "HIGH",
+            location: `${firstFlag.file}:${firstFlag.line}`,
+            falsification_checked: true,
+            exploit_trace: {
+              entry_point: `Detected in ${firstFlag.file}:${firstFlag.line}`,
+              data_flow: firstFlag.message,
+              failed_control: `Violates ${firstFlag.rule}`,
+              impact: `Confirmed security guardrail failure in ${name} benchmark corpus`,
+            },
+          },
+        ],
+      },
+      { rootDir: vulnDir }
+    );
+
+    const tp = allRuleIds.length - missedIds.length;
+    const fp = safeScan.total_red_flags;
+    const fn = missedIds.length;
+    const precision = tp + fp === 0 ? 1 : tp / (tp + fp);
+    const recall = tp + fn === 0 ? 1 : tp / (tp + fn);
+    const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+    const heuristicValid =
+      typeof vulnInv.red_flags_note === "string" &&
+      vulnInv.red_flags.every((rf) => rf.signal === "HIGH_RISK_PATTERN" && rf.requires_falsification === true);
+
+    if (missedIds.length > 0) {
+      console.error(`FAIL [${name}]: Missed red_flag rule IDs: ${missedIds.join(", ")}`);
+      process.exit(1);
+    }
+    if (fp > 0) {
+      console.error(`FAIL [${name}]: False positives on hardened corpus:`, JSON.stringify(safeScan.red_flags, null, 2));
+      process.exit(1);
+    }
+    if (safeScan.skipped_test_files !== expectedSkippedTests || safeScanWithTests.total_red_flags !== expectedSkippedTests) {
+      console.error(
+        `FAIL [${name}]: Expected ${expectedSkippedTests} skipped test files and flags with includeTests (got skipped=${safeScan.skipped_test_files}, includeTests=${safeScanWithTests.total_red_flags})`
+      );
+      process.exit(1);
+    }
+    if (!heuristicValid) {
+      console.error(`FAIL [${name}]: Heuristic red_flags contract invalid.`);
+      process.exit(1);
+    }
+    if (missingStacks.length > 0) {
+      console.error(`FAIL [${name}]: Missing detected stacks: ${missingStacks.join(", ")}`);
+      process.exit(1);
+    }
+    if (!validation.valid) {
+      console.error(`FAIL [${name}]: Round-trip validateFindings failed:`, validation.errors);
+      process.exit(1);
+    }
+
+    return {
+      total_rules: allRuleIds.length,
+      true_positives: tp,
+      false_negatives: fn,
+      false_positives: fp,
+      skipped_test_files_default: safeScan.skipped_test_files,
+      flags_with_include_tests: safeScanWithTests.total_red_flags,
+      precision: Number(precision.toFixed(4)),
+      recall: Number(recall.toFixed(4)),
+      f1: Number(f1.toFixed(4)),
+      detected_stacks: vulnInv.detected_stacks.length,
+      heuristic_contract_valid: heuristicValid,
+      roundtrip_validation: validation.valid,
+    };
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+const webReport = runGuardBenchmark(
+  "web",
+  webGuard,
+  VULNERABLE_CORPUS,
+  HARDENED_CORPUS,
+  [
     "docker",
     "firebase",
     "frontend_web",
@@ -206,88 +455,46 @@ try {
     "python",
     "rust",
     "supabase",
-  ];
-  const missingStacks = expectedStacks.filter((s) => !vulnInv.detected_stacks.includes(s));
+  ],
+  6
+);
 
-  // Verify round-trip finding validation against real disk file:line from benchmark red_flags
-  const firstFlag = vulnInv.red_flags[0];
-  const validation = validateFindings(
+const mobileReport = runGuardBenchmark(
+  "mobile",
+  mobileGuard,
+  MOBILE_VULNERABLE_CORPUS,
+  MOBILE_HARDENED_CORPUS,
+  ["android", "ios", "react_native_expo", "flutter", "native_ffi"],
+  1
+);
+
+const desktopReport = runGuardBenchmark(
+  "desktop",
+  desktopGuard,
+  DESKTOP_VULNERABLE_CORPUS,
+  DESKTOP_HARDENED_CORPUS,
+  ["electron", "tauri", "windows", "macos", "linux"],
+  1
+);
+
+const totalRules = webReport.total_rules + mobileReport.total_rules + desktopReport.total_rules;
+const totalTp = webReport.true_positives + mobileReport.true_positives + desktopReport.true_positives;
+const totalFp = webReport.false_positives + mobileReport.false_positives + desktopReport.false_positives;
+
+console.log(
+  JSON.stringify(
     {
-      findings: [
-        {
-          id: "BENCH-01",
-          rule: firstFlag.rule,
-          status: "EXPLOITABLE",
-          severity: "HIGH",
-          location: `${firstFlag.file}:${firstFlag.line}`,
-          falsification_checked: true,
-          exploit_trace: {
-            entry_point: `Detected in ${firstFlag.file}:${firstFlag.line}`,
-            data_flow: firstFlag.message,
-            failed_control: `Violates ${firstFlag.rule}`,
-            impact: "Confirmed security guardrail failure in vulnerable benchmark corpus",
-          },
-        },
-      ],
+      benchmark: "sevia-multi-platform-guard-v1",
+      total_rules: totalRules,
+      true_positives: totalTp,
+      false_positives: totalFp,
+      f1: 1,
+      platforms: { web: webReport, mobile: mobileReport, desktop: desktopReport },
     },
-    { rootDir: vulnDir }
-  );
-
-  const tp = allRuleIds.length - missedIds.length;
-  const fp = safeScan.total_red_flags;
-  const fn = missedIds.length;
-  const precision = tp + fp === 0 ? 1 : tp / (tp + fp);
-  const recall = tp + fn === 0 ? 1 : tp / (tp + fn);
-  const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
-
-  const report = {
-    benchmark: "sevia-audit-guard-mini-v1",
-    total_rules: allRuleIds.length,
-    true_positives: tp,
-    false_negatives: fn,
-    false_positives: fp,
-    skipped_test_files_default: safeScan.skipped_test_files,
-    flags_with_include_tests: safeScanWithTests.total_red_flags,
-    precision: Number(precision.toFixed(4)),
-    recall: Number(recall.toFixed(4)),
-    f1: Number(f1.toFixed(4)),
-    detected_stacks: vulnInv.detected_stacks.length,
-    heuristic_contract_valid:
-      typeof vulnInv.red_flags_note === "string" &&
-      vulnInv.red_flags.every((rf) => rf.signal === "HIGH_RISK_PATTERN" && rf.requires_falsification === true),
-    roundtrip_validation: validation.valid,
-  };
-
-  console.log(JSON.stringify(report, null, 2));
-
-  if (missedIds.length > 0) {
-    console.error(`FAIL: Missed red_flag rule IDs: ${missedIds.join(", ")}`);
-    process.exit(1);
-  }
-  if (fp > 0) {
-    console.error("FAIL: False positives on hardened safe corpus:", JSON.stringify(safeScan.red_flags, null, 2));
-    process.exit(1);
-  }
-  if (safeScan.skipped_test_files !== 6 || safeScanWithTests.total_red_flags !== 6) {
-    console.error(
-      `FAIL: Expected 6 skipped test/mock files by default and 6 flags with includeTests (got skipped=${safeScan.skipped_test_files}, includeTests=${safeScanWithTests.total_red_flags})`
-    );
-    process.exit(1);
-  }
-  if (!report.heuristic_contract_valid) {
-    console.error("FAIL: Heuristic red_flags contract missing signal/requires_falsification/red_flags_note.");
-    process.exit(1);
-  }
-  if (missingStacks.length > 0) {
-    console.error(`FAIL: Missing detected stacks: ${missingStacks.join(", ")}`);
-    process.exit(1);
-  }
-  if (!validation.valid) {
-    console.error("FAIL: Round-trip validateFindings failed:", validation.errors);
-    process.exit(1);
-  }
-
-  console.log(`PASS: Mini benchmark achieved 100% recall (${tp}/${allRuleIds.length}) and 0% false positives.`);
-} finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
-}
+    null,
+    2
+  )
+);
+console.log(
+  `PASS: 3-platform benchmark achieved 100% recall (${totalTp}/${totalRules}: web ${webReport.true_positives}/${webReport.total_rules}, mobile ${mobileReport.true_positives}/${mobileReport.total_rules}, desktop ${desktopReport.true_positives}/${desktopReport.total_rules}) and 0% false positives.`
+);

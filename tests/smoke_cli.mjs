@@ -18,6 +18,13 @@ for (const f of fs.readdirSync(path.join(ROOT, "cli")).filter((n) => n.endsWith(
 execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-baselines.mjs")], {
   stdio: "inherit",
 });
+for (const relGuard of [
+  path.join("skills", "web-security", "scripts", "audit-guard.cjs"),
+  path.join("skills", "mobile-security", "scripts", "mobile-guard.cjs"),
+  path.join("skills", "desktop-security", "scripts", "desktop-guard.cjs"),
+]) {
+  execFileSync(process.execPath, ["--check", path.join(ROOT, relGuard)], { stdio: "inherit" });
+}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sevia-ci-"));
 const fakeHome = path.join(tmp, "fakehome");
@@ -51,7 +58,9 @@ try {
 
   run(["--skill", "all", "--target", "claude", "--dir", workDir]);
   assert(fs.existsSync(path.join(workDir, ".claude", "skills", "mobile-security", "SKILL.md")), "claude mobile-security installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "mobile-security", "scripts", "mobile-guard.cjs")), "claude mobile-guard.cjs installed");
   assert(fs.existsSync(path.join(workDir, ".claude", "skills", "desktop-security", "SKILL.md")), "claude desktop-security installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "desktop-security", "scripts", "desktop-guard.cjs")), "claude desktop-guard.cjs installed");
 
   run(["--skill", "desktop-security", "--custom-dir", "./.hermes/skills", "--dir", workDir]);
   assert(fs.existsSync(path.join(workDir, ".hermes", "skills", "desktop-security", "SKILL.md")), "relative custom-dir installed");
@@ -74,6 +83,105 @@ try {
   const invJson = JSON.parse(invRes.stdout);
   assert(invJson.total_red_flags === 0, "inventory ignores installed agent skill directories (.agents/skills, .claude/skills)");
   run(["inventory", workDir, "--include-tests"]);
+  run(["inventory", workDir, "--fail-on-red-flags"]);
+  run(["inventory", workDir, "--platform", "mobile", "--fail-on-red-flags"]);
+  run(["inventory", workDir, "--platform", "desktop", "--fail-on-red-flags"]);
+  const allClean = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", workDir, "--platform", "all", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(allClean.status === 0, "inventory --platform all --fail-on-red-flags exits 0 when clean");
+  const allCleanJson = JSON.parse(allClean.stdout);
+  assert(allCleanJson.platforms.length === 3 && allCleanJson.total_red_flags === 0, "inventory --platform all aggregates all 3 guards");
+
+  // Verify --fail-on-red-flags exits with code 2 when red flags are detected (single-platform & multi-platform)
+  const flagDir = path.join(tmp, "flagged");
+  fs.mkdirSync(path.join(flagDir, "android", "app", "src", "main"), { recursive: true });
+  fs.mkdirSync(path.join(flagDir, "src-tauri"), { recursive: true });
+  fs.writeFileSync(path.join(flagDir, "index.ts"), "const a = { rejectUnauthorized: false };\n", "utf8");
+  fs.writeFileSync(
+    path.join(flagDir, "android", "app", "src", "main", "AndroidManifest.xml"),
+    '<application android:usesCleartextTraffic="true"></application>\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(flagDir, "src-tauri", "tauri.conf.json"), '{"app":{"security":{"csp":null}}}\n', "utf8");
+
+  const webFail = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", flagDir, "--platform", "web", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(webFail.status === 2, `web --fail-on-red-flags exits 2 on red flags (got ${webFail.status})`);
+  const mobFail = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", flagDir, "--platform", "mobile", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(mobFail.status === 2, `mobile --fail-on-red-flags exits 2 on red flags (got ${mobFail.status})`);
+  const dskFail = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", flagDir, "--platform", "desktop", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(dskFail.status === 2, `desktop --fail-on-red-flags exits 2 on red flags (got ${dskFail.status})`);
+  const autoFail = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", flagDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(autoFail.status === 2, `auto multi-platform --fail-on-red-flags exits 2 (got ${autoFail.status})`);
+  const autoFailJson = JSON.parse(autoFail.stdout);
+  assert(autoFailJson.platforms.includes("mobile") && autoFailJson.platforms.includes("desktop"), "auto detects mobile + desktop manifests");
+
+  const badPlatform = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", workDir, "--platform", "bogus"],
+    { stdio: "pipe" }
+  );
+  assert(badPlatform.status === 1, "inventory rejects invalid --platform value with exit 1");
+
+  // Regression: iOS Runner.entitlements must NOT trigger desktop-guard under --platform auto
+  const iosOnlyDir = path.join(tmp, "ios-only");
+  fs.mkdirSync(path.join(iosOnlyDir, "ios", "Runner"), { recursive: true });
+  fs.writeFileSync(
+    path.join(iosOnlyDir, "ios", "Runner", "Runner.entitlements"),
+    "<dict><key>com.apple.security.get-task-allow</key><false/><key>com.apple.security.app-sandbox</key><true/></dict>\n",
+    "utf8"
+  );
+  const iosAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", iosOnlyDir], {
+    encoding: "utf8",
+  });
+  assert(iosAuto.status === 0, "ios-only auto inventory succeeds");
+  const iosAutoJson = JSON.parse(iosAuto.stdout);
+  assert(iosAutoJson.platform === "mobile", `ios-only repo must stay mobile-only (got ${JSON.stringify(iosAutoJson.platforms || iosAutoJson.platform)})`);
+
+  // Regression: macOS entitlements/Info.plist must NOT trigger mobile-guard under --platform auto
+  const macOnlyDir = path.join(tmp, "mac-only");
+  fs.mkdirSync(path.join(macOnlyDir, "macos"), { recursive: true });
+  fs.writeFileSync(
+    path.join(macOnlyDir, "macos", "App.entitlements"),
+    "<dict>\n  <key>com.apple.security.get-task-allow</key><false/>\n  <key>com.apple.security.app-sandbox</key><true/>\n</dict>\n",
+    "utf8"
+  );
+  fs.writeFileSync(path.join(macOnlyDir, "macos", "Info.plist"), "<dict><key>CFBundleName</key><string>App</string></dict>\n", "utf8");
+  const macAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", macOnlyDir, "--fail-on-red-flags"], {
+    encoding: "utf8",
+  });
+  assert(macAuto.status === 0, `mac-only hardened single-line entitlements must pass cleanly (got ${macAuto.status})`);
+  const macAutoJson = JSON.parse(macAuto.stdout);
+  assert(macAutoJson.platform === "desktop", `mac-only repo must stay desktop-only (got ${JSON.stringify(macAutoJson.platforms || macAutoJson.platform)})`);
+
+  // Regression: generic Heroku/Render app.json (name only, no expo/displayName) must NOT trigger mobile
+  const herokuDir = path.join(tmp, "heroku-web");
+  fs.mkdirSync(herokuDir, { recursive: true });
+  fs.writeFileSync(path.join(herokuDir, "app.json"), '{"name":"my-heroku-api","description":"web"}\n', "utf8");
+  const herokuAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", herokuDir], {
+    encoding: "utf8",
+  });
+  assert(herokuAuto.status === 0, "generic app.json auto inventory succeeds");
+  const herokuAutoJson = JSON.parse(herokuAuto.stdout);
+  assert(herokuAutoJson.platform === undefined && herokuAutoJson.platforms === undefined, "generic app.json routes to web guard only");
   run(["inventory", "--help"]);
 
   const findingsFile = path.join(tmp, "findings.json");
