@@ -4,21 +4,25 @@
 
 **Activation Condition:** Load this module **only** when `package.json` contains `expo` or `react-native` (or `app.json` / `app.config.*` exists). Pair with [`../01-android-platform.md`](../01-android-platform.md) and/or [`../02-ios-platform.md`](../02-ios-platform.md) **only for the OS(es) actually targeted**—this file covers RN/Expo-specific deltas with zero OS duplication.
 
-## 1. Expo CNG / Prebuild Config Plugins (`MOB-03`, `MOB-09`, `MOB-13`, `MOB-15`)
+## Patterns
 
-In Expo Continuous Native Generation (CNG), `android/` and `ios/` are regenerated from `app.json`/`app.config.*` whenever `npx expo prebuild --clean` runs:
-- **Never rely on hand-edited native files alone in CNG projects:** Security controls (`network_security_config.xml`, `data_extraction_rules.xml`, `android:taskAffinity=""`, `NSAppTransportSecurity` / `NSPinnedDomains`, `PrivacyInfo.xcprivacy`) will be wiped on clean prebuild unless declared via **Expo Config Plugins** (`withAndroidManifest`, `withInfoPlist`, `withDangerousMod`).
-- Verify the **generated** merged `AndroidManifest.xml` and `Info.plist` in CI before shipping store builds.
+### Expo CNG / Prebuild Overwriting Native Security Configs (`MOB-03`, `MOB-09`, `MOB-12`, `MOB-13`, `MOB-15`)
 
-## 2. `EXPO_PUBLIC_*`, `Constants.expoConfig.extra` & Hermes Bytecode (`MOB-01`, `MOB-11`)
+- **Tell:** Hand-editing generated `android/` or `ios/` manifests (`network_security_config.xml`, `data_extraction_rules.xml`, `android:taskAffinity=""`, `NSAppTransportSecurity`, `PrivacyInfo.xcprivacy`) inside an Expo Continuous Native Generation (CNG) project without an Expo Config Plugin.
+- **Why:** Every `npx expo prebuild --clean` (including EAS cloud builds) regenerates native folders from `app.json`/`app.config.*`, silently erasing manual security hardening before store release (`MOB-03`, `MOB-09`).
+- **Fix:** Declare every native security setting through **Expo Config Plugins** (`withAndroidManifest`, `withInfoPlist`, `withDangerousMod`) and verify the **generated** merged `AndroidManifest.xml` and `Info.plist` in CI before releasing (`MOB-03`, `MOB-09`, `MOB-13`).
 
-- **Public Client Surface:** Both `EXPO_PUBLIC_*` env variables and `Constants.expoConfig.extra` are bundled publicly into the client binary and update manifests (Expo only strips specific native fields like `updates.codeSigningCertificate` and `updates.codeSigningMetadata`). Never place private API keys, webhook secrets, or service-role tokens in `app.config.*` `extra` or `.env` files bundled by Metro.
-- **Hermes Is Not Encryption:** Compiling JS to Hermes bytecode (`.hbc`) improves startup and slightly raises disassembly friction, but strings, URLs, and logic remain extractable (`strings`, `hermes-dec`). Proxy privileged calls through your backend.
+### `EXPO_PUBLIC_*`, `Constants.expoConfig.extra`, Hermes Bytecode & Source Map Leaks (`MOB-01`, `MOB-11`)
 
-## 3. OTA Update Code Signing (`expo-updates` / Hot Updates) (`MOB-11`, `MOB-12`)
+- **Tell:** Storing private API keys, service-role tokens, or webhook secrets in `EXPO_PUBLIC_*`, `react-native-config` `.env` files, or `app.config.*` `extra`; relying on Hermes `.hbc` bytecode to hide secrets; or shipping `.map` source maps or `expo-dev-client`/Flipper debug tooling in release builds.
+- **Why:** Metro inlines `EXPO_PUBLIC_*` and `Constants.expoConfig.extra` publicly into the client bundle and update manifests (Expo only strips `ios.config`, `android.config`, and `updates.codeSigning*`). Hermes bytecode is **not encryption** (`hermes-decomp` recovers JS control flow and strings). Public source maps expose original TypeScript sources, and dev clients expose debug menus/Metro hooks (`MOB-01`, `MOB-11`).
+- **Fix:** Audit exposed runtime config with `npx expo config --type public`; keep all secrets on a backend proxy; strip `.map` files from store artifacts (uploading them privately to Sentry in CI only); and ship strictly production/release profiles without `expo-dev-client` or Flipper (`MOB-01`, `MOB-11`).
 
-An unsigned Over-The-Air JS update pipeline gives anyone who compromises the update host or CDN remote JavaScript execution on every installed device:
-- Enable end-to-end **code signing** in `app.json`/`app.config.*`:
+### Unsigned OTA Updates (`expo-updates`) & Certificate Rotation (`MOB-11`, `MOB-12`)
+
+- **Tell:** Shipping `expo-updates` (or third-party JS hot-update pipelines) without cryptographic code signing, committing `private-key.pem` to Git, or ignoring X.509 certificate expiration dates.
+- **Why:** Without end-to-end code signing, any compromise of the update CDN, server, or CI upload gives an attacker instant JavaScript execution on every installed device. Expired signing certificates cause installed apps to reject future security patches (`MOB-11`, `MOB-12`).
+- **Fix:** Enable end-to-end **code signing** (`npx expo-updates codesigning:configure`), commit only the public `certificate.pem`, keep `private-key.pem` strictly in CI/KMS secret storage, and plan key rotation (`keyid` + new native binary) ahead of X.509 expiry (`MOB-11`, `MOB-12`):
   ```json
   {
     "expo": {
@@ -30,27 +34,57 @@ An unsigned Over-The-Air JS update pipeline gives anyone who compromises the upd
     }
   }
   ```
-- Commit only the public `certificate.pem`; keep `private-key.pem` strictly outside Git in CI/KMS secret storage.
 
-## 4. Credential Storage (`MOB-02`, `MOB-08`)
+### `Redux Persist` / `Zustand` Plaintext `AsyncStorage` Trap & `expo-secure-store` 2 KB Limit (`MOB-02`, `MOB-08`)
 
-- Never store tokens, cookies, or PII in `@react-native-async-storage/async-storage` or unencrypted `react-native-mmkv` instances.
-- Use **`expo-secure-store`** (`SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` or `WHEN_UNLOCKED_THIS_DEVICE_ONLY`) or **`react-native-keychain`** (`ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY` + `ACCESS_CONTROL.BIOMETRY_CURRENT_SET` for biometric-gated vaults). On iOS, remember Keychain items persist across uninstall (see `../02-ios-platform.md`).
+- **Tell:** Persisting auth slices (access/refresh tokens, PII) through default `redux-persist` or Zustand `persist` backed by `@react-native-async-storage/async-storage` or unencrypted `react-native-mmkv`, or trying to dump oversized JSON blobs into `expo-secure-store`.
+- **Why:** `AsyncStorage` stores unencrypted SQLite/flat files on disk. `expo-secure-store` enforces a ~2048-byte practical limit per value and fails on oversized state trees, tempting developers back into plaintext storage (`MOB-02`).
+- **Fix:** Explicitly exclude tokens/PII from `redux-persist` / Zustand `AsyncStorage` persistence. Store small credentials in **`expo-secure-store`** (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` or `WHEN_UNLOCKED_THIS_DEVICE_ONLY`) or **`react-native-keychain`** (`ACCESS_CONTROL.BIOMETRY_CURRENT_SET` for biometric vaults). For large sensitive offline state, generate a random 256-bit key in `expo-secure-store` and pass it as `encryptionKey` to `react-native-mmkv` (remember iOS Keychain uninstall persistence in `../02-ios-platform.md`) (`MOB-02`, `MOB-08`).
 
-## 5. `react-native-webview` Isolation & `onMessage` Origin Checks (`MOB-05`, `MOB-16`)
+### `react-native-webview` Bridge Isolation & `onMessage` Origin Checks (`MOB-05`, `MOB-16`)
 
-- Never leave `originWhitelist={['*']}` or `allowFileAccess={true}` on WebViews loading remote or untrusted URLs.
-- Restrict `originWhitelist` to exact `https://` origins, validate every navigation in `onShouldStartLoadWithRequest` (rejecting `file://`, `content://`, `javascript:`, and unknown hosts), verify `event.nativeEvent.url` origin and JSON schema inside `onMessage` before invoking privileged native actions, and wipe WebView cookies/cache on logout.
+- **Tell:** Leaving `originWhitelist={['*']}` or `allowFileAccess={true}` on WebViews loading remote URLs, omitting `onShouldStartLoadWithRequest` host checks, trusting `event.nativeEvent.data` in `onMessage` without origin/schema verification, or leaving WebView cookies intact on logout.
+- **Why:** Any XSS or navigated page inside the WebView can call `window.ReactNativeWebView.postMessage()` to invoke native actions; enabled file access exposes local sandbox files (`MOB-05`, `MOB-16`).
+- **Fix:** Lock `originWhitelist` to exact `https://` origins, disable all file-access flags, gate every navigation in `onShouldStartLoadWithRequest`, verify `event.nativeEvent.url` origin and JSON schema in `onMessage`, and wipe cookies/cache on logout (`MOB-05`, `MOB-16`):
+  ```tsx
+  <WebView
+    source={{ uri: 'https://app.example.com/portal' }}
+    originWhitelist={['https://app.example.com']}
+    allowFileAccess={false}
+    allowFileAccessFromFileURLs={false}
+    allowUniversalAccessFromFileURLs={false}
+    onShouldStartLoadWithRequest={(req) => req.url.startsWith('https://app.example.com/')}
+    onMessage={(e) => {
+      if (!e.nativeEvent.url?.startsWith('https://app.example.com/')) return;
+      const msg = parseStrictBridgeSchema(JSON.parse(e.nativeEvent.data));
+      handleTrustedAction(msg);
+    }}
+  />
+  ```
 
-## 6. OAuth (`expo-auth-session`) & Deep-Link Route Validation (`MOB-04`)
+### TurboModules / Expo Modules Native Validation & Lock-Screen Push PII (`MOB-07`, `MOB-10`, `MOB-12`)
 
-- Run OAuth 2.0 + PKCE (`S256`) using `expo-auth-session` / `WebBrowser.openAuthSessionAsync` (which delegates to `ASWebAuthenticationSession` / Android Custom Tabs, never an embedded WebView).
-- Prefer verified HTTPS App Links / Universal Links over custom URL schemes (`myapp://`), and validate Expo Router / React Navigation incoming route paths and parameters against an explicit allowlist before acting on deep links.
+- **Tell:** Assuming TypeScript Codegen / JSI types guarantee runtime safety inside custom TurboModules or Expo Modules (passing raw JS paths, URLs, or SQL directly into Swift/Kotlin OS APIs), or sending OTPs, balances, or PII inside plaintext push notification payloads.
+- **Why:** Static TypeScript types do not block crafted strings from deep links, compromised WebViews, or tampered JS bundles from causing native path traversal, injection, or crashes. Push notification bodies appear on device lock screens and traverse third-party push relays (`MOB-07`, `MOB-10`).
+- **Fix:** Validate every string, URL scheme, file path, and numeric bound inside native Swift/Kotlin module entry points before invoking OS APIs, and send opaque notification triggers (e.g., `"New message"` + message ID) that fetch sensitive content over authenticated TLS once unlocked (`MOB-07`, `MOB-10`).
+
+### `expo-auth-session` OAuth & Expo Router Cold-Start Deep-Link Guards (`MOB-04`)
+
+- **Tell:** Running OAuth in an embedded WebView, relying solely on hijackable custom URL schemes (`myapp://`), passing long-lived tokens in deep-link query strings, or letting Expo Router navigate to protected routes from a cold-start deep link before session state finishes hydrating.
+- **Why:** Custom URL schemes can be hijacked by competing installed apps; query-string tokens leak into OS logs and analytics; premature Expo Router navigation exposes protected screens while `isLoading` is still resolving (`MOB-04`).
+- **Fix:** Run OAuth 2.0 + PKCE (`S256`) via `expo-auth-session` / `WebBrowser.openAuthSessionAsync` (`ASWebAuthenticationSession` / Android Custom Tabs) with verified HTTPS App Links / Universal Links, exchange short-lived auth codes via `AuthSession.exchangeCodeAsync` (never long-lived tokens in URLs), validate deep-link routes/params against an allowlist, and block protected Expo Router groups behind an `isLoading` hydration guard (`MOB-04`):
+  ```tsx
+  // app/_layout.tsx — block deep-link rendering until session hydration completes
+  if (isLoading) return <SplashScreen />;
+  if (!session && segments[0] !== '(auth)') return <Redirect href="/(auth)/sign-in" />;
+  ```
 
 ## React Native / Expo Security Checklist
 
-- [ ] OS security files (`network_security_config`, `data_extraction_rules`, ATS, `PrivacyInfo`) are managed via Expo Config Plugins in CNG repos and verified post-prebuild (`MOB-03`, `MOB-09`, `MOB-12`, `MOB-13`).
-- [ ] Zero secrets in `EXPO_PUBLIC_*`, `Constants.expoConfig.extra`, or Metro-bundled assets (`MOB-01`).
-- [ ] `expo-updates` / OTA updates enforce end-to-end cryptographic code signing with private keys kept out of Git (`MOB-11`, `MOB-12`).
-- [ ] Tokens use `expo-secure-store` or `react-native-keychain` (`*THIS_DEVICE_ONLY`), never `AsyncStorage` (`MOB-02`, `MOB-08`).
-- [ ] `react-native-webview` locks `originWhitelist`, disables `allowFileAccess`, verifies `onMessage` origin/schema, and OAuth runs in system browser tabs (`MOB-04`, `MOB-05`).
+- [ ] OS security files (`network_security_config`, `data_extraction_rules`, ATS, `PrivacyInfo`) live in Expo Config Plugins in CNG repos and are verified post-prebuild (`MOB-03`, `MOB-09`, `MOB-12`, `MOB-13`).
+- [ ] `npx expo config --type public` confirms zero secrets in `EXPO_PUBLIC_*` or `extra`; source maps are stripped from store builds; `expo-dev-client`/Flipper are absent in production (`MOB-01`, `MOB-11`).
+- [ ] `expo-updates` enforces end-to-end cryptographic code signing with `private-key.pem` kept strictly outside Git (`MOB-11`, `MOB-12`).
+- [ ] Tokens/PII are excluded from `redux-persist`/Zustand `AsyncStorage`; credentials use `expo-secure-store` / `react-native-keychain` (`*THIS_DEVICE_ONLY`), with an encrypted MMKV key for large sensitive state (`MOB-02`, `MOB-08`).
+- [ ] `react-native-webview` locks `originWhitelist`, disables all `allowFileAccess*` flags, verifies `onMessage` origin/schema, and clears cookies on logout (`MOB-05`, `MOB-16`).
+- [ ] Custom TurboModules / Expo Modules validate inputs natively in Swift/Kotlin, and push notifications omit sensitive PII/OTPs (`MOB-07`, `MOB-10`).
+- [ ] OAuth uses `expo-auth-session` (PKCE + App/Universal Links) and Expo Router gates protected routes behind an `isLoading` hydration check (`MOB-04`).
