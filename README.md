@@ -20,7 +20,7 @@
 <p align="center">
   <a href="#quick-start">Quick Start</a> &nbsp;&middot;&nbsp;
   <a href="#platform-coverage-76-rules">Platforms</a> &nbsp;&middot;&nbsp;
-  <a href="#structured-offline-audits-audit-guardcjs">Audit Guard</a> &nbsp;&middot;&nbsp;
+  <a href="#structured-offline-audits-audit-guardcjs-mobile-guardcjs-desktop-guardcjs">Audit Guard</a> &nbsp;&middot;&nbsp;
   <a href="#before-vs-after">Before vs After</a> &nbsp;&middot;&nbsp;
   <a href="#modes--cli">Modes &amp; CLI</a>
 </p>
@@ -84,18 +84,18 @@ pi install git:github.com/adnan-rabban/sevia
 
 | Platform | Skill | Rules &amp; Standards | Key Surfaces Covered |
 | :--- | :--- | :--- | :--- |
-| **Web (Backend &amp; Browser)** | **`web-security`** | `SEC-01`–`SEC-37` + conditional `WEB-01`–`WEB-07` *(OWASP 2025 / LLM 2026 / ASVS 5.0)* | Node.js, Python, Go, PHP/Laravel, Rust, Java; auth/OAuth/BOLA, SSRF, payments, AI/LLM/MCP, Docker/CI, Next.js/Supabase/Firebase, browser UI guards, 12 deep-dive resources, `baselines.json`, and `audit-guard.cjs` |
-| **Mobile (Client)** | **`mobile-security`** | `MOB-01`–`MOB-16` *(OWASP MASVS v2.1 / MASTG v2)* | Composable 2-layer OS + stack packs (5 resources): **Android 10–17** (Keystore StrongBox, `ContentProvider` SQLi, `FileProvider`, `IntentSanitizer`, Android 14+ DCL `setReadOnly()`, Play Integrity), **iOS 18/26/27+** (`FileProtectionType.complete`, Keychain uninstall guard, App Attest `signCount`, `os.Logger`), **Expo/React Native** (CNG plugins, `expo-updates` signing, `redux-persist`/Zustand traps), **Flutter** (`dart:io` BoringSSL, v10&rarr;v11 storage, release `print()` leaks), and **Rust/C++ NDK FFI** (`rustls-platform-verifier`, `catch_unwind`, `bincode` caps, DSE-safe zeroization) |
-| **Desktop (Client)** | **`desktop-security`** | `DSK-01`–`DSK-16` | Composable 2-layer OS + framework packs (5 resources): **Windows 11** (per-user DPAPI, Named Pipe squatting/SQOS, `ProcessImageLoadPolicy`, elevated reparse-point LPE, MotW), **macOS 15/26/27+** (Data Protection Keychain, `.pkg` root TOCTOU, XPC `setCodeSigningRequirement`, Sparkle EdDSA), **Linux** (Wayland/Flatpak escape blocks, Polkit `system-bus-name`, `SO_PEERCRED`, `prctl(PR_SET_DUMPABLE, 0)`), **Electron** (`@electron/fuses`, `contextBridge` `_event` strip, `asarUnpack` gap, 2025–2026 advisories), and **Tauri v2** (`capabilities`, `assetProtocol`, `tauri-plugin-store` trap, Windows `WEBVIEW2` scrubbing, Ed25519 updater) |
+| **Web (Backend &amp; Browser)** | **`web-security`** | `SEC-01`–`SEC-37` + conditional `WEB-01`–`WEB-07` *(OWASP 2025 / LLM 2026 / ASI 2026 / ASVS 5.0)* | 6 core surface modules + 6 conditional stack packs (**Node/Next.js/Supabase/Firebase/Payments**, **Python**, **Go**, **PHP/Laravel**, **Rust**, **Java/Spring**): JWT (`kid`/`jku`), OAuth RFC 9700/Pre-ATO, Passkeys/WebAuthn, SAML, multi-tenant pools, GraphQL/gRPC/SSE, connect-time SSRF/PDF, H2 single-packet races, Web Cache Poisoning/WCD, reverse proxy &amp; subdomain takeover, MCP OAuth 2.1/RFC 8707 &amp; `ASI06` memory/sandbox isolation, CI/CD OIDC/SLSA, mXSS/Trusted Types/CSPT/XS-Leaks, `baselines.json`, and `audit-guard.cjs` |
+| **Mobile (Client)** | **`mobile-security`** | `MOB-01`–`MOB-16` *(OWASP MASVS v2.1 / MASTG v2)* | Composable 2-layer OS + stack packs (5 resources) + standalone `mobile-guard.cjs`: **Android 10–17** (Keystore StrongBox, `ContentProvider` SQLi, `FileProvider`, `IntentSanitizer`, Android 14+ DCL `setReadOnly()`, Play Integrity), **iOS 18/26/27+** (`FileProtectionType.complete`, Keychain uninstall guard, App Attest `signCount`, `os.Logger`), **Expo/React Native** (CNG plugins, `expo-updates` signing, `redux-persist`/Zustand traps), **Flutter** (`dart:io` BoringSSL, v10&rarr;v11 storage, release `print()` leaks), and **Rust/C++ NDK FFI** (`rustls-platform-verifier`, `catch_unwind`, `bincode` caps, DSE-safe zeroization) |
+| **Desktop (Client)** | **`desktop-security`** | `DSK-01`–`DSK-16` | Composable 2-layer OS + framework packs (5 resources) + standalone `desktop-guard.cjs`: **Windows 11** (per-user DPAPI, Named Pipe squatting/SQOS, `ProcessImageLoadPolicy`, elevated reparse-point LPE, MotW), **macOS 15/26/27+** (Data Protection Keychain, `.pkg` root TOCTOU, XPC `setCodeSigningRequirement`, Sparkle EdDSA), **Linux** (Wayland/Flatpak escape blocks, Polkit `system-bus-name`, `SO_PEERCRED`, `prctl(PR_SET_DUMPABLE, 0)`), **Electron** (`@electron/fuses`, `contextBridge` `_event` strip, `asarUnpack` gap, 2025–2026 advisories), and **Tauri v2** (`capabilities`, `assetProtocol`, `tauri-plugin-store` trap, Windows `WEBVIEW2` scrubbing, Ed25519 updater) |
 
-## Structured Offline Audits (`audit-guard.cjs`)
+## Structured Offline Audits (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`)
 
-Generic AI security reviews often flood teams with speculative `CRITICAL` warnings. `sevia` ships a zero-dependency, **100% offline** companion script (`audit-guard.cjs`) that structures audit output before reporting:
+Generic AI security reviews often flood teams with speculative `CRITICAL` warnings. Each `sevia` skill ships its own standalone, zero-dependency, **100% offline** companion script (`audit-guard.cjs` for web, `mobile-guard.cjs` for mobile, `desktop-guard.cjs` for desktop), orchestrated automatically via `npx sevia`:
 
-1. **Attack-surface &amp; heuristic red-flag mapping:** `npx sevia inventory .` catalogs HTTP routes (Node.js, Python, Go, PHP, Rust, Java), handlers, auth boundaries, and single-line heuristic `red_flags` mapped to `SEC-XX`/`WEB-XX` (skipping test/fixture files by default unless `--include-tests` is passed), and detects whether the conditional `WEB-01`–`WEB-07` browser pack should activate. `red_flags` are fast triage leads requiring Pass 2 falsification—not a replacement for AST/taint SAST or live dependency audits (`npm audit`, `pip-audit`, `govulncheck`, `composer audit`, `cargo audit`).
+1. **Attack-surface &amp; heuristic red-flag mapping:** `npx sevia inventory .` auto-detects project platforms (`--platform auto|web|mobile|desktop|all`), catalogs entry points across 6 backend stacks plus Android/iOS/Expo/Flutter/Electron/Tauri/Windows/macOS/Linux, flags single-line heuristic `red_flags` mapped to `SEC-XX`/`WEB-XX`/`MOB-XX`/`DSK-XX` (skipping test/fixture files by default unless `--include-tests` is passed), and supports `--fail-on-red-flags` (exits `2` when heuristic leads are found for lightweight CI gating). `red_flags` are fast triage leads requiring Pass 2 falsification—not a replacement for AST/taint SAST or live lockfile audits (`npm audit`, `pip-audit`, `govulncheck`, `composer audit`, `cargo audit`).
 2. **4-Link Exploit Trace:** Every `EXPLOITABLE` finding requires `entry_point` &rarr; `data_flow` &rarr; `failed_control` &rarr; `impact` fields and a two-pass falsification review.
 3. **Strict triage buckets:** Findings are separated into `EXPLOITABLE`, `UNVERIFIED` (missing runtime/config proof, no severity score), and `HARDENING` (defense-in-depth).
-4. **Offline schema &amp; location validation:** `npx sevia validate findings.json --root .` checks that required evidence fields are populated, rule IDs are valid, and every `file:line` exists on disk. It validates structure and locations rather than proving exploitability; final falsification remains the reviewer's responsibility.
+4. **Offline schema &amp; location validation:** `npx sevia validate findings.json --root .` checks that required evidence fields are populated, rule IDs are valid (`--platform auto|web|mobile|desktop`), and every `file:line` exists on disk. It validates structure and locations rather than proving exploitability; final falsification remains the reviewer's responsibility.
 
 ## Before vs After
 
@@ -132,9 +132,9 @@ With sevia (illustrative):
 | :--- | :--- |
 | **`during` mode** *(default)* | Preventive coding guardrail so vulnerabilities never enter the diff; closes with the Adaptive Delivery Gate (3-line compact gate for small edits, full 5-block gate for auth/payment/AI/multi-file changes). |
 | **`after` mode** *(read-only audit)* | Runs attack-surface inventory, two-pass discovery + adversarial falsification, and waits for your approval before editing code. |
-| `npx sevia inventory [path]` | Maps attack-surface entry points and heuristic `red_flags` (`--max-entries`, `--max-red-flags`, `--include-tests`). |
-| `npx sevia validate <file>` | Validates structured findings JSON against evidence rules and `--root` file/line bounds. |
-| `npx sevia self-test` | Runs built-in `audit-guard.cjs` unit tests offline. |
+| `npx sevia inventory [path]` | Maps attack-surface entry points and heuristic `red_flags` (`--platform auto\|web\|mobile\|desktop\|all`, `--fail-on-red-flags`, `--max-entries`, `--max-red-flags`, `--include-tests`). |
+| `npx sevia validate <file>` | Validates structured findings JSON against evidence rules and `--root` file/line bounds (`--platform auto\|web\|mobile\|desktop`). |
+| `npx sevia self-test` | Runs built-in unit tests across all three standalone offline guard scripts (`web`, `mobile`, `desktop`). |
 | `npx sevia --doctor` | Read-only stack detection and installed skills diagnostics. |
 | `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories. |
 
