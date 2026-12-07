@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-07",
+  "last_updated": "2026-12-08",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -210,19 +210,23 @@
     "rust": {
       "runtime_baselines": {
         "supported_min_edition": "2021",
-        "recommended_edition": "2024"
+        "recommended_edition": "2024",
+        "rustc_min": "1.99.1"
       },
       "manual_review_metadata": {
-        "rust_editions": {
-          "last_reviewed": "2026-12-07",
-          "scope": "Rust Cargo editions and MSRV guidance (crates verified via crates.io OSV)"
+        "rustc_toolchain": {
+          "last_reviewed": "2026-12-08",
+          "scope": "Rust editions, stable rustc & Cargo toolchain (latest stable 1.100.1; 1.100.0 adds Cargo min-publish-age cooldown; crates verified via crates.io OSV)"
         }
       },
       "packages": {
         "actix_web": "4.18.2",
         "actix_http": "3.21.3",
         "actix_files": "0.7.4",
-        "rustls": "0.23.46",
+        "rustls": "0.23.48",
+        "aws_lc_sys": "0.39.0",
+        "openssl": "0.10.80",
+        "jsonwebtoken": "10.3.0",
         "h2": "0.4.16",
         "sqlx": "0.8.1"
       },
@@ -230,9 +234,19 @@
       "audit_command": "cargo audit --json",
       "advisories": [
         {
+          "as_of": "2026-12-05",
+          "component": "rustls_and_tls_crypto",
+          "summary": "rustls 0.23.47 fixes TLS 1.3 0-RTT EndOfEarlyData record-boundary enforcement (follow-up to GHSA-2mjx-qc3c-rqvc) and QUIC RFC 9001 max_early_data_size; 0.23.48 prefers hybrid PQC (X25519MLKEM768) on aws-lc-rs regardless of default-features = false, prioritizes P-384 over X25519/P-256, and deprecates rustls::crypto::ring::default_provider() (lacks PQC). aws-lc-sys fixes AWS-LC X.509/CRL flaws (CVE-2026-3336/3337/3338/4428, RUSTSEC-2026-0045/0046/0047/0048); openssl fixes 8 soundness/memory flaws including AES key-wrap overflow (CVE-2026-45784, RUSTSEC-2026-0463 and RUSTSEC-2026-0473 through 0479)."
+        },
+        {
           "as_of": "2026-11-30",
           "component": "actix_and_h2",
           "summary": "Actix decompression OOM & Brotli large-window DoS (RUSTSEC-2026-0447/0448/0455), HTTP/1 request smuggling & keep-alive timeout bypass (RUSTSEC-2026-0446/0552/0553/0554), Windows 8.3 short-name hidden file disclosure in actix-files (RUSTSEC-2026-0443), and hyper/h2 unbounded empty DATA frame DoS (RUSTSEC-2026-0258)."
+        },
+        {
+          "as_of": "2026-11-27",
+          "component": "rustc_cargo_and_auth",
+          "summary": "rustc_min covers Cargo third-party registry URL normalization & tarball symlink overwrite (CVE-2026-5222/5223, fixed in 1.96.0), bundled libssh2 CVEs (CVE-2025-15661, CVE-2026-55199/55200, fixed in 1.96.1), vtable miscompilation UB (1.98.1), and x86_64 FFI bool return miscompilation (1.99.1); latest stable 1.100.1 builds on 1.100.0 Cargo min-publish-age cooldowns. jsonwebtoken fixes type-confusion authorization bypass (CVE-2026-25537 / GHSA-h395-gr6q-cpjc)."
         },
         {
           "as_of": "2026-11-15",
@@ -241,7 +255,7 @@
         }
       ],
       "advisory_notes": [
-        "Verify Cargo.lock is committed, avoid unsafe blocks on untrusted input parsers, enable [profile.release] overflow-checks = true, and run cargo-audit / cargo-deny for RUSTSEC advisories."
+        "Commit Cargo.lock, keep rustc current (Safe Rust soundness relies on compiler/stdlib fixes), prefer rustls with aws-lc-rs over deprecated ring for PQC TLS, enable [profile.release] overflow-checks = true, and run cargo-audit / cargo-deny directly against RustSec (OSV/Dependabot can lag upstream releases)."
       ]
     },
     "java": {

@@ -141,6 +141,9 @@ async function checkRustCrates(baselines, changes) {
     { key: "actix_http", pkg: "actix-http", majorPin: 3, minorPin: null },
     { key: "actix_files", pkg: "actix-files", majorPin: 0, minorPin: 7 },
     { key: "rustls", pkg: "rustls", majorPin: 0, minorPin: 23 },
+    { key: "aws_lc_sys", pkg: "aws-lc-sys", majorPin: 0, minorPin: null },
+    { key: "openssl", pkg: "openssl", majorPin: 0, minorPin: 10 },
+    { key: "jsonwebtoken", pkg: "jsonwebtoken", majorPin: null, minorPin: null },
     { key: "h2", pkg: "h2", majorPin: 0, minorPin: 4 },
     { key: "sqlx", pkg: "sqlx", majorPin: 0, minorPin: 8 },
   ];
