@@ -192,7 +192,22 @@ def check_resources_and_baselines() -> None:
     if "01-android-ios-deep-dive.md" in mob_skill_txt:
         err("skills/mobile-security/SKILL.md: stale reference to 01-android-ios-deep-dive.md")
 
-    read_text("skills/desktop-security/resources/01-electron-tauri-native-deep-dive.md")
+    expected_desktop_resources = [
+        "01-windows-platform.md",
+        "02-macos-platform.md",
+        "03-linux-platform.md",
+        "stacks/electron.md",
+        "stacks/tauri.md",
+    ]
+    for fname in expected_desktop_resources:
+        rel = f"skills/desktop-security/resources/{fname}"
+        txt = read_text(rel)
+        if "01-electron-tauri-native-deep-dive.md" in txt:
+            err(f"{rel}: stale reference to 01-electron-tauri-native-deep-dive.md")
+
+    dsk_skill_txt = read_text("skills/desktop-security/SKILL.md")
+    if "01-electron-tauri-native-deep-dive.md" in dsk_skill_txt:
+        err("skills/desktop-security/SKILL.md: stale reference to 01-electron-tauri-native-deep-dive.md")
 
     b_raw = read_text("skills/web-security/baselines.json")
     if b_raw:
@@ -305,7 +320,7 @@ def main() -> int:
 
     print(
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16), 18 deep-dive resources, baselines.json, and 12 plugin manifests validated."
+        "desktop: DSK-01..16), 22 deep-dive resources, baselines.json, and 12 plugin manifests validated."
     )
     return 0
 
