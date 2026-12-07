@@ -13,14 +13,14 @@
     "security",
     "appsec",
     "owasp",
-    "backend",
+    "web",
     "mobile",
     "desktop"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "sevia",
-    "shortDescription": "Modular backend, mobile & desktop security skills",
+    "shortDescription": "Modular web, mobile & desktop security skills",
     "longDescription": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
     "developerName": "Adnan Rabbani",
     "category": "Security",
@@ -30,7 +30,7 @@
     ],
     "websiteURL": "https://github.com/adnan-rabban/sevia",
     "defaultPrompt": [
-      "Audit this backend module using sevia in after mode",
+      "Audit this web/backend module using sevia in after mode",
       "Review this API endpoint for BOLA, SSRF, and injection",
       "Check this desktop/mobile app against sevia security rules"
     ],

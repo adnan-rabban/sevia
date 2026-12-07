@@ -19,7 +19,7 @@ export function getSymbols(palette) {
 
 export function renderInlineHeader(name, version, palette = createPalette("dark")) {
   const sym = getSymbols(palette);
-  const subText = "security skills · backend · mobile · desktop";
+  const subText = "security skills · web · mobile · desktop";
   const inner = Math.max(54, subText.length + 6);
   const top = palette.border(`╭${"─".repeat(inner)}╮`);
   const bottom = palette.border(`╰${"─".repeat(inner)}╯`);

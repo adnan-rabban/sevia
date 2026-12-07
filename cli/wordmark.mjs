@@ -46,6 +46,6 @@ export function renderWordmark(palette, compact = false) {
     logoRows.push(row);
   }
 
-  const tagline = palette.muted("security skills · backend · mobile · desktop");
+  const tagline = palette.muted("security skills · web · mobile · desktop");
   return [...logoRows, "", tagline];
 }
