@@ -84,7 +84,13 @@ const VULNERABLE_CORPUS = {
     "Http::withoutVerifying()->get($url);",
   ].join("\n"),
   "Cargo.toml": '[package]\nname = "vuln-rs"\n',
-  "apps/rust/main.rs": "fn build() { let _ = reqwest::Client::builder().danger_accept_invalid_certs(true); }\n",
+  "apps/rust/main.rs": [
+    "fn build(cmd: &str) {",
+    "    let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);",
+    '    let _ = std::process::Command::new("sh").args(["-c", cmd]);',
+    "    let _ = rustls::crypto::ring::default_provider().install_default();",
+    "}",
+  ].join("\n"),
   "pom.xml": "<project/>\n",
   "apps/java/Legacy.java": [
     "public class Legacy {",
@@ -166,8 +172,13 @@ const HARDENED_CORPUS = {
     "Http::timeout(10)->get($url);",
   ].join("\n"),
   "apps/rust/main.rs": [
-    "// Never set danger_accept_invalid_certs(true)",
-    "fn build() { let _ = reqwest::Client::builder().danger_accept_invalid_certs(false).https_only(true); }",
+    '// Never set danger_accept_invalid_certs(true), Command::new("sh"), or rustls::crypto::ring::default_provider()',
+    "fn build(path: &str) {",
+    "    let _ = reqwest::Client::builder().danger_accept_invalid_certs(false).https_only(true);",
+    '    let _ = std::process::Command::new("exiftool").arg("--").arg(path);',
+    '    let _ = std::process::Command::new("show");',
+    "    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();",
+    "}",
   ].join("\n"),
   "apps/java/Safe.java": [
     "// Never call enableDefaultTyping() or new ObjectInputStream()",
@@ -242,6 +253,8 @@ const MOBILE_HARDENED_CORPUS = {
     "</dict>",
   ].join("\n"),
   "macos/Runner/Info.plist": "<dict><key>NSAllowsArbitraryLoads</key><true/></dict>\n",
+  "macos/Runner/PrivacyInfo.xcprivacy": "<dict/>\n",
+  "macos/Runner/AppDelegate.swift": "let defaults = UserDefaults.standard\n",
   "app.json": '{"name":"generic-heroku-web-app"}\n',
   "lib/http_client.dart": [
     "// Never return true in badCertificateCallback or ServerTrustAuthResponseAction.PROCEED",
@@ -334,13 +347,15 @@ const DESKTOP_HARDENED_CORPUS = {
     "</dict>",
   ].join("\n"),
   "ios/Runner/Runner.entitlements": "<dict><key>com.apple.security.get-task-allow</key><true/></dict>\n",
+  "ios/Runner/Info.plist": "<dict><key>CFBundleName</key><string>Runner</string></dict>\n",
+  "ios/Runner/AppDelegate.swift": "let _ = kSecUseDataProtectionKeychain\n",
   "flatpak/com.example.App.yml": "# Never use --filesystem=host\nfinish-args:\n  - --socket=wayland\n",
   "snap/snapcraft.yaml": "# Never use confinement: classic\nname: example\nconfinement: strict\n",
   "linux/com.example.helper.policy": "<defaults><allow_any>auth_admin</allow_any></defaults>\n",
   "tests/main.test.ts": "const bad = { nodeIntegration: true };\n",
 };
 
-function runGuardBenchmark(name, guard, vulnCorpus, safeCorpus, expectedStacks, expectedSkippedTests) {
+function runGuardBenchmark(name, guard, vulnCorpus, safeCorpus, expectedStacks, expectedSkippedTests, forbiddenEntryPrefixes = []) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), `sevia-bench-${name}-`));
   const vulnDir = path.join(base, "vuln");
   const safeDir = path.join(base, "safe");
@@ -349,6 +364,7 @@ function runGuardBenchmark(name, guard, vulnCorpus, safeCorpus, expectedStacks, 
     writeTree(safeDir, safeCorpus);
 
     const vulnInv = guard.buildInventory(vulnDir, { maxEntries: 0, maxRedFlags: 0 });
+    const safeInv = guard.buildInventory(safeDir, { maxEntries: 0, maxRedFlags: 0 });
     const safeScan = guard.scanRedFlags(safeDir, { maxRedFlags: 0 });
     const safeScanWithTests = guard.scanRedFlags(safeDir, { maxRedFlags: 0, includeTests: true });
 
@@ -397,6 +413,15 @@ function runGuardBenchmark(name, guard, vulnCorpus, safeCorpus, expectedStacks, 
     if (fp > 0) {
       console.error(`FAIL [${name}]: False positives on hardened corpus:`, JSON.stringify(safeScan.red_flags, null, 2));
       process.exit(1);
+    }
+    if (forbiddenEntryPrefixes.length > 0) {
+      const leakedEntries = safeInv.entry_points.filter((ep) =>
+        forbiddenEntryPrefixes.some((prefix) => ep.file.toLowerCase().startsWith(prefix))
+      );
+      if (leakedEntries.length > 0) {
+        console.error(`FAIL [${name}]: Cross-OS entry_points leaked:`, JSON.stringify(leakedEntries, null, 2));
+        process.exit(1);
+      }
     }
     if (safeScan.skipped_test_files !== expectedSkippedTests || safeScanWithTests.total_red_flags !== expectedSkippedTests) {
       console.error(
@@ -465,7 +490,8 @@ const mobileReport = runGuardBenchmark(
   MOBILE_VULNERABLE_CORPUS,
   MOBILE_HARDENED_CORPUS,
   ["android", "ios", "react_native_expo", "flutter", "native_ffi"],
-  1
+  1,
+  ["macos/"]
 );
 
 const desktopReport = runGuardBenchmark(
@@ -474,7 +500,8 @@ const desktopReport = runGuardBenchmark(
   DESKTOP_VULNERABLE_CORPUS,
   DESKTOP_HARDENED_CORPUS,
   ["electron", "tauri", "windows", "macos", "linux"],
-  1
+  1,
+  ["ios/"]
 );
 
 const totalRules = webReport.total_rules + mobileReport.total_rules + desktopReport.total_rules;

@@ -50,6 +50,7 @@ const CODE_EXTS = new Set([
 
 const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
 const NATIVE_WIN_EXTS = new Set(['.c', '.cpp', '.cs', '.rs']);
+const APPLE_DESKTOP_EXTS = new Set(['.entitlements', '.plist', '.swift']);
 const FLATPAK_MANIFEST_RE = /(?:^|\/)flatpak\/[^/]+\.(?:json|ya?ml)$|flatpak[^/]*\.(?:json|ya?ml)$/i;
 const TAURI_CAP_RE = /(?:^|\/)capabilities\/[^/]+\.json$/i;
 const IOS_PATH_RE = /(?:^|\/)ios\//i;
@@ -353,8 +354,7 @@ function isDesktopManifest(base, posixRel) {
     TAURI_CAP_RE.test(posixRel) ||
     base.startsWith('forge.config.') ||
     base.startsWith('electron-builder.') ||
-    base.endsWith('.entitlements') ||
-    base === 'Info.plist' ||
+    ((base.endsWith('.entitlements') || base === 'Info.plist') && !IOS_PATH_RE.test(posixRel)) ||
     FLATPAK_MANIFEST_RE.test(posixRel) ||
     base === 'snapcraft.yaml' ||
     base.endsWith('.policy') ||
@@ -383,7 +383,8 @@ function buildInventory(targetDir = '.', options = {}) {
       entryPoints.push({ file: posixRel, line: 1, categories: ['desktop_manifest_or_config'] });
     }
 
-    const scanCode = CODE_EXTS.has(ext) || base === 'tauri.conf.json' || TAURI_CAP_RE.test(posixRel);
+    const isCrossOsIosApple = IOS_PATH_RE.test(posixRel) && APPLE_DESKTOP_EXTS.has(ext);
+    const scanCode = !isCrossOsIosApple && (CODE_EXTS.has(ext) || base === 'tauri.conf.json' || TAURI_CAP_RE.test(posixRel));
     let applicableRedFlags = [];
     if (isRedFlagCandidateFile(ext, base, posixRel)) {
       if (!includeTests && isTestOrFixturePath(posixRel, base)) {

@@ -413,6 +413,22 @@ const RED_FLAG_RULES = [
     regex: /\bpostMessage\s*\([^\n;]+,\s*['"]\*['"]\s*(?:,[^\n)]*)?\)/,
     message: 'postMessage() uses wildcard "*" targetOrigin (specify an exact origin)',
   },
+  {
+    id: 'rust_command_shell_invocation',
+    rule: 'SEC-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\bCommand::new\s*\(\s*"(?:sh|bash|cmd(?:\.exe)?)"\s*\)/,
+    message: 'Rust Command::new() invokes a shell interpreter (pass binary and args directly)',
+  },
+  {
+    id: 'rust_rustls_deprecated_ring',
+    rule: 'SEC-31',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\brustls::crypto::ring::default_provider\s*\(/,
+    message: 'rustls uses deprecated ring crypto provider (lacks hybrid PQC; triage as HARDENING toward aws_lc_rs unless constrained by CMake/NASM-free build targets)',
+  },
 ];
 
 function isCommentLine(lineText, ext, base = '') {

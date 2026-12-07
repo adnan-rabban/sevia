@@ -51,6 +51,7 @@ const CODE_EXTS = new Set([
 ]);
 
 const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx']);
+const APPLE_MOBILE_EXTS = new Set(['.plist', '.swift', '.m', '.mm']);
 const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
 const APP_CONFIG_RE = /^app\.config\.(?:js|ts|mjs|cjs)$/i;
 const RES_XML_RE = /(?:^|\/)res\/xml\/[^/]+\.xml$/i;
@@ -382,8 +383,7 @@ function isMobileManifest(base, posixRel) {
     base === 'AndroidManifest.xml' ||
     base === 'network_security_config.xml' ||
     base === 'file_paths.xml' ||
-    base === 'Info.plist' ||
-    base === 'PrivacyInfo.xcprivacy' ||
+    ((base === 'Info.plist' || base === 'PrivacyInfo.xcprivacy') && !MACOS_PATH_RE.test(posixRel)) ||
     base === 'app.json' ||
     APP_CONFIG_RE.test(base) ||
     base === 'eas.json' ||
@@ -414,7 +414,8 @@ function buildInventory(targetDir = '.', options = {}) {
       entryPoints.push({ file: posixRel, line: 1, categories: ['mobile_manifest_or_config'] });
     }
 
-    const scanCode = CODE_EXTS.has(ext);
+    const isCrossOsMacApple = MACOS_PATH_RE.test(posixRel) && APPLE_MOBILE_EXTS.has(ext);
+    const scanCode = !isCrossOsMacApple && CODE_EXTS.has(ext);
     let applicableRedFlags = [];
     if (isRedFlagCandidateFile(ext, base, posixRel)) {
       if (!includeTests && isTestOrFixturePath(posixRel, base)) {
