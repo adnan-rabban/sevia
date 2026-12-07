@@ -22,7 +22,16 @@ function detectStacks(dir) {
   if (exists("Cargo.toml")) stacks.push("Rust");
   if (exists("pom.xml") || exists("build.gradle") || exists("build.gradle.kts")) stacks.push("Java");
   if (exists("Dockerfile") || exists("docker-compose.yml") || exists("compose.yml")) stacks.push("Docker");
-  if (exists("app.json") || exists("app.config.js") || exists("app.config.ts") || exists("pubspec.yaml")) {
+  let hasMobileAppJson = false;
+  if (exists("app.json")) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(dir, "app.json"), "utf8"));
+      hasMobileAppJson = Boolean(parsed && (parsed.expo || parsed.displayName));
+    } catch {
+      hasMobileAppJson = false;
+    }
+  }
+  if (hasMobileAppJson || exists("app.config.js") || exists("app.config.ts") || exists("pubspec.yaml")) {
     stacks.push("Mobile");
   }
   if (exists("src-tauri/tauri.conf.json") || exists("electron-builder.yml") || exists("electron-builder.json")) {

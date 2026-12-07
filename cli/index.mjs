@@ -13,10 +13,41 @@ import { runTui } from "./tui.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = path.resolve(__dirname, "..");
 const SKILLS_ROOT = path.join(PKG_ROOT, "skills");
-const AUDIT_GUARD_PATH = path.join(SKILLS_ROOT, "web-security", "scripts", "audit-guard.cjs");
+const GUARD_SCRIPTS = {
+  web: path.join(SKILLS_ROOT, "web-security", "scripts", "audit-guard.cjs"),
+  mobile: path.join(SKILLS_ROOT, "mobile-security", "scripts", "mobile-guard.cjs"),
+  desktop: path.join(SKILLS_ROOT, "desktop-security", "scripts", "desktop-guard.cjs"),
+};
+const GUARD_ORDER = ["web", "mobile", "desktop"];
+const VALID_PLATFORMS = new Set(["auto", "web", "mobile", "desktop", "all"]);
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, "package.json"), "utf8"));
 
 const GUARD_SUBCOMMANDS = new Set(["inventory", "validate", "self-test"]);
+const DETECT_IGNORE_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".expo",
+  ".dart_tool",
+  ".gradle",
+  "Pods",
+  "DerivedData",
+  "dist",
+  "build",
+  "out",
+  "coverage",
+  "target",
+  "vendor",
+  "__pycache__",
+  ".venv",
+  "venv",
+]);
+const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
+const IOS_PATH_RE = /(?:^|\/)ios\//i;
+const MACOS_PATH_RE = /(?:^|\/)macos\//i;
+const GUARD_MAX_BUFFER = 16 * 1024 * 1024;
 
 function printHelp(themeMode) {
   const palette = createPalette(themeMode);
@@ -41,9 +72,10 @@ function printHelp(themeMode) {
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Audit Guard Subcommands"),
-      `${palette.accent("inventory [path]")}     Map entry points & heuristic red flags (--include-tests)`,
-      `${palette.accent("validate <file>")}      Validate structured findings JSON against evidence rules`,
-      `${palette.accent("self-test")}            Run built-in audit-guard unit tests`,
+      `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --fail-on-red-flags, --include-tests)`,
+      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>)`,
+      `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, and desktop guards`,
+      `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | all (default: auto)`,
     ],
     palette
   );
@@ -172,15 +204,24 @@ const KNOWN_SKILL_ORDER = ["web-security", "mobile-security", "desktop-security"
 const POINTER_START = "<!-- sevia:start -->";
 const POINTER_END = "<!-- sevia:end -->";
 
+const SKILL_GUARD_SCRIPT = {
+  "web-security": "web-security/scripts/audit-guard.cjs",
+  "mobile-security": "mobile-security/scripts/mobile-guard.cjs",
+  "desktop-security": "desktop-security/scripts/desktop-guard.cjs",
+};
+
 function buildPointerBlock(skillKeys, relRoot = null) {
   const ordered = KNOWN_SKILL_ORDER.filter((s) => skillKeys.includes(s));
   const finalList = ordered.length > 0 ? ordered : [...new Set(skillKeys)];
-  const guardCmd = relRoot
-    ? `node ${relRoot.replace(/\\/g, "/")}/web-security/scripts/audit-guard.cjs inventory .`
-    : "npx sevia inventory .";
-  const auditGuardLine = finalList.includes("web-security")
-    ? `\n2. Run \`${guardCmd}\` during read-only web audits to map entry points deterministically.`
-    : "";
+  const guardCmds = relRoot
+    ? finalList
+        .filter((s) => SKILL_GUARD_SCRIPT[s])
+        .map((s) => `\`node ${relRoot.replace(/\\/g, "/")}/${SKILL_GUARD_SCRIPT[s]} inventory .\``)
+    : ["`npx sevia inventory .`"];
+  const auditGuardLine =
+    guardCmds.length > 0
+      ? `\n2. Run ${guardCmds.join(" / ")} during read-only audits to map entry points and heuristic red flags deterministically.`
+      : "";
   return `${POINTER_START}\n## Security Skills (sevia)\n\nWhen designing, writing, editing, or auditing web, mobile, or desktop code:\n1. Apply the installed security skill(s): ${finalList.map((s) => `\`${s}\``).join(", ")}.${auditGuardLine}\n${POINTER_END}`;
 }
 
@@ -302,15 +343,302 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
   return summaryLines;
 }
 
-async function main() {
-  const rawArgs = process.argv.slice(2);
+function printGuardHelp() {
+  console.error(
+    [
+      "Usage:",
+      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|all] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]",
+      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop] [--root <dir>]",
+      "  npx sevia self-test [--platform auto|web|mobile|desktop|all]",
+    ].join("\n")
+  );
+}
 
-  // Direct subcommand pass-through to audit-guard.cjs
-  if (rawArgs.length > 0 && GUARD_SUBCOMMANDS.has(rawArgs[0])) {
-    const res = spawnSync(process.execPath, [AUDIT_GUARD_PATH, ...rawArgs], {
+function parseGuardInvocation(rawArgs) {
+  const subcommand = rawArgs[0];
+  let platform = "auto";
+  const rest = [];
+  for (let i = 1; i < rawArgs.length; i++) {
+    const arg = rawArgs[i];
+    if (arg === "--platform") {
+      const val = rawArgs[++i];
+      if (!val || val.startsWith("-")) {
+        console.error("Missing value for --platform (expected auto|web|mobile|desktop|all).");
+        process.exit(1);
+      }
+      platform = val.toLowerCase();
+    } else if (arg.startsWith("--platform=")) {
+      platform = arg.slice("--platform=".length).toLowerCase();
+    } else {
+      rest.push(arg);
+    }
+  }
+  if (!VALID_PLATFORMS.has(platform)) {
+    console.error(`Invalid --platform "${platform}". Allowed: auto, web, mobile, desktop, all.`);
+    process.exit(1);
+  }
+  return { subcommand, platform, rest };
+}
+
+function detectTargetPlatforms(targetDir) {
+  const root = path.resolve(targetDir || ".");
+  const found = { web: false, mobile: false, desktop: false };
+
+  function scan(dir, depth) {
+    if (depth > 4) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (DETECT_IGNORE_DIRS.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      if (entry.isDirectory()) {
+        if (INSTALLED_SKILLS_DIR_RE.test(rel)) continue;
+        if (entry.name === "src-tauri" || entry.name === "flatpak" || entry.name === "macos") found.desktop = true;
+        if (entry.name === "supabase") found.web = true;
+        if (entry.name === "android" || entry.name === "ios") found.mobile = true;
+        scan(full, depth + 1);
+        continue;
+      }
+      const name = entry.name;
+      const inIos = IOS_PATH_RE.test(rel);
+      const inMacos = MACOS_PATH_RE.test(rel);
+      if (
+        name === "AndroidManifest.xml" ||
+        name === "network_security_config.xml" ||
+        name === "pubspec.yaml" ||
+        name === "eas.json" ||
+        (name === "PrivacyInfo.xcprivacy" && !inMacos) ||
+        /^app\.config\.(?:js|ts|mjs|cjs)$/i.test(name)
+      ) {
+        found.mobile = true;
+      }
+      if (
+        name === "tauri.conf.json" ||
+        name === "snapcraft.yaml" ||
+        name.startsWith("forge.config.") ||
+        name.startsWith("electron-builder.") ||
+        (name.endsWith(".entitlements") && !inIos) ||
+        name.endsWith(".policy") ||
+        name.endsWith(".wixproj")
+      ) {
+        found.desktop = true;
+      }
+      if (
+        name.startsWith("next.config.") ||
+        name === "firebase.json" ||
+        name === "firestore.rules" ||
+        name === "pyproject.toml" ||
+        /^requirements.*\.txt$/i.test(name) ||
+        name === "go.mod" ||
+        name === "composer.json" ||
+        name === "pom.xml" ||
+        name.startsWith("Dockerfile") ||
+        name.endsWith(".Dockerfile") ||
+        name.startsWith("docker-compose") ||
+        /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)
+      ) {
+        found.web = true;
+      }
+      if (name === "Cargo.toml" && !/(?:^|\/)src-tauri\//.test(rel)) {
+        found.web = true;
+      }
+      if (name === "app.json") {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(full, "utf8"));
+          if (parsed && (parsed.expo || parsed.displayName)) found.mobile = true;
+        } catch {
+          // ignore malformed app.json
+        }
+      }
+      if (name === "package.json") {
+        try {
+          const pkg = JSON.parse(fs.readFileSync(full, "utf8"));
+          const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+          const depKeys = Object.keys(deps);
+          if (deps.expo || deps["react-native"]) found.mobile = true;
+          if (deps.electron || deps["@electron/fuses"] || deps["electron-builder"] || depKeys.some((k) => k.startsWith("@tauri-apps/"))) {
+            found.desktop = true;
+          }
+          if (
+            deps.next ||
+            deps.express ||
+            deps.fastify ||
+            deps.hono ||
+            deps.koa ||
+            deps.react ||
+            deps.vue ||
+            deps.svelte ||
+            deps.stripe ||
+            depKeys.some((k) => k.startsWith("@supabase/"))
+          ) {
+            found.web = true;
+          }
+        } catch {
+          // ignore malformed package.json
+        }
+      }
+    }
+  }
+
+  scan(root, 0);
+  const selected = GUARD_ORDER.filter((p) => found[p]);
+  return selected.length > 0 ? selected : ["web"];
+}
+
+function extractInventoryTarget(rest) {
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--max-entries" || arg === "--max-red-flags") {
+      i++;
+      continue;
+    }
+    if (!arg.startsWith("-")) return arg;
+  }
+  return ".";
+}
+
+function detectValidatePlatform(rest) {
+  let findingsPath = null;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--root") {
+      i++;
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      findingsPath = arg;
+      break;
+    }
+  }
+  if (!findingsPath) return "web";
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.resolve(findingsPath), "utf8"));
+    const items = Array.isArray(parsed?.findings) ? parsed.findings : [];
+    if (items.length === 0) return "web";
+    const rules = items.map((f) => String(f?.rule || ""));
+    if (rules.every((r) => r.startsWith("MOB-"))) return "mobile";
+    if (rules.every((r) => r.startsWith("DSK-"))) return "desktop";
+  } catch {
+    // Let web guard surface standard JSON error message
+  }
+  return "web";
+}
+
+function runGuardSubcommand(rawArgs) {
+  const { subcommand, platform, rest } = parseGuardInvocation(rawArgs);
+  if (rest.includes("--help") || rest.includes("-h")) {
+    printGuardHelp();
+    process.exit(0);
+  }
+
+  if (subcommand === "self-test") {
+    if (platform !== "auto" && platform !== "all") {
+      const res = spawnSync(process.execPath, [GUARD_SCRIPTS[platform], "self-test", ...rest], { stdio: "inherit" });
+      process.exit(res.status ?? 1);
+    }
+    const platforms = {};
+    let totalPassed = 0;
+    for (const p of GUARD_ORDER) {
+      const res = spawnSync(process.execPath, [GUARD_SCRIPTS[p], "self-test", ...rest], {
+        encoding: "utf8",
+        maxBuffer: GUARD_MAX_BUFFER,
+      });
+      if (res.error) {
+        console.error(`Failed to run ${p} guard self-test: ${res.error.message}`);
+        process.exit(1);
+      }
+      if (res.status !== 0) {
+        if (res.stdout) process.stdout.write(res.stdout);
+        if (res.stderr) process.stderr.write(res.stderr);
+        process.exit(res.status ?? 1);
+      }
+      const parsed = JSON.parse(res.stdout);
+      platforms[p] = parsed;
+      totalPassed += Number(parsed.tests_passed || 0);
+    }
+    console.log(JSON.stringify({ status: "ok", platforms, total_tests_passed: totalPassed }, null, 2));
+    process.exit(0);
+  }
+
+  if (subcommand === "validate") {
+    const targetPlatform = platform === "auto" ? detectValidatePlatform(rest) : platform === "all" ? "web" : platform;
+    const res = spawnSync(process.execPath, [GUARD_SCRIPTS[targetPlatform], "validate", ...rest], { stdio: "inherit" });
+    process.exit(res.status ?? 1);
+  }
+
+  // inventory
+  const targetDir = extractInventoryTarget(rest);
+  const activePlatforms =
+    platform === "all" ? GUARD_ORDER : platform === "auto" ? detectTargetPlatforms(targetDir) : [platform];
+
+  if (activePlatforms.length === 1) {
+    const res = spawnSync(process.execPath, [GUARD_SCRIPTS[activePlatforms[0]], "inventory", ...rest], {
       stdio: "inherit",
     });
     process.exit(res.status ?? 1);
+  }
+
+  const failOnRedFlags = rest.includes("--fail-on-red-flags");
+  const childArgs = rest.filter((a) => a !== "--fail-on-red-flags");
+  const results = {};
+  const redFlagsByPlatform = {};
+  let totalFiles = 0;
+  let totalEntries = 0;
+  let totalRedFlags = 0;
+
+  for (const p of activePlatforms) {
+    const res = spawnSync(process.execPath, [GUARD_SCRIPTS[p], "inventory", ...childArgs], {
+      encoding: "utf8",
+      maxBuffer: GUARD_MAX_BUFFER,
+    });
+    if (res.error) {
+      console.error(`Failed to run ${p} guard inventory: ${res.error.message}`);
+      process.exit(1);
+    }
+    if (res.status !== 0) {
+      if (res.stderr) process.stderr.write(res.stderr);
+      if (res.stdout) process.stdout.write(res.stdout);
+      process.exit(res.status ?? 1);
+    }
+    const parsed = JSON.parse(res.stdout);
+    results[p] = parsed;
+    redFlagsByPlatform[p] = Number(parsed.total_red_flags || 0);
+    totalFiles = Math.max(totalFiles, Number(parsed.total_files_scanned || 0));
+    totalEntries += Number(parsed.total_entry_points || 0);
+    totalRedFlags += Number(parsed.total_red_flags || 0);
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        target: path.resolve(targetDir || "."),
+        platforms: activePlatforms,
+        total_files_scanned: totalFiles,
+        total_entry_points: totalEntries,
+        total_red_flags: totalRedFlags,
+        red_flags_by_platform: redFlagsByPlatform,
+        results,
+      },
+      null,
+      2
+    )
+  );
+  if (failOnRedFlags && totalRedFlags > 0) process.exit(2);
+  process.exit(0);
+}
+
+async function main() {
+  const rawArgs = process.argv.slice(2);
+
+  // Direct subcommand orchestration across standalone web, mobile, and desktop guards
+  if (rawArgs.length > 0 && GUARD_SUBCOMMANDS.has(rawArgs[0])) {
+    runGuardSubcommand(rawArgs);
+    return;
   }
 
   const opts = parseArgs(rawArgs);
