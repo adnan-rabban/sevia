@@ -1,87 +1,166 @@
-# web-security-input-api
+# Input, API, SSRF, Uploads & Real-Time Security
 
-> Backend Security: Rules for AI Coding Agents. Multi-Language Injection, API, Uploads & WebSockets Module
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
+> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-01`, `SEC-03`, `SEC-04`, `SEC-08`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-16`, `SEC-17`, `SEC-22`, `SEC-27`, `SEC-30`; **OWASP ASVS 5.0 V1, V2, V4, V5**).
 
-This module deep-dives untrusted input handling across boundaries in **Node.js, Python, Go, and PHP/Laravel**: SQL/NoSQL/OS/SSTI injection, XXE & unsafe deserialization, SSRF and DNS/IP/TLS bypasses, Path Traversal, REST/GraphQL DTO framing, file/SVG uploads, and WebSockets. For Next.js `/_next/image`, `"use cache"`, and Supabase Realtime specifics, see `resources/stacks/baas-nextjs-payments.md`.
+**Activation Condition:** Load together with `SKILL.md` whenever building or auditing API handlers (REST, GraphQL, gRPC), database/search queries, outbound URL fetchers, PDF/headless renderers, transactional emails, file/archive/media uploads, CSV exports, WebSockets, or Server-Sent Events (SSE). For language-specific SSRF/ORM idioms and CVEs, pair with the matching pack in `resources/stacks/` (`baas-nextjs-payments.md`, `python.md`, `go.md`, `php.md`, `java.md`, `rust.md`).
 
-## How to Use This Module
+## Input, API & Real-Time Control Matrix (OWASP ASVS 5.0)
 
-- Load together with `SKILL.md` whenever building or auditing API handlers, database queries, outbound URL fetchers, file/image uploads & downloads, or WebSocket channels.
-- Every entry follows **Tell**, **Why**, and **Fix** citing `SEC-XX`.
+| Surface | ASVS 5.0 | Mandatory Baseline Control |
+| :--- | :---: | :--- |
+| **Injection & Email (`SEC-01`, `SEC-22`)** | V1 / V2 | Parameterized bindings, primitive NoSQL checks, allowlisted `ORDER BY`, `shell: false` + `--`, static templates, strip `\r\n` from mail headers |
+| **XML, OOXML & Deserialization (`SEC-01`, `SEC-04`)** | V1 / V5 | Disable DTD/external entities (incl. `.docx`/`.xlsx` OOXML), cap unzip size, use JSON / `yaml.safe_load` instead of `pickle`/`unserialize`/`ObjectInputStream` |
+| **SSRF & PDF/Headless (`SEC-08`)** | V1 / V4 | Unified URL parsing, connect-time IP pinning (`BlockList` + IPv4-mapped IPv6), manual redirects, no credential forwarding, isolated egress for PDF/Chromium |
+| **REST, GraphQL, gRPC & Search (`SEC-03`, `SEC-11`, `SEC-27`)** | V4 / V8 | Output DTOs, pagination `<= 100`, GraphQL depth/cost/alias/batch caps + introspection off, gRPC reflection off + auth interceptors, mandatory `tenant_id` in search filters |
+| **Files, Media & Exports (`SEC-09`, `SEC-16`)** | V5 | `realpath` containment (Zip Slip), magic-byte raster allowlist, reject SVGs, FFmpeg `-protocol_whitelist`, neutralize CSV formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) |
+| **WebSockets & SSE (`SEC-17`, `SEC-27`)** | V4 / V7 | Exact `Origin` check, `HttpOnly`/ticket auth, `maxPayload <= 64kb`, per-frame auth, SSE CRLF stripping, active stream teardown on session revocation |
 
 ## Patterns
 
-### String-Interpolated Queries, NoSQL Operators & Shell Calls (`SEC-01`, `SEC-22`)
+### SQL, NoSQL, OS Command, SSTI & Email CRLF Injection (`SEC-01`, `SEC-22`, `SEC-30`)
 
-- **Tell:** Interpolating user variables into SQL strings (`f"SELECT * FROM users WHERE name = '{q}'"`, `fmt.Sprintf("... %s", q)`, `DB::raw("... $q")`), passing raw JSON objects into MongoDB filters (`User.find({ email: req.body.email })`), or invoking shell commands (`os.system`, `child_process.exec`, `shell_exec`, `exec.Command("sh", "-c", ...)`).
-- **Why:** Attackers inject SQL syntax, NoSQL operator objects (`{"$ne": null}`), or shell metacharacters (`; curl ... | sh`) to exfiltrate data or gain RCE (`SEC-01`).
+- **Tell:** Interpolating variables into SQL (`f"SELECT ... '{q}'"`, `DB::raw`), passing raw request JSON objects into MongoDB filters (`User.find({ email: req.body.email })`) or untrusted `$regex`/`$where` operators, invoking shells (`child_process.exec`, `os.system`, `shell_exec`, `exec.Command("sh", "-c", ...)`), compiling user strings as server templates (`jinja2.Template(input)`, `ejs.render(input)`), or interpolating unstripped user input into transactional email `Subject`/`Reply-To`/`To` headers or HTML bodies.
+- **Why:** Attackers inject SQL syntax, NoSQL operators (`{"$ne": null}` or ReDoS `$regex`), shell metacharacters (`; ...`), SSTI RCE expressions (`{{7*7}}`), or email CRLF headers (`\r\nBcc: victim@corp.com`) and phishing links sent from your trusted domain (`SEC-01`, `SEC-30`).
 - **Fix:**
-  - Always use parameterized bindings (`$1`, `?`, `:param`) and strict primitive validation on NoSQL inputs (`z.string()`, `isinstance(val, str)`).
-  - Map dynamic `ORDER BY` / `GROUP BY` columns against a server-side enum dictionary (`ALLOWED_SORT = {"created_at": "created_at", "price": "price"}`) (`SEC-22`).
-  - Execute external binaries via argument arrays without a shell (`execFile(..., { shell: false })`, `subprocess.run([...], shell=False)`, `exec.Command(bin, arg1, arg2)`, Symfony `Process([...])`); even with `shell: false`, separate positional inputs with `--` (or canonical absolute paths) to prevent `-flag` argument injection and escape metacharacters inside external tool DSLs such as FFmpeg `libavfilter` expressions (`:`, `;`, `,`, `[`, `]`, `'`) (`SEC-01`).
+  - Use parameterized query bindings (`$1`, `?`, `:param`), enforce primitive schemas (`z.string()`) on NoSQL inputs (rejecting `$` operator keys and `$where`), and map dynamic `ORDER BY`/`GROUP BY` columns against a hardcoded server-side enum (`SEC-22`).
+  - Run subprocesses via argument arrays with `shell: false`, separate positional inputs with `--` (blocking `-flag` injection), and escape tool DSL metacharacters (e.g., FFmpeg `libavfilter` `:`, `;`, `,`, `[`, `]`, `'`).
+  - Load server and email templates strictly from static files with autoescaping enabled, and strip `\r`/`\n` (plus control bytes) from all email header fields (`SEC-01`).
 
-### Server-Side Template Injection: SSTI (`SEC-01`)
+### XXE, OOXML Office Documents & Unsafe Deserialization (`SEC-01`, `SEC-04`, `SEC-27`)
 
-- **Tell:** Passing user-controlled strings as the template source (`jinja2.Template(user_input).render()`, `ejs.render(user_input)`, Twig `createTemplate($userInput)`).
-- **Why:** Attackers inject template expressions (`{{7*7}}`, `{{config.__class__.__init__.__globals__}}`) to read environment secrets or achieve RCE (`SEC-01`).
-- **Fix:** Load templates strictly from static files on disk and pass user data only as context variables (`render_template("email.html", name=user_name)`), enabling autoescaping and `SandboxedEnvironment` when user-editable templates are unavoidable (`SEC-01`).
+- **Tell:** Parsing untrusted XML or uploaded Office documents (`.docx`, `.xlsx`, `.pptx`) with DTD/external entities enabled or unbounded ZIP extraction, or deserializing untrusted payloads via `pickle.loads()`, `yaml.load()`, PHP `unserialize()`, or Java `ObjectInputStream`.
+- **Why:** Office OOXML files are ZIP archives containing XML — unhardened parsers suffer **XXE** (local file read `/etc/passwd`, SSRF) and **Zip Bombs** (RAM exhaustion), while unsafe deserializers yield immediate RCE (`SEC-01`, `SEC-04`, `SEC-27`).
+- **Fix:** Use JSON for interchange, `yaml.safe_load()` for YAML, disable DTD/external entities across all XML and OOXML parsers (`defusedxml`, Java `disallow-doctype-decl`, PHP `LIBXML_NONET` without `LIBXML_NOENT`), and cap total uncompressed archive bytes before parsing (`SEC-01`, `SEC-04`, `SEC-27`).
 
-### XXE & Unsafe Deserialization (`SEC-01`, `SEC-04`)
+### Outbound SSRF, URL Parser Differentials, DNS Rebinding & Credential Forwarding (`SEC-08`, `SEC-02`)
 
-- **Tell:** Parsing untrusted XML with default entity resolution enabled, or deserializing untrusted payloads via Python `pickle.loads()` / `yaml.load()`, PHP `unserialize()`, or Java `ObjectInputStream`.
-- **Why:** XML External Entities (XXE) read local files (`/etc/passwd`) or trigger SSRF, while unsafe deserialization gadgets yield immediate Remote Code Execution (`SEC-01`, `SEC-04`).
-- **Fix:** Use JSON (`JSON.parse`, `json.loads`, `json_decode`) for data interchange; use `yaml.safe_load()` instead of `yaml.load()`; disable DTDs and external entities in XML parsers (`defusedxml` in Python, `LIBXML_NONET` without `LIBXML_NOENT` in PHP, `disallow-doctype-decl` in Java) (`SEC-01`, `SEC-04`).
+- **Tell:** Fetching caller-supplied URLs (webhooks, link previews, avatar importers) with `fetch()`, `axios`, `httpx`, `http.Get`, or `curl_exec` using check-then-fetch DNS validation, permissive redirects, mismatched URL parsers (validator vs HTTP client), disabled TLS verification, or attaching stored server API keys/tokens to caller-supplied URLs or custom `base_url`s.
+- **Why:** Attackers bypass pre-flight URL checks via DNS rebinding, HTTP `302` redirects, non-canonical IPs (octal/hex/decimal/fullwidth, `::ffff:7f00:1`), NUL/control bytes, or **URL parser differentials** (`\` vs `/`, `http://evil.com\@good.com`, `@` authority confusion) to hit internal services and `169.254.169.254`. Forwarding stored secrets to a caller-supplied URL leaks credentials even on public hosts (`SEC-08`, `SEC-02`).
+- **Fix:** Parse once with the exact runtime URL parser, reject control/NUL bytes and non-`https:` schemes, block private/loopback/link-local/CGNAT/multicast/metadata ranges **at connect time** (checking raw IP literals pre-flight AND validating every DNS record inside the socket lookup hook), set `redirect: 'manual'`, set explicit timeouts (`SEC-33`), and never attach stored secrets to caller-supplied origins. For Python, Go, PHP, and Rust IP-pinning implementations, see `resources/stacks/*.md`; for Node.js (`undici`), use `node:net` `BlockList` (which automatically matches both dotted and hex IPv4-mapped IPv6):
+  ```ts
+  // Node.js connect-time SSRF-safe fetch (undici + node:net BlockList)
+  import { lookup } from 'node:dns';
+  import { BlockList, isIP } from 'node:net';
+  import { Agent, fetch } from 'undici';
 
-### SSRF, DNS NUL Truncation & Non-Canonical IP / TLS Bypasses (`SEC-08`)
+  const BLOCKED = new BlockList();
+  for (const [net, pfx] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],
+    ['169.254.0.0',16],['172.16.0.0',12],['192.168.0.0',16],['224.0.0.0',4],['240.0.0.0',4]] as const) {
+    BLOCKED.addSubnet(net, pfx, 'ipv4');
+  }
+  for (const [net, pfx] of [['::',128],['::1',128],['fc00::',7],['fe80::',10],['ff00::',8]] as const) {
+    BLOCKED.addSubnet(net, pfx, 'ipv6');
+  }
+  const isBlocked = (ip: string) => {
+    const f = isIP(ip);
+    return f === 0 || BLOCKED.check(ip, f === 4 ? 'ipv4' : 'ipv6'); // catches ::ffff:7f00:1 too
+  };
 
-- **Tell:** Fetching user-supplied URLs (webhooks, link previews, avatar importers, PDF generators) directly via `fetch()`, `httpx`/`requests`, `http.Get`, or `curl_exec` without URL/IP sanitization or redirect validation.
-- **Why:** Attackers reach internal services (`127.0.0.1`, `10.0.0.0/8`) or cloud metadata endpoints (`169.254.169.254`) using non-canonical IPv4 formats (octal `0177.0.0.1`, hex `0x7f000001`, decimal `2130706433`, fullwidth Unicode digits `１２７.０.０.１`), NUL-byte hostname truncation (`attacker.com\0.internal`), DNS rebinding, or HTTP `302` redirects (`SEC-08`).
-- **Fix:**
-  1. Reject URLs containing control/NUL bytes (`/[\x00-\x1f\x7f]/`) or non-ASCII hostnames, and allow only `https:` (or `http:` when strictly required).
-  2. Resolve DNS once and validate every resolved IP against private, loopback, link-local, multicast, CGNAT (`100.64.0.0/10`), IPv4-mapped IPv6 (`::ffff:127.0.0.1`), and reserved ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`):
-     - **Node.js (`fetch` / `undici`):** Global `fetch()` ignores `https.Agent`. Pass a custom `undici.Agent({ connect: { lookup: ssrfSafeLookup } })` as `dispatcher` to `fetch()`, and isolate separate `undici.Agent` pools per mTLS/CA policy (`SEC-08`).
-     - **Python:** Resolve all addresses with `socket.getaddrinfo()`, unwrap IPv4-mapped IPv6 (`ipv4_mapped`), reject non-global/multicast IPs with an explicit `if ...: raise ValueError(...)` (never `assert`), and connect directly to the pinned IP via `httpx` with `Host`, `extensions={"sni_hostname": host}`, and `follow_redirects=False` (full code pattern in `resources/stacks/python.md`).
-     - **Go:** Validate `netip.Addr.Unmap()` (blocking loopback, private, link-local, multicast, unspecified, and CGNAT) inside `net.Dialer.Control` with `CheckRedirect` disabled or re-validated (full `ssrfSafeClient()` pattern in `resources/stacks/go.md`).
-     - **PHP:** Validate resolved IPv4/IPv6 explicitly (blocking CGNAT and `::ffff:` mapped addresses in addition to `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE`), pin via `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS`, and set `CURLOPT_FOLLOWLOCATION => false` (full cURL/Guzzle IP-pinning pattern in `resources/stacks/php.md`).
-  3. Disable automatic HTTP redirects (`redirect: 'manual'` / `follow_redirects=False`) or re-validate every redirect target URL/IP before following (`SEC-08`).
-  4. **Never forward stored credentials to untrusted hosts:** Even when an outbound URL resolves to a legitimate public IP (passing private-CIDR SSRF checks), never attach stored server API keys, `Authorization` headers, or cookies to a caller-supplied URL, custom `base_url` (e.g., `/test-key` or connector test endpoints), or cross-origin redirect; only send a stored secret to its pinned, server-saved origin (`SEC-08`, `SEC-02`).
+  const ssrfAgent = new Agent({
+    connect: {
+      lookup(host, opts, cb) {
+        lookup(host, { ...opts, all: true }, (err, addrs) => {
+          if (err || !addrs.length) return cb(err ?? new Error('DNS failed'), '', 4);
+          if (addrs.some((a) => isBlocked(a.address))) return cb(new Error('Blocked SSRF IP'), '', 4);
+          cb(null, addrs[0].address, addrs[0].family);
+        });
+      },
+    },
+  });
 
-### Unfiltered Entity Serialization & Unbounded Queries (`SEC-11`, `SEC-27`)
+  export async function safeFetch(rawUrl: string) {
+    if (/[\x00-\x1f\x7f]/.test(rawUrl)) throw new Error('Control byte in URL');
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Disallowed URL');
+    const bareHost = url.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(bareHost) && isBlocked(bareHost)) throw new Error('Blocked literal IP'); // undici skips lookup on literals
+    return fetch(url, { dispatcher: ssrfAgent, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  }
+  ```
 
-- **Tell:** Returning full ORM models directly in JSON responses (`return res.json(user)`, `return user`, `return response()->json($user)`), leaving GraphQL introspection/depth uncapped, or accepting unbounded `?limit=999999` pagination.
-- **Why:** Full ORM entities leak password hashes, MFA secrets, internal flags, or PII (`SEC-11`), while unbounded pagination or deeply nested GraphQL queries exhaust server memory (`SEC-27`).
-- **Fix:** Serialize responses through explicit output DTOs (`Pydantic response_model`, Go response structs, Laravel `JsonResource`, TypeScript DTO mappers), cap pagination (`min(limit, 100)`), and enforce GraphQL `maxDepth <= 7` with introspection disabled in production (`SEC-11`, `SEC-27`).
+### Headless Browser & PDF Generator SSRF / Local File Read (`SEC-08`, `SEC-09`, `SEC-01`)
+
+- **Tell:** Rendering user-supplied HTML, Markdown, or URLs into PDFs/screenshots using `Puppeteer`, `Playwright`, `WeasyPrint`, `wkhtmltopdf`, or `Gotenberg` without sanitizing markup, disabling `file://` schemes, or isolating egress networking.
+- **Why:** Unsanitized `<iframe src="file:///etc/passwd">` or CSS `@import` embeds local server files directly into the rendered PDF. Worse, because headless Chromium executes full JavaScript, XSS inside a PDF renderer can issue a `PUT` request with custom headers to `http://169.254.169.254/latest/api/token` — **bypassing AWS IMDSv2** and exfiltrating IAM credentials (`SEC-08`, `SEC-09`).
+- **Fix:** Escape/sanitize all user HTML before rendering (forbid `<script>`, `<iframe>`, `<object>`, external CSS `url()`), intercept and abort all non-allowlisted requests (`page.route()` / WeasyPrint custom `url_fetcher` blocking `file://` and non-public hosts), disable JS if only static HTML-to-PDF is needed, and run rendering workers inside an isolated container/network namespace with **no route to RFC 1918 or `169.254.169.254`** (`SEC-08`, `SEC-31`).
+
+### REST DTOs, GraphQL Batching/Aliasing/BOLA, gRPC & Search Index BOLA (`SEC-03`, `SEC-11`, `SEC-27`)
+
+- **Tell:** Returning raw ORM models (`res.json(user)`), allowing unbounded `?limit=999999`, leaving GraphQL introspection, query batching, or unlimited field aliases enabled in production, enforcing auth only on root GraphQL queries while skipping nested resolvers, leaving gRPC Server Reflection enabled in production or skipping per-RPC auth interceptors, or querying shared search indices (Elasticsearch, Meilisearch, Algolia) without a server-enforced `tenant_id` filter.
+- **Why:** Full ORM entities leak password hashes/PII (`SEC-11`); GraphQL **batching** and **aliasing** (`a1: login(...) a2: login(...)`) run hundreds of brute-force attempts inside a single HTTP request (evading IP rate limits) while recursive nesting causes OOM DoS (`SEC-27`); missing nested-resolver or shared-search-index filters expose cross-tenant records (**Nested/Search BOLA**, `SEC-03`).
+- **Fix:** Serialize responses via explicit output DTOs and cap pagination (`<= 100`). For GraphQL: disable production introspection, enforce `maxDepth <= 7`, query complexity/cost budgets, strict alias caps (`<= 10`), disable batching on auth/mutating operations, and check object ownership inside every resolver (`SEC-03`, `SEC-27`). For gRPC: disable reflection in production and register a mandatory unary + stream auth interceptor. For search engines: inject mandatory immutable `tenant_id` filters server-side before every query:
+  ```ts
+  // Mandatory server-injected tenant filter on shared search index (blocks Search Index BOLA)
+  export async function searchTenantDocs(session: AuthSession, rawQuery: string, limit = 20) {
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    return searchClient.search('documents', {
+      q: rawQuery.slice(0, 200),
+      limit: safeLimit,
+      filter: [`tenant_id = "${session.tenantId}"`], // never accept tenant_id or raw filter strings from client
+      attributesToRetrieve: ['id', 'title', 'snippet'], // explicit output projection (SEC-11)
+    });
+  }
+  ```
 
 ### Prototype Pollution in Deep Merges & Dynamic Key Assignment (`SEC-04`)
 
-- **Tell:** Recursively merging untrusted JSON into plain JavaScript objects (`merge(target, req.body)`) or assigning `obj[userKey][subKey] = val` without rejecting prototype keys.
-- **Why:** Supplying `{"__proto__": {"isAdmin": true}}` or `constructor.prototype` pollutes `Object.prototype` across the Node.js process, bypassing authorization checks or triggering gadget RCE in template engines (`SEC-04`).
-- **Fix:** Validate payloads through strict schemas (`Zod`/`Valibot`), explicitly reject keys `__proto__`, `constructor`, and `prototype` in any merge/patch helper, and use `Object.create(null)` or `Map` for untrusted dynamic dictionaries (`SEC-04`).
+- **Tell:** Recursively merging untrusted JSON into plain JS objects (`merge(target, req.body)`) or performing `obj[userKey][subKey] = val` without blocking prototype keys.
+- **Why:** Payloads containing `{"__proto__": {"isAdmin": true}}` or `constructor.prototype` pollute `Object.prototype` process-wide, bypassing authorization or triggering template/child-process RCE gadgets (`SEC-04`).
+- **Fix:** Validate payloads through strict schemas (`Zod`/`Valibot`), reject `__proto__`, `constructor`, and `prototype` in any merge/patch helper, and use `Object.create(null)` or `Map` for untrusted dynamic dictionaries (`SEC-04`).
 
-### Path Traversal & Zip Slip on File Downloads / Archive Extraction (`SEC-09`, `SEC-01`)
+### Path Traversal & Zip Slip on File Downloads & Archive Extraction (`SEC-09`, `SEC-01`)
 
-- **Tell:** Reading or streaming files from disk using user-supplied path segments (`path.join(UPLOAD_DIR, req.query.file)`, `send_from_directory` misconfigurations, `readfile($_GET['file'])`), or extracting uploaded `.zip`/`.tar` archives (`zipfile.extractall()`, `tar.extract()`, `unzipper`) without validating every member entry's resolved destination path.
-- **Why:** Attackers pass `../../etc/passwd`, symlinked paths, or crafted archive entry names (`../../app/config.js`, **Zip Slip**) to read arbitrary server files or overwrite executable source/config files (`SEC-09`, `SEC-01`).
-- **Fix:** Map an opaque database ID/UUID to a server-stored key rather than accepting filenames; when filesystem paths or archive extractions are required, reject symlinks and resolve canonical paths (`const realBase = fs.realpathSync(BASE_DIR); const realTarget = fs.realpathSync(path.resolve(realBase, name));` or for new files resolve `realBase` + parent directory) and verify `realTarget.startsWith(realBase + path.sep)` before reading or writing every file or archive entry (`SEC-09`).
+- **Tell:** Joining user-supplied filenames onto a base directory (`path.join(UPLOAD_DIR, req.query.file)`) or extracting `.zip`/`.tar` archives (`extractall()`, `unzipper`) without validating every entry's canonical destination path and rejecting symlinks.
+- **Why:** `../../etc/passwd`, symlinks, and crafted archive member names (`../../app/config.js`, **Zip Slip**) read arbitrary files or overwrite executable server code (`SEC-09`).
+- **Fix:** Map opaque DB UUIDs to stored object keys rather than accepting filenames. Whenever filesystem paths or archive extractions are required, reject symlinks and verify canonical containment (`realpath` + `base + path.sep`) before reading or writing every entry (`SEC-09`):
+  ```ts
+  // Canonical path & Zip Slip containment guard (Node.js)
+  import fs from 'node:fs';
+  import path from 'node:path';
 
-### Unsafe File Uploads & SVG / Image Pipeline RCE (`SEC-09`, `SEC-12`, `SEC-16`)
+  export function resolveSafeEntry(baseDir: string, untrustedEntry: string): string {
+    const realBase = fs.realpathSync(baseDir);
+    const resolved = path.resolve(realBase, untrustedEntry);
+    if (resolved !== realBase && !resolved.startsWith(realBase + path.sep)) {
+      throw new Error('Path traversal / Zip Slip blocked');
+    }
+    const parentReal = fs.realpathSync(path.dirname(resolved));
+    if (parentReal !== realBase && !parentReal.startsWith(realBase + path.sep)) {
+      throw new Error('Symlink escape blocked');
+    }
+    return path.join(parentReal, path.basename(resolved));
+  }
+  ```
 
-- **Tell:** Saving uploaded files using the client's original filename (`os.path.join(dir, file.filename)`), trusting `Content-Type` headers, or passing untrusted SVGs into image processors (`sharp`/`librsvg`, `ImageMagick`, `Pillow`).
-- **Why:** Client filenames cause `../../` path traversal, unverified `Content-Type` allows stored HTML/SVG XSS, and malicious SVGs can bypass image-optimizer SVG restrictions (`CVE-2026-119347`) or trigger native parser memory corruption/RCE (`CVE-2026-96889` in `sharp`/`librsvg`) and XML entity attacks (`SEC-09`).
-- **Fix:** Inspect file magic bytes (`file-type` in Node, `filetype` in Python, `http.DetectContentType` in Go, `finfo_file` in PHP) against a strict raster allowlist (`image/jpeg`, `image/png`, `image/webp`), reject SVG uploads by default, store files under random UUID keys outside the public web root, enforce max byte limits, and serve downloads with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` (`SEC-09`, `SEC-16`).
+### Unsafe Uploads, SVG/FFmpeg Media Pipelines & CSV Formula Injection (`SEC-09`, `SEC-12`, `SEC-16`, `SEC-01`)
 
-### Unauthenticated WebSockets & Cross-Site Hijacking (`SEC-17`, `SEC-27`)
+- **Tell:** Saving uploads under client filenames, trusting request `Content-Type`, feeding untrusted SVGs into `sharp`/`librsvg` or `ImageMagick`, invoking `ffmpeg` on untrusted uploads/playlists without restricting protocols, or exporting raw user-entered fields straight into CSV/Excel downloads.
+- **Why:** Unchecked uploads enable stored HTML/SVG XSS and native image-parser RCE (`CVE-2026-119347`, `CVE-2026-96889`); unrestricted FFmpeg processes `.m3u8`/HLS playlists to execute SSRF or read local files; raw CSV cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` execute spreadsheet formulas (**CSV Formula Injection**) when opened by admins/finance teams (`SEC-09`, `SEC-01`).
+- **Fix:** Verify file magic bytes (`file-type`, `filetype`, `http.DetectContentType`, `finfo_file`) against a strict raster allowlist (`image/jpeg`, `image/png`, `image/webp`), reject SVGs by default, store under random UUID keys outside the web root, serve with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` (`SEC-09`, `SEC-16`). Lock FFmpeg transcoding with `-protocol_whitelist file,pipe` (never `http,https,tcp,concat` on uploaded files) inside a sandboxed worker. On CSV exports, prefix any cell whose trimmed value starts with `=`, `+`, `-`, `@`, `\t`, or `\r` with a single quote (`'`) before RFC 4180 quoting (`SEC-01`).
 
-- **Tell:** WebSocket upgrade handlers that skip `Origin` header validation, accept long-lived JWTs in URL query strings, or omit per-message payload size limits.
-- **Why:** Missing `Origin` verification enables Cross-Site WebSocket Hijacking (CSWSH) from malicious websites, query-string tokens leak in reverse-proxy access logs, and uncapped frames cause OOM crashes (`SEC-17`, `SEC-27`).
-- **Fix:** Validate `Origin` against an exact allowlist during the HTTP Upgrade handshake, authenticate via `HttpOnly` cookies or single-use short-lived tickets, enforce `maxPayload` caps (`<= 64kb`), and re-check channel/room authorization on subscribe and publish events (`SEC-17`, `SEC-27`).
+### WebSockets (CSWSH) & Server-Sent Events (SSE) Stream Security (`SEC-17`, `SEC-03`, `SEC-27`)
 
-## Input, API & Upload Checklist
+- **Tell:** WebSocket upgrade handlers skipping `Origin` validation, passing long-lived JWTs in URL query strings, or omitting `maxPayload` and per-frame channel auth; or SSE (`text/event-stream`) endpoints concatenating raw user text into `event:`/`data:` lines (allowing `\r\n` injection) or keeping streams open indefinitely after logout/role revocation.
+- **Why:** Missing `Origin` checks allow **Cross-Site WebSocket Hijacking (CSWSH)**; query-string tokens leak in proxy logs; raw SSE newlines inject forged events (`event: admin`); long-lived SSE/WS connections bypass session revocation unless actively torn down (`SEC-17`, `SEC-27`, ASVS V4/V7).
+- **Fix:** Validate exact `Origin` at handshake, authenticate via `HttpOnly` cookies or single-use short-lived tickets, cap WebSocket `maxPayload <= 64kb` and per-user stream counts, enforce per-message/channel authorization, strip/encode newlines in SSE fields, and actively terminate open streams on session revocation (`SEC-17`, `SEC-27`):
+  ```ts
+  // Safe SSE event writer (blocks CRLF injection) + revocation check
+  export function writeSafeSseEvent(res: import('node:http').ServerResponse, eventName: string, payload: unknown) {
+    const safeEvent = eventName.replace(/[^a-zA-Z0-9._-]/g, '');
+    const safeData = JSON.stringify(payload).replace(/[\r\n]/g, ''); // single-line JSON prevents frame splitting
+    res.write(`event: ${safeEvent}\ndata: ${safeData}\n\n`);
+  }
+  // Register res.end() on a per-session/user revocation pub/sub listener + periodic heartbeat auth check.
+  ```
 
-- [ ] SQL, NoSQL, OS subprocess, template (SSTI), and XML/deserialization calls use safe bindings, `safe_load`, and argument arrays (`SEC-01`, `SEC-22`).
-- [ ] Outbound URL fetchers reject NUL/non-canonical IPs, block private/metadata CIDRs at dial/`undici` lookup time, re-validate redirects, and never send stored server credentials to caller-supplied URLs/`base_url`s (`SEC-08`).
-- [ ] API responses use explicit output DTOs and cap pagination at `<= 100` (`SEC-11`, `SEC-27`).
-- [ ] Dynamic object merges/maps reject `__proto__`, `constructor`, and `prototype` (`SEC-04`).
-- [ ] File downloads and archive extractions canonicalize every path (`realpath` + base prefix, preventing Zip Slip) and uploads verify magic bytes, reject SVGs, and use UUID keys (`SEC-09`, `SEC-16`).
-- [ ] WebSockets validate `Origin`, authenticate at handshake, and cap frame payload size (`SEC-17`, `SEC-27`).
+## Input, API, Upload & Real-Time Checklist
+
+- [ ] SQL, NoSQL, OS subprocess (`shell: false` + `--`), static templates (SSTI), and transactional email headers (`\r\n` stripped) prevent injection and allowlist dynamic `ORDER BY` columns (`SEC-01`, `SEC-22`).
+- [ ] XML and OOXML (`.docx`/`.xlsx`) parsers disable DTD/external entities and cap archive expansion; untrusted payloads never touch `pickle`, `yaml.load`, `unserialize`, or `ObjectInputStream` (`SEC-01`, `SEC-04`, `SEC-27`).
+- [ ] Outbound URL fetchers reject control bytes and non-`https:`, enforce connect-time IP pinning (`BlockList` / `Dialer.Control` / `CURLOPT_RESOLVE` blocking private/CGNAT/metadata/IPv4-mapped IPv6), disable auto-redirects, and never forward stored secrets to caller-supplied URLs (`SEC-08`).
+- [ ] Headless browsers and PDF renderers sanitize input HTML, disable `file://` and non-allowlisted requests, and run in egress-isolated workers without routes to RFC 1918 or `169.254.169.254` (`SEC-08`, `SEC-09`, `SEC-31`).
+- [ ] REST uses output DTOs and pagination `<= 100`; GraphQL disables prod introspection and enforces depth, cost, alias, batch, and per-resolver BOLA guards; gRPC disables reflection with auth interceptors; shared search indices inject immutable `tenant_id` filters (`SEC-03`, `SEC-11`, `SEC-27`).
+- [ ] Deep merges and dynamic maps block `__proto__`, `constructor`, and `prototype` (`SEC-04`).
+- [ ] File downloads and archive extractions enforce canonical `realpath` containment and reject symlinks (blocking path traversal and Zip Slip) (`SEC-09`).
+- [ ] Uploads verify raster magic bytes, reject SVGs, use UUID keys outside web root, restrict FFmpeg with `-protocol_whitelist`, and CSV exports neutralize formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) (`SEC-09`, `SEC-16`, `SEC-01`).
+- [ ] WebSockets and SSE validate exact `Origin`, authenticate via cookies/tickets, cap payload/connection counts, sanitize SSE newlines, enforce per-channel auth, and tear down streams on revocation (`SEC-17`, `SEC-27`).

@@ -1,7 +1,6 @@
-# web-security-php-backend
+# PHP Backend Security (`Laravel`, `Livewire`, `Symfony`, `Twig`, `Guzzle`, `cURL`)
 
-> Backend Security: Rules for AI Coding Agents. Conditional PHP Backend Module (`Laravel`, `Livewire`, `Symfony`, `Twig`, `Guzzle`, `cURL`)
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains PHP backend code (`composer.json`, `.php`, or `.twig` files using Laravel, Livewire, Symfony, Twig, or Guzzle). All exact minimum patched runtime/Packagist versions and advisories live exclusively in `baselines.json` (`ecosystems.php.runtime_baselines`, `ecosystems.php.packages`, and `ecosystems.php.advisories`).
 
@@ -23,13 +22,52 @@
 
 - **Tell:** Storing sensitive IDs, prices, or roles in unlocked public Livewire properties (`public int $orderId;`), omitting authorization checks inside Livewire action methods, or running Livewire v3/v4 below `baselines.json`.
 - **Why:** Public Livewire properties are client-modifiable on every update round-trip unless locked (`SEC-04`, `SEC-13`); unpatched Livewire v3 suffers unauthenticated property-hydration RCE (`CVE-2025-54068`, CVSS 9.8) and upload RCE (`CVE-2024-47823`), while unpatched Livewire v4 suffers `#[Authorize]` bypass via reordered parameter keys (`GHSA-mhf7-xp6r-6qrc`) (`SEC-03`, `SEC-12`).
-- **Fix:** Mark immutable state with `#[Locked]`, call `$this->authorize(...)` / `Gate::authorize(...)` inside every Livewire action method, compute prices and roles server-side, and keep `livewire/livewire` >= `baselines.json` (`SEC-03`, `SEC-04`, `SEC-12`, `SEC-13`).
+- **Fix:** Mark immutable state with `#[Locked]`, call `$this->authorize(...)` / `Gate::authorize(...)` inside every Livewire action method, compute prices and roles server-side, and keep `livewire/livewire` >= `baselines.json` (`SEC-03`, `SEC-04`, `SEC-12`, `SEC-13`):
+  ```php
+  declare(strict_types=1);
+
+  use Livewire\Attributes\Locked;
+  use Livewire\Component;
+
+  final class EditOrder extends Component
+  {
+      #[Locked]
+      public int $orderId; // client cannot tamper with orderId across Livewire round-trips
+
+      public string $note = '';
+
+      public function save(): void
+      {
+          $order = auth()->user()->orders()->whereKey($this->orderId)->firstOrFail();
+          $this->authorize('update', $order); // re-verify authorization inside every action
+          $validated = $this->validate(['note' => ['required', 'string', 'max:500']]);
+          $order->update($validated);         // explicit $fillable on Order model (never $guarded = [])
+      }
+  }
+  ```
 
 ### Symfony Voters (`#[IsGranted]`), `TrustedProxies`, Fragments & `Process` (`SEC-01`, `SEC-03`, `SEC-12`, `SEC-15`)
 
 - **Tell:** Relying on coarse role checks without object-level `#[IsGranted('edit', 'order')]` Symfony Voters, configuring wildcard proxy trust (`trusted_proxies: '*'` or Laravel `$middleware->trustProxies(at: '*')`) on internet-facing apps, invoking `Process::fromShellCommandline("... $arg")` with user data, or running Symfony components below `baselines.json`.
 - **Why:** Wildcard proxy trust permits `X-Forwarded-For`/`X-Forwarded-Host` spoofing (`SEC-15`), `fromShellCommandline` enables shell injection (`SEC-01`), and unpatched Symfony exposes `IpUtils::PRIVATE_SUBNETS` IPv6 transition bypass (`CVE-2026-48736`), `HeaderUtils::split()` ReDoS (`CVE-2026-108082`), Inline Fragment Host/Scheme injection (`CVE-2026-123339`), `X509Authenticator` DN regex spoofing (`CVE-2026-45063`), and skipped `checkPostAuth()` on programmatic logins (`CVE-2026-123746`) (`SEC-12`).
-- **Fix:** Enforce object-level authorization with `#[IsGranted('edit', 'post')]` + Voters (`SEC-03`), pin exact proxy IPs/CIDRs in Laravel `bootstrap/app.php` (`$middleware->trustProxies(at: ['10.0.0.0/8'])`) and Symfony `framework.trusted_proxies` (`SEC-15`), run subprocesses with array arguments (`new Process(['exiftool', '--', $safePath])`), and keep `symfony/http-foundation`, `symfony/security-http`, and `symfony/http-kernel` >= `baselines.json` (`SEC-01`, `SEC-12`, `SEC-15`).
+- **Fix:** Enforce object-level authorization with `#[IsGranted('edit', 'post')]` + Voters (`SEC-03`), pin exact proxy IPs/CIDRs in Laravel `bootstrap/app.php` (`$middleware->trustProxies(at: ['10.0.0.0/8'])`) and Symfony `framework.trusted_proxies` (`SEC-15`), run subprocesses with array arguments (`new Process(['exiftool', '--', $safePath])`), and keep `symfony/http-foundation`, `symfony/security-http`, and `symfony/http-kernel` >= `baselines.json` (`SEC-01`, `SEC-12`, `SEC-15`):
+  ```php
+  declare(strict_types=1);
+
+  use Symfony\Component\Process\Process;
+  use Symfony\Component\Security\Http\Attribute\IsGranted;
+
+  #[IsGranted('ORDER_EXPORT', subject: 'order')]
+  public function export(Order $order, string $safeUuidPath): Response
+  {
+      if (preg_match('#^(?:phar|php|file|data)://#i', $safeUuidPath) === 1) {
+          throw new \InvalidArgumentException('Disallowed stream wrapper');
+      }
+      $process = new Process(['exiftool', '-all=', '--', $safeUuidPath]); // arg array + --, never shell
+      $process->setTimeout(10)->mustRun();
+      return $this->json(['exported' => true]);
+  }
+  ```
 
 ### Twig SSTI, `|raw` Filter & Sandbox Breakouts (`SEC-01`, `SEC-12`, `WEB-01`)
 

@@ -1,7 +1,6 @@
-# web-security-python-backend
+# Python Backend Security (`FastAPI`, `Starlette`, `Django`, `Flask/Werkzeug`, `SQLAlchemy`, `httpx`, `PyTorch`)
 
-> Backend Security: Rules for AI Coding Agents. Conditional Python Backend Module (`FastAPI`, `Starlette`, `Django`, `Flask/Werkzeug`, `SQLAlchemy`, `httpx`, `PyTorch`)
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Python backend code (`pyproject.toml`, `requirements*.txt`, `.py` using FastAPI, Starlette, Django, Flask, SQLAlchemy, or `httpx`). All exact minimum patched runtime/PyPI versions and advisories live exclusively in `baselines.json` (`ecosystems.python.runtime_baselines`, `ecosystems.python.packages`, and `ecosystems.python.advisories`).
 
@@ -17,7 +16,26 @@
 
 - **Tell:** Extracting untrusted archives via `tar.extractall(dest)` without `filter="data"`, running unpatched Python runtimes below `ecosystems.python.runtime_baselines` in `baselines.json`, or extracting `zipfile.ZipFile` members without verifying resolved destination paths.
 - **Why:** Unfiltered extraction writes arbitrary files via `../` or symlinks, and unpatched Python runtimes suffer **CVE-2025-4517** (CVSS 9.4) where paths exceeding `PATH_MAX` bypass `filter="data"` `os.path.realpath()` checks (`SEC-09`, `SEC-12`).
-- **Fix:** Meet `ecosystems.python.runtime_baselines` in `baselines.json`, pass `tar.extractall(dest, filter="data")` with explicit path-length/member caps, reject symlinks/hardlinks, and verify `Path(dest, member).resolve().is_relative_to(Path(dest).resolve())` for ZIP archives (`SEC-09`, `SEC-12`).
+- **Fix:** Meet `ecosystems.python.runtime_baselines` in `baselines.json`, pass `tar.extractall(dest, filter="data")` with explicit path-length/member caps, reject symlinks/hardlinks, and verify `Path(dest, member).resolve().is_relative_to(Path(dest).resolve())` for ZIP archives (`SEC-09`, `SEC-12`):
+  ```python
+  from pathlib import Path
+  import zipfile
+
+  def extract_zip_safely(zip_path: Path, dest_dir: Path, max_total_bytes: int = 50 * 1024 * 1024) -> None:
+      real_dest = dest_dir.resolve()
+      total = 0
+      with zipfile.ZipFile(zip_path) as zf:
+          for info in zf.infolist():
+              if (info.external_attr >> 16) & 0o170000 == 0o120000:  # reject symlinks
+                  raise ValueError("Symlink entry blocked")
+              total += info.file_size
+              if total > max_total_bytes:
+                  raise ValueError("Archive exceeds decompression cap")
+              target = (real_dest / info.filename).resolve()
+              if not target.is_relative_to(real_dest):
+                  raise ValueError(f"Zip Slip blocked: {info.filename}")
+              zf.extract(info, real_dest)
+  ```
 
 ### Unsafe Deserialization: `pickle`, `yaml.load()` & `torch.load()` (`SEC-01`, `SEC-04`)
 
@@ -69,7 +87,26 @@
 
 - **Tell:** Mounting `TrustedHostMiddleware` with default `allowed_hosts=["*"]`, combining `CORSMiddleware(allow_origins=["*"], allow_credentials=True)`, returning raw SQLAlchemy models without `response_model`, skipping ownership checks inside `Depends(...)` / DAL queries, or running unpatched `starlette`, `python-multipart`, or `Werkzeug` below `baselines.json`.
 - **Why:** Wildcard `allowed_hosts` allows Host header injection (`SEC-15`), unframed ORM objects leak password hashes (`SEC-11`), and unpatched Starlette/Werkzeug/python-multipart versions expose form-limit DoS (`CVE-2026-54283`), Windows UNC `StaticFiles` SSRF (`CVE-2026-48818`), and Windows device-name DoS in `safe_join()` (`CVE-2026-102598`) (`SEC-12`, `SEC-27`).
-- **Fix:** Configure `TrustedHostMiddleware(allowed_hosts=["api.example.com"])`, parse bodies with Pydantic v2 `ConfigDict(extra="forbid")`, serialize responses via explicit `response_model`, enforce auth + owner predicates in `Depends(...)` and queries, and keep `starlette`, `python-multipart`, and `Werkzeug` >= `baselines.json` (`SEC-03`, `SEC-04`, `SEC-11`, `SEC-12`, `SEC-15`, `SEC-27`).
+- **Fix:** Configure `TrustedHostMiddleware(allowed_hosts=["api.example.com"])`, parse bodies with Pydantic v2 `ConfigDict(extra="forbid")`, serialize responses via explicit `response_model`, enforce auth + owner predicates in `Depends(...)` and queries (never via `assert`), and keep `starlette`, `python-multipart`, and `Werkzeug` >= `baselines.json` (`SEC-03`, `SEC-04`, `SEC-11`, `SEC-12`, `SEC-15`, `SEC-27`):
+  ```python
+  from fastapi import Depends, FastAPI, HTTPException
+  from pydantic import BaseModel, ConfigDict
+
+  class ProfilePatch(BaseModel):
+      model_config = ConfigDict(extra="forbid")  # rejects injected role/credits (SEC-04)
+      display_name: str
+
+  class ProfileOut(BaseModel):
+      id: str
+      display_name: str  # explicit output DTO excludes password_hash / mfa_secret (SEC-11)
+
+  @app.patch("/orders/{order_id}", response_model=ProfileOut)
+  async def update_order(order_id: str, body: ProfilePatch, user=Depends(get_current_user), db=Depends(get_db)):
+      row = await db.fetch_order(order_id=order_id, tenant_id=user.tenant_id, user_id=user.id)
+      if row is None:
+          raise HTTPException(status_code=404, detail="Not found")  # explicit raise, never assert
+      return await db.update_display_name(row.id, body.display_name)
+  ```
 
 ### Jinja2 SSTI, `Markup()` & `SandboxedEnvironment` Breakout (`SEC-01`, `SEC-12`, `WEB-01`)
 

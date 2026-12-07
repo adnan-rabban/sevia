@@ -1,72 +1,141 @@
-# web-security-logic-infra
+# Business Logic, Concurrency, Edge Caching & Infrastructure Security
 
-> Backend Security: Rules for AI Coding Agents. Multi-Language Concurrency, DoS, Async Workers, Privacy & Infrastructure Module
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
+> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-15`, `SEC-20`, `SEC-23`–`SEC-27`, `SEC-29`, `SEC-31`, `SEC-33`, `SEC-34`; **OWASP ASVS 5.0 V2, V12, V13, V14, V16**).
 
-This module deep-dives business logic resilience and server infrastructure across **Node.js, Python, Go, PHP/Laravel, and Docker/Linux**: TOCTOU race conditions, idempotency, async worker re-authorization, streaming/decompression caps, structured log redaction, and container/TLS hardening. For Node.js-specific HTTP/2, Brotli, and HTTPS heap-leak CVEs, see `baselines.json` and `resources/stacks/baas-nextjs-payments.md`.
+**Activation Condition:** Load together with `SKILL.md` whenever building or auditing wallet/credit/coupon logic, state-machine workflows, payment idempotency, background workers/queues, CDN/edge caching, reverse proxy routing (Nginx/Envoy/ALB), custom SaaS domains, decompression/HTTP framing, structured logging, or Docker/TLS deployments. For runtime-specific HTTP/2, Brotli, and HTTPS heap-leak CVEs, pair with `baselines.json` and `resources/stacks/*.md`.
 
-## How to Use This Module
+## Logic, Edge & Infrastructure Control Matrix (OWASP ASVS 5.0)
 
-- Load together with `SKILL.md` whenever building or auditing wallet/quota deductions, coupon redemptions, payment webhooks, background jobs/queues, decompression/parser limits, logging, or Docker/VPS configurations.
-- Every entry follows **Tell**, **Why**, and **Fix** citing `SEC-XX`.
+| Surface | ASVS 5.0 | Mandatory Baseline Control |
+| :--- | :---: | :--- |
+| **Concurrency & Workflows (`SEC-24`, `SEC-13`)** | V2 | DTO `amount > 0`, DB `CHECK (>= 0)`, atomic conditional SQL (`WHERE balance >= $1`) / `FOR UPDATE`, server-enforced state-machine transitions |
+| **Idempotency & Workers (`SEC-25`, `SEC-23`)** | V2 / V8 | `UNIQUE (tenant_id, idempotency_key)` / webhook `event_id` deduplication; workers claim with `FOR UPDATE SKIP LOCKED` and re-verify auth/state |
+| **Edge Caching (`SEC-04`, `SEC-15`, `SEC-29`)** | V13 / V14 | `Cache-Control: private, no-store` on authenticated responses; CDN respects origin directives; never reflect unkeyed headers (`X-Forwarded-Host`) |
+| **HTTP Framing & DoS (`SEC-12`, `SEC-27`, `SEC-31`)** | V12 / V13 | End-to-end HTTP/2 (no H2→H1 downgrade), close pooled connections on timeout/error, cap decompression `maxOutputLength`, no early `flushHeaders()` |
+| **Reverse Proxy & DNS (`SEC-09`, `SEC-15`, `SEC-26`)** | V13 | Matching Nginx `location`/`alias` trailing slashes, reject `;`/`..;` path params, remove dangling CNAMEs, DNS `TXT` + SNI/`Host` check on SaaS custom domains |
+| **Logs, Errors & Containers (`SEC-11`, `SEC-31`, `SEC-34`)** | V13 / V16 | Generic error JSON + `request_id`, fail-closed auth/rate-limit `catch`, redact auth/cookie/proxy secrets, `127.0.0.1` DB ports, non-root + `cap_drop: [ALL]` |
 
 ## Patterns
 
-### Check-Then-Act Balance & Quota Race Conditions: TOCTOU (`SEC-24`)
+### HTTP/2 Single-Packet Races, Limit Overruns & Workflow State Skipping (`SEC-24`, `SEC-13`)
 
-- **Tell:** Reading a wallet balance, AI credit quota, inventory count, or coupon `used_count` into application memory (`if wallet.balance < amount: raise ...`), then running a separate `UPDATE` query, or deducting an unvalidated `amount` without checking `amount > 0`.
-- **Why:** Attackers send concurrent requests (`Promise.all`, `asyncio.gather`, Go goroutines) in the millisecond window between `SELECT` and `UPDATE` to drain funds, or send negative amounts (`amount: -1000`) so `balance - (-1000)` mints free balance (`SEC-24`).
-- **Fix:** Validate `amount > 0` in the input DTO (`z.number().int().positive()`), enforce `CHECK (balance >= 0)` at the database level, and perform the check and deduction atomically in SQL:
-  - **Atomic Conditional Update (Preferred):** `UPDATE wallets SET balance = balance - $1 WHERE user_id = $2 AND $1 > 0 AND balance >= $1 RETURNING balance` and verify `affected_rows == 1`.
-  - **Pessimistic Row Lock (Multi-step transactions):**
-    - **SQL / Node / Python / Go:** `BEGIN; SELECT balance FROM wallets WHERE user_id = $1 FOR UPDATE; ... COMMIT;`
-    - **PHP (Laravel):** `DB::transaction(function () { $wallet = Wallet::where('user_id', $id)->lockForUpdate()->first(); ... });`
+- **Tell:** Checking a wallet balance, AI credit quota, inventory count, or single-use coupon in application memory before issuing a separate `UPDATE`; omitting `amount > 0` validation; or exposing multi-step checkout/KYC endpoints (`/step3/confirm`) that trust client-submitted step tokens without verifying the prior step's authoritative DB state.
+- **Why:** With **HTTP/2 Single-Packet Attacks**, an attacker withholds the final byte of 20–30 multiplexed requests and releases them inside a single TCP packet — hitting the app within a sub-millisecond window that defeats network jitter, app-level locks, and non-atomic `SELECT`-then-`UPDATE` queries (**limit overrun**). Negative quantities (`amount: -1000`) mint balance, and skipping intermediate steps bypasses payment or verification (**multi-step state-machine bypass**) (`SEC-24`, `SEC-13`).
+- **Fix:** Validate `amount > 0` in the input DTO, enforce `CHECK (balance >= 0)` and `UNIQUE` redemption indexes in SQL, execute balance/coupon checks and state-machine transitions **atomically in one SQL statement** (or `SELECT ... FOR UPDATE` inside an ACID transaction), and assert `affected_rows === 1` (`SEC-24`, `SEC-13`):
+  ```sql
+  -- Atomic deduction + state-machine guard (immune to HTTP/2 Single-Packet races)
+  UPDATE wallets
+     SET balance = balance - $1
+   WHERE tenant_id = $2 AND user_id = $3 AND $1 > 0 AND balance >= $1
+  RETURNING balance; -- require rowCount === 1
 
-### Missing Idempotency on State Mutations & Webhooks (`SEC-25`, `SEC-20`)
+  -- Enforced workflow transition (prevents skipping payment/KYC steps)
+  UPDATE orders
+     SET status = 'FULFILLED', fulfilled_at = now()
+   WHERE id = $1 AND tenant_id = $2 AND status = 'PAID' -- only valid predecessor state
+  RETURNING id;
+  ```
 
-- **Tell:** Payment charges, transfers, order creations, or webhook handlers that apply side effects without recording a unique `Idempotency-Key` or provider `event_id`.
-- **Why:** Network retries, double-clicks, or replayed webhooks trigger duplicate charges or credit a user's wallet multiple times for one payment (`SEC-25`).
-- **Fix:** Require an `Idempotency-Key` header (or webhook `event.id`) backed by a `UNIQUE (tenant_id, idempotency_key)` constraint in PostgreSQL/MySQL or atomic `SET NX` in Redis; return `409 Conflict` if in-flight or replay the stored response if already completed (`SEC-20`, `SEC-25`).
+### Missing Idempotency & Stale Async Workers Without Re-Authorization (`SEC-25`, `SEC-20`, `SEC-23`)
 
-### Stale Async Workers & Queue Jobs Without Re-Authorization (`SEC-23`)
+- **Tell:** Applying payment charges, transfers, or webhook side effects without recording a unique `Idempotency-Key` / provider `event_id`; or executing queued jobs (`{ action: 'export_data', userId, orgId }`) minutes/hours later without re-checking whether the actor is still active and authorized.
+- **Why:** Retries, double-clicks, or replayed webhooks charge or credit users multiple times (`SEC-25`); revoked, downgraded, or suspended users gain delayed privilege escalation when background workers execute stale jobs (`SEC-23`).
+- **Fix:** Enforce a `UNIQUE (tenant_id, idempotency_key)` / webhook `event_id` table (`INSERT ... ON CONFLICT DO NOTHING`, returning `409 Conflict` while in-flight or replaying the stored outcome once completed). In queue workers, claim rows atomically via `SELECT ... FOR UPDATE SKIP LOCKED` and re-verify active membership, role permissions, and current resource state from the authoritative DB before running side effects (`SEC-20`, `SEC-23`, `SEC-25`).
 
-- **Tell:** Enqueuing background jobs (`{ action: 'export_data', userId, orgId }`) and executing them later without re-checking whether the user still belongs to `orgId`, still holds the required role, or whether the resource was cancelled/revoked.
-- **Why:** Between enqueue time and worker execution (minutes or hours later, or on job retries), a user may be removed from a tenant, downgraded, or have their account suspended, turning queued jobs into delayed privilege escalation (`SEC-23`).
-- **Fix:** Pass immutable identifiers (`jobId`, `actorId`, `tenantId`, `resourceId`) in the queue payload and re-verify active membership, role permissions, and resource state from the authoritative database inside the worker before executing side effects (`SEC-23`, `SEC-03`).
+### Web Cache Poisoning, Web Cache Deception (WCD) & Authenticated Response Caching (`SEC-04`, `SEC-15`, `SEC-29`)
 
-### Unbounded Decompression, HTTP Request Smuggling & Parser Abuse (`SEC-12`, `SEC-27`, `SEC-31`)
+- **Tell:** Reflecting unkeyed request headers (`X-Forwarded-Host`, `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Scheme`) into HTML/script links behind a CDN; omitting `Cache-Control: private, no-store` on authenticated routes (`/api/me`, `/account`, `/invoice`); or configuring CDN caching via naive file-extension rules (`*.css`, `*.js`) or static prefix rules (`/static/*`) that ignore origin `Cache-Control` headers.
+- **Why:** **Web Cache Poisoning** stores an attacker's payload (e.g., XSS via reflected `X-Forwarded-Host`) under a public cache key, serving it to every visitor. **Web Cache Deception (WCD)** exploits **delimiter discrepancies** (`/account;x.css`, `/account%23.js`) or **path normalization discrepancies** (`/static/..%2faccount`) so the CDN caches an authenticated victim's private response under a public static key where the attacker reads it. Missing `no-store` also exposes private pages via shared proxies and browser history (`SEC-04`, `SEC-15`, `SEC-29`).
+- **Fix:** Emit `Cache-Control: private, no-store` on every authenticated or dynamic response; configure CDNs to honor origin `Cache-Control` strictly, cache only explicit static origins/MIME types (never extension-based overrides on dynamic routes), normalize dot-segments identically at CDN and origin, and never reflect unkeyed proxy headers into HTML or redirects (`SEC-04`, `SEC-15`, `SEC-29`).
 
-- **Tell:** Decompressing untrusted `gzip`/`brotli`/`zip` payloads without output size limits, calling `flushHeaders()` before reading/validating incoming request bodies, downgrading HTTP/2 to HTTP/1.1 behind a reverse proxy with mismatched `Content-Length` / `Transfer-Encoding` parsing, or leaving proxy body limits uncapped.
-- **Why:** Decompression bombs (`42.zip` / Brotli streams) exhaust server RAM or trigger native decoder flaws (`CVE-2026-111497`), premature header flushing or HTTP/2 stream abuse causes memory leaks or crashes (`CVE-2026-123864`, `CVE-2026-123863`), and front-end/back-end framing disagreement enables **HTTP Request Smuggling** (`CL.TE` / `TE.CL` / `H2.CL`) to bypass edge auth or poison other users' responses (`SEC-12`, `SEC-27`, `SEC-31`).
-- **Fix:**
-  - Enforce explicit `maxOutputLength` caps on all `zlib`/Brotli/Zip streams (`zstd`/`gzip`/`brotli`) and reject nested archives.
-  - Terminate TLS and HTTP/2 at a hardened reverse proxy (Cloudflare, Envoy, Nginx) with strict `client_max_body_size` and header timeouts, use end-to-end HTTP/2 (or strictly reject ambiguous `Content-Length` + `Transfer-Encoding` requests and non-standard whitespace in header names), and never flush response headers before consuming or rejecting the incoming request body (`SEC-27`, `SEC-31`).
-  - Keep runtimes patched to `baselines.json` (`SEC-12`).
+### HTTP Request Smuggling (`H2.CL`, `H2.TE`, `0.CL`, Pause Desync) & Decompression DoS (`SEC-12`, `SEC-27`, `SEC-31`)
 
-### Stack Trace Leakage & Unredacted PII / Credential Logs (`SEC-11`, `SEC-34`)
+- **Tell:** Downgrading front-end HTTP/2 traffic to back-end HTTP/1.1 connections behind a CDN/proxy, reusing back-end TCP connections after read timeouts or ignored request bodies (`0.CL` / pause-based desync), calling `res.flushHeaders()` before consuming/validating incoming request bodies, or decompressing untrusted `gzip`/`brotli`/`zip` streams without output size caps.
+- **Why:** Front-end/back-end framing mismatches (`CL.TE`, `TE.CL`, `H2.CL`, `H2.TE`, `0.CL`, and **pause-based desync**) desynchronize pooled connections — triggering **Response Queue Poisoning** (delivering Victim A's session response to Attacker B) or bypassing edge auth. Uncapped decompression bombs exhaust RAM or hit native decoder flaws (`CVE-2026-111497`), and early `flushHeaders()` exposes heap/TLS memory leaks (`CVE-2026-123864`) (`SEC-12`, `SEC-27`, `SEC-31`).
+- **Fix:** Use **end-to-end HTTP/2** between reverse proxy and origin (eliminate HTTP/2→HTTP/1.1 downgrades); if HTTP/1.1 upstream is unavoidable, reject duplicate `Content-Length`/`Transfer-Encoding` headers and **close the back-end TCP connection immediately** on any read timeout (`408`), `4xx` framing error, or unread request body. Enforce `maxOutputLength` on all `zlib`/Brotli/Zip streams, never call `flushHeaders()` before reading/rejecting the body, and keep runtimes >= `baselines.json` (`SEC-12`, `SEC-27`, `SEC-31`).
 
-- **Tell:** Returning `err.stack` / Python tracebacks / Laravel `APP_DEBUG=true` in production API responses, or logging raw `headers`, `body`, or exception strings containing `authorization`, `cookie`, `password`, `token`, or proxy credentials (`CVE-2026-123871`).
-- **Why:** Stack traces reveal internal file paths, SQL schemas, and framework versions, while raw logs leak live session tokens and secrets into log aggregators (`SEC-11`).
-- **Fix:** Return generic structured error payloads with a correlation ID (`{"error": "INTERNAL_ERROR", "request_id": "..."}`), ensure every exception branch in auth/rate-limit middleware fails closed (`401`/`403`/`429`) (`SEC-34`), and configure structured log redaction:
-  - **Node.js (`pino`):** `redact: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.token', '*.secret']`
-  - **Python (`logging` / `structlog`):** Custom processor/filter masking keys matching `authorization|cookie|password|token|secret|api_key`
-  - **Go (`log/slog`):** `ReplaceAttr` masking sensitive attribute keys
-  - **PHP (Laravel):** Set `APP_DEBUG=false` in production and scrub sensitive keys in a Monolog processor.
+### Reverse Proxy Path Normalization & Nginx Off-by-Slash `alias` Traversal (`SEC-09`, `SEC-15`, `SEC-31`)
+
+- **Tell:** Configuring Nginx `location /static { alias /var/www/static/; }` (missing trailing slash on `location` while `alias` ends with `/`), disabling `merge_slashes` inconsistently between proxy and backend, or relying on reverse-proxy URL prefix rules (`/admin`) without rejecting matrix parameters (`..;/`) in front of Java/Tomcat backends.
+- **Why:** An off-by-slash Nginx `alias` resolves `/static../.env` directly to `/var/www/.env` (arbitrary parent-directory file read). Reverse proxies treat `;` as a literal character while Tomcat strips `;` parameters, normalizing `/public/..;/admin` to `/admin` and bypassing proxy access controls (`SEC-09`, `SEC-15`).
+- **Fix:** Always match trailing slashes on `location` and `alias` (or prefer `root`), enforce authorization inside the backend application (never proxy path rules alone), keep `merge_slashes on;`, and reject semicolons/encoded traversal consistently at the proxy (`SEC-09`, `SEC-15`, `SEC-27`):
+  ```nginx
+  # Hardened Nginx reverse proxy block (matched alias slash, blocks ..; bypass, bounded buffers/timeouts)
+  server {
+      client_max_body_size 1m;
+      client_header_timeout 10s;
+      client_body_timeout 15s;
+
+      location /static/ {              # trailing slash matches alias/ (prevents off-by-slash traversal)
+          alias /var/www/app/static/;
+          autoindex off;
+      }
+
+      location / {
+          if ($request_uri ~* "(?:%2e|\.)(?:%2e|\.);|%00") { return 400; } # block Tomcat ..;/ & NUL
+          proxy_http_version 1.1;      # or proxy_pass grpc/http2 where supported end-to-end
+          proxy_set_header Connection "";
+          proxy_set_header Host $host; # never forward untrusted X-Forwarded-Host from clients
+          proxy_pass http://app_backend;
+      }
+  }
+  ```
+
+### Subdomain Takeover, Cookie Tossing & SaaS Custom Domain Isolation (`SEC-15`, `SEC-26`, `SEC-31`)
+
+- **Tell:** Deleting cloud buckets, Vercel/Netlify projects, or SaaS workspaces while leaving DNS `CNAME` records pointing at the decommissioned target; scoping session/CSRF cookies to `Domain=.example.com`; allowing `*.example.com` in CORS or CSP; or binding customer custom domains (`app.customer.com`) in multi-tenant SaaS without DNS `TXT` ownership verification and strict SNI/`Host` tenant binding.
+- **Why:** Attackers claim dangling `CNAME` targets (**Subdomain Takeover**), obtain valid TLS certs for `blog.example.com`, bypass wildcard CORS/CSP, and inject `Domain=.example.com` cookies (**Cookie Tossing**) to fixate sessions or bypass double-submit CSRF on `app.example.com`. Unverified SaaS custom-domain bindings let one tenant hijack another's hostname or TLS routing (`SEC-15`, `SEC-26`).
+- **Fix:** Remove DNS records **before** decommissioning external hosts and audit dangling CNAMEs continuously; lock sensitive cookies with the **`__Host-`** prefix (no `Domain` attribute, `Secure`, `Path=/`); replace `*.example.com` CORS/CSP rules with exact host allowlists; and require per-tenant DNS `TXT` challenge verification plus exact TLS SNI == `Host` tenant routing before issuing certificates or serving custom SaaS domains (`SEC-15`, `SEC-26`, `SEC-31`).
+
+### Stack Trace Leakage, Fail-Closed Defaults & Structured Log Redaction (`SEC-11`, `SEC-34`)
+
+- **Tell:** Returning `err.stack`, Python tracebacks, or `APP_DEBUG=true` in production API responses; swallowing auth/rate-limit/Redis errors in `catch` blocks that call `next()` (fail-open); or logging raw request `headers`, `body`, or exception messages containing tokens, cookies, passwords, or proxy URLs (`CVE-2026-123871`).
+- **Why:** Stack traces expose internal file paths, SQL schemas, and framework versions; fail-open `catch` blocks turn transient DB/Redis outages into total auth/rate-limit bypasses; unredacted logs persist live credentials into SIEMs and log aggregators (`SEC-11`, `SEC-34`).
+- **Fix:** Return generic structured JSON errors with a correlation ID (`{"error":"INTERNAL_ERROR","request_id":"..."}`), fail closed (`401`/`403`/`429`/`503`) on every auth, signature, and rate-limit exception, and configure central log redaction across every service (`SEC-11`, `SEC-34`):
+  ```ts
+  // Pino structured log redaction + fail-closed global error handler (Node.js)
+  import pino from 'pino';
+
+  export const logger = pino({
+    redact: {
+      paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.token', '*.secret', '*.apiKey'],
+      censor: '[REDACTED]',
+    },
+  });
+
+  export function errorHandler(err: unknown, req: Request & { id?: string }, res: Response) {
+    logger.error({ err, requestId: req.id }, 'Unhandled request error');
+    res.status(500).json({ error: 'INTERNAL_ERROR', request_id: req.id ?? 'unknown' }); // never send err.stack
+  }
+  ```
 
 ### Docker `0.0.0.0` Firewall Bypass, Root Containers & Stale TLS Sessions (`SEC-31`)
 
-- **Tell:** Publishing internal database/cache ports as `ports: ["5432:5432"]` or `["6379:6379"]` (which binds to `0.0.0.0`), running containers as `root`, allowing TLS 1.2 renegotiation on mTLS endpoints, or upgrading runtimes without rotating exposed TLS keys/sessions.
-- **Why:** Docker port bindings on `0.0.0.0` inject `iptables` DNAT rules that bypass host `ufw` firewalls (a documented Docker behavior exploited in misconfigured templates such as VPS.org's Supabase template, `CVE-2026-16503`), exposing databases directly to the internet. Running as `root` amplifies container escape impact, and unrotated TLS keys/sessions preserve pre-patch exposure (`SEC-31`).
-- **Fix:**
-  - Bind internal Docker ports strictly to loopback (`"127.0.0.1:5432:5432"`).
-  - Run containers as non-root (`USER appuser` / `USER node`) with `read_only: true` and `cap_drop: [ALL]`.
-  - Prefer `TLSv1.3` minimum on mTLS servers where clients support it (or disable TLS 1.2 renegotiation) (`CVE-2026-123872`), rotate TLS private keys if direct HTTPS servers ran vulnerable runtimes, and restart processes to flush TLS session caches after security updates (`SEC-31`).
+- **Tell:** Publishing internal database/cache ports as `ports: ["5432:5432"]` or `["6379:6379"]` (implicitly binding `0.0.0.0`), running containers as `root` with default Linux capabilities and writable root filesystems, allowing TLS 1.2 renegotiation on mTLS endpoints (`CVE-2026-123872`), or upgrading runtimes without rotating exposed TLS keys/sessions.
+- **Why:** Docker `0.0.0.0` port bindings inject `iptables` DNAT rules that silently **bypass host `ufw` firewalls** (exploited in misconfigured templates like `CVE-2026-16503`), exposing Postgres/Redis directly to the internet. Running as `root` escalates container escapes, and stale TLS keys/sessions preserve pre-patch exposure (`SEC-31`).
+- **Fix:** Bind internal service ports strictly to `127.0.0.1` (or omit host `ports:` entirely and use an internal Docker network), run non-root with `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`, enforce `TLSv1.3` on mTLS servers, and rotate TLS keys + restart processes to flush session caches post-patch (`SEC-31`):
+  ```yaml
+  # Hardened docker-compose.yml service + loopback-only internal database
+  services:
+    app:
+      image: ghcr.io/org/app@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+      user: "10001:10001"
+      read_only: true
+      tmpfs: ["/tmp:noexec,nosuid,size=64m"]
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+    postgres:
+      image: postgres:17-alpine
+      ports: ["127.0.0.1:5432:5432"] # loopback only — never bare "5432:5432" (bypasses ufw)
+  ```
 
-## Logic, DoS & Infra Checklist
+## Logic, Edge & Infrastructure Checklist
 
-- [ ] Balance, credit, inventory, and coupon updates validate `amount > 0` and execute atomically in SQL (`WHERE $1 > 0 AND balance >= $1` or `FOR UPDATE`) (`SEC-24`).
-- [ ] Payment, order, and webhook mutations enforce unique `Idempotency-Key` / `event_id` deduplication (`SEC-25`).
-- [ ] Async workers and queue consumers re-verify principal authorization and resource state at execution time (`SEC-23`).
-- [ ] Decompression streams enforce `maxOutputLength`, body sizes are capped, and runtimes meet `baselines.json` (`SEC-12`, `SEC-27`).
-- [ ] Errors fail closed without stack traces, and logs redact auth headers, cookies, proxy URLs, and secrets (`SEC-11`, `SEC-34`).
-- [ ] Docker internal ports bind to `127.0.0.1`, containers run non-root with `cap_drop: [ALL]`, and TLS sessions/keys are rotated post-patch (`SEC-31`).
+- [ ] Balance, credit, inventory, coupon, and multi-step workflow updates validate `amount > 0` and execute atomically in SQL (`WHERE $1 > 0 AND balance >= $1`, state-machine `WHERE status = ...`, or `FOR UPDATE`) (`SEC-24`, `SEC-13`).
+- [ ] Payment, order, and webhook mutations enforce unique `Idempotency-Key` / `event_id` deduplication, and async workers claim jobs atomically and re-verify actor authorization and resource state at execution time (`SEC-20`, `SEC-23`, `SEC-25`).
+- [ ] Authenticated/dynamic routes send `Cache-Control: private, no-store`, CDNs respect origin cache directives without extension-based overrides, and unkeyed headers are never reflected into responses (`SEC-04`, `SEC-15`, `SEC-29`).
+- [ ] Proxy-to-origin runs end-to-end HTTP/2 (or closes HTTP/1.1 connections on timeout/error), decompression streams cap `maxOutputLength`, `flushHeaders()` never precedes body validation, and runtimes meet `baselines.json` (`SEC-12`, `SEC-27`, `SEC-31`).
+- [ ] Reverse proxies match trailing slashes on `location`/`alias`, block `..;/` and inconsistent path normalization, and never substitute for backend authorization (`SEC-09`, `SEC-15`).
+- [ ] No dangling `CNAME` records exist, sensitive cookies use `__Host-` (no `Domain=.example.com`), CORS/CSP avoid `*.example.com`, and SaaS custom domains enforce DNS `TXT` ownership + SNI/`Host` tenant binding (`SEC-15`, `SEC-26`, `SEC-31`).
+- [ ] Production errors fail closed without stack traces (`request_id` only), and structured logs redact auth headers, cookies, passwords, tokens, and proxy URLs (`SEC-11`, `SEC-34`).
+- [ ] Docker internal DB/cache ports bind strictly to `127.0.0.1`, containers run non-root with `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`, mTLS prefers `TLSv1.3`, and TLS keys/sessions rotate post-patch (`SEC-31`).

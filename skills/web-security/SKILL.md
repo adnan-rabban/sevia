@@ -17,12 +17,12 @@ Inspect project manifests and configs (`package.json`, `pyproject.toml`, `go.mod
 | `baselines.json` | Checking patched runtime/package minimums or ecosystem audit commands (`SEC-12`, `SEC-32`) |
 | `scripts/audit-guard.cjs` | Running `after` mode `inventory` or schema/`file:line` `validate` checks |
 | **Core Modules (By Problem / Surface)** | |
-| `resources/01-identity-access-session.md` | Login, passwords, JWT/sessions, OAuth/OIDC (RFC 9700), BOLA/BOPLA, cookies, AEAD crypto |
-| `resources/02-input-api-upload-ws.md` | SQL/NoSQL/OS/SSTI injection, XXE, SSRF/DNS/TLS, path traversal, uploads/SVG, WebSockets |
-| `resources/03-logic-concurrency-dos-infra.md` | TOCTOU races, idempotency, async worker re-auth, DoS/decompression caps, log redaction, Docker/TLS |
-| `resources/04-ai-llm-mcp-agentic.md` | LLM wrappers, RAG isolation, MCP servers/tool poisoning, Denial-of-Wallet, AI security slop |
-| `resources/05-supply-chain-cve-tdd-owasp2025.md` | Lockfiles, 3-Gate patch rollout, CI SHA pinning, negative security testing, OWASP/ASVS mapping |
-| `resources/06-frontend-client-web.md` | **ONLY** when browser UI code (`frontend_web`: React, Vue, Svelte, Next.js UI, HTML/JS) is in scope (`WEB-01` to `WEB-07`) |
+| `resources/01-identity-access-session.md` | Login, passwords, JWT (`kid`/`jku`), OAuth/OIDC (RFC 9700/Pre-ATO), Passkeys, SAML, BOLA/BFLA, multi-tenant pools, AEAD |
+| `resources/02-input-api-upload-ws.md` | SQL/NoSQL/OS/SSTI/Email CRLF, XXE/OOXML, SSRF/PDF-headless, GraphQL/gRPC/Search, uploads/CSV, WebSockets/SSE |
+| `resources/03-logic-concurrency-dos-infra.md` | H2 single-packet races, workflows, idempotency, workers, Web Cache Poisoning/WCD, proxy normalization, subdomain takeover, Docker/TLS |
+| `resources/04-ai-llm-mcp-agentic.md` | LLM wrappers, RAG/memory (`ASI06`), MCP OAuth 2.1/RFC 8707 & tool shadowing, code sandboxes (`ASI05`), Denial-of-Wallet, AI slop |
+| `resources/05-supply-chain-cve-tdd-owasp2025.md` | Lockfiles, dependency confusion, 3-Gate rollout, CI SHA/OIDC/cache poisoning, SLSA/SBOM, Security TDD, OWASP/ASVS |
+| `resources/06-frontend-client-web.md` | **ONLY** when browser UI code (`frontend_web`: React, Vue, Svelte, Angular, Next.js UI, HTML/JS) is in scope (`WEB-01` to `WEB-07`) |
 | **Conditional Stack & Language Packs** | *(Load **ONLY** when the stack's manifest/files are detected)* |
 | `resources/stacks/baas-nextjs-payments.md` | Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) |
 | `resources/stacks/rust.md` | Rust backend code (`Cargo.toml` / `.rs`: Axum, Actix-web, SQLx, Diesel, Reqwest) |
@@ -59,11 +59,11 @@ Inspect project manifests and configs (`package.json`, `pyproject.toml`, `go.mod
 - **SEC-03 (Object-Level Authorization / BOLA):** Enforce ownership or tenant/role predicates inside every Data Access Layer query (`WHERE id = $1 AND tenant_id = $2`) and DB policy, never relying on router/edge middleware alone.
 - **SEC-04 (Input Allowlisting, Prototype & Cache Isolation):** Parse all request bodies through strict allowlist DTOs (`Zod`, `Pydantic`, Go `DisallowUnknownFields`, Laravel `validated()`), block prototype keys (`__proto__`, `constructor`, `prototype`) in deep merges, and isolate per-user/tenant cache keys from shared caches.
 - **SEC-05 (Password & Token Cryptography):** Hash passwords with Argon2id, bcrypt (`cost >= 12`), or OWASP-grade scrypt (`N = 2^17`, `r = 8`, `p = 1` with sufficient `maxmem`); store high-entropy (`>= 128-bit`) reset tokens and API keys as SHA-256/HMAC digests.
-- **SEC-06 (Token, Session & OAuth/OIDC Verification):** Pin allowed JWT algorithms (never `alg: "none"` or `decode()` without `verify()`), verify session state/revocation server-side, and follow RFC 9700 for OAuth/OIDC (Authorization Code + PKCE `S256` for all clients, exact `redirect_uri` match, `state`/`nonce`, `iss`/`aud` checks; forbid Implicit and ROPC flows).
+- **SEC-06 (Token, Session & Federation Verification):** Pin JWT algorithms/`iss`/`aud`/`typ` (ignore untrusted `jku`/`x5u`/`jwk`, sanitize `kid`), follow RFC 9700 OAuth/OIDC (Auth Code + PKCE `S256`, exact `redirect_uri`, `iss`, refresh reuse revocation, no Pre-ATO auto-link on unverified email), enforce WebAuthn `origin`/`UV`/single-use challenges, and use single-parser SAML verification.
 - **SEC-07 (Constant-Time Secret Comparison):** Compare webhooks, HMAC signatures, and secrets with constant-time functions (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`).
 - **SEC-08 (SSRF & Outbound TLS/DNS Integrity):** Reject NUL/control bytes and non-canonical IPs, resolve DNS safely at dial/connect time with IP pinning (`undici` dispatcher, Go `Dialer.Control`), block loopback/private/link-local/multicast/CGNAT/metadata CIDRs, re-validate redirects, never forward stored server API keys/credentials to caller-supplied URLs or custom `base_url`s (even public hosts), and never disable TLS verification (`rejectUnauthorized: false`, `verify=False`, `InsecureSkipVerify: true`).
-- **SEC-09 (File Upload, Download & Archive Safety):** Canonicalize filesystem paths (`realpath` + base-dir prefix check, including Zip Slip archive extraction), validate upload magic bytes against a raster allowlist, reject SVGs by default, store under random UUID keys outside web root, and serve downloads with `Content-Disposition: attachment`.
-- **SEC-10 (Agentic & MCP Tool Boundaries):** Validate LLM/MCP tool arguments with strict schemas, bind `user_id`/`tenant_id` from the authenticated server session, gate destructive/external actions with deterministic HITL approval, bind local MCP servers to `127.0.0.1` with `Origin` + auth checks, and pin/audit third-party MCP tools.
+- **SEC-09 (File Upload, Download, Archive & Export Safety):** Canonicalize filesystem paths (`realpath` + base-dir prefix, blocking Zip Slip), verify raster magic bytes, reject SVGs, lock FFmpeg `-protocol_whitelist`, neutralize CSV formula prefixes (`=`, `+`, `-`, `@`), store under UUID keys outside web root, and serve with `Content-Disposition: attachment`.
+- **SEC-10 (Agentic & MCP Tool Boundaries):** Validate tool args with strict schemas, bind `user_id`/`tenant_id` from server session, gate mutations with HITL, enforce MCP OAuth 2.1 + RFC 8707 `aud` (no Token Passthrough), bind local MCP to `127.0.0.1` validating `Host`+`Origin`, hash-pin third-party MCP tools, and isolate LLM code execution in microVMs/gVisor/Wasm.
 - **SEC-11 (Response Framing & Log Redaction):** Never leak stack traces, raw DB errors, internal paths, full ORM entities, or unframed upstream `Response` streams, and redact passwords, tokens, proxy credentials, and card data from logs.
 - **SEC-12 (Supply Chain & Runtime Baselines):** Never install unverified/hallucinated packages (slopsquatting); flag runtimes, frameworks, or dependencies failing live lockfile audits or falling below `baselines.json`.
 - **SEC-13 (Server-Side Price & Entitlement Integrity):** Never trust client-supplied `amount`, `price`, `discount`, `role`, `credits`, or `userId`; compute prices server-side and grant entitlements only via verified webhooks (`SEC-20`).
@@ -85,7 +85,7 @@ Full remediation patterns live in `resources/01` through `resources/04`.
 ### Tier 3: Quality & Resilience Locks (`SEC-24` to `SEC-34`)
 
 Full remediation patterns live in `resources/01` through `resources/05`.
-- **SEC-24 (Atomic Concurrency / Anti-TOCTOU):** Enforce `amount > 0` plus atomic conditional SQL updates (`WHERE balance >= $1 AND $1 > 0`) or `SELECT ... FOR UPDATE`.
+- **SEC-24 (Atomic Concurrency / Anti-TOCTOU):** Enforce `amount > 0`, atomic conditional SQL updates (`WHERE balance >= $1 AND $1 > 0`), `SELECT ... FOR UPDATE`, and server-enforced workflow state transitions (immune to HTTP/2 single-packet races).
 - **SEC-25 (Idempotency Enforcement):** Require unique `Idempotency-Key` or transaction references backed by unique DB/Redis locks on mutating payment/order endpoints.
 - **SEC-26 (Hardened Session Cookies):** Set `HttpOnly`, `Secure`, `SameSite=Lax` (or `Strict`), bounded TTLs, and rotate session IDs on login or privilege change.
 - **SEC-27 (Resource, Streaming & Parser Caps):** Enforce layered rate limits, body caps (`100kb` JSON, `1mb` forms), pagination caps (`<= 100`), decompression `maxOutputLength`, and safe HTTP/2 flushing.
@@ -101,17 +101,17 @@ Full remediation patterns live in `resources/01` through `resources/05`.
 
 *(Mark `N/A` if stack not detected. Load `resources/stacks/baas-nextjs-payments.md`.)*
 - **SEC-35 (Frontend Env Prefix & Server Isolation):** Never assign server secrets (`OPENAI_API_KEY`, `STRIPE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `sb_secret_*`, DB URLs) to public prefixes (`NEXT_PUBLIC_*`, `VITE_*`, `EXPO_PUBLIC_*`, `PUBLIC_*`, `REACT_APP_*`); enforce `import 'server-only'` on secret modules.
-- **SEC-36 (Supabase RLS, Post-Oct 30 Grants, RPCs & Firebase Rules):** Enable RLS on every `public` table and `storage.objects` policy, grant least privilege to `authenticated` (never `GRANT ALL ... TO anon`), revoke `PUBLIC`/`anon` execute on `SECURITY DEFINER` RPCs, and forbid open `firestore.rules`/`storage.rules` (`if true`).
+- **SEC-36 (Supabase RLS, Views, PostgREST, RPCs & Firebase Rules):** Enable RLS on every `public` table and `storage.objects`, grant least privilege to `authenticated` (no `GRANT ALL ... TO anon`), check `app_metadata` (never user-writable `user_metadata`), set `WITH (security_invoker = true)` on views, avoid raw interpolation in PostgREST `.or()`, revoke `PUBLIC`/`anon` on `SECURITY DEFINER` RPCs, and forbid open Firebase rules (`if true`).
 - **SEC-37 (Next.js Server Actions, Edge Functions & `getUser()` Auth):** Authenticate every `"use server"` Action with `await supabase.auth.getUser()` (never `getSession()`), validate with `Zod`, scope mutations to `user.id`, and avoid `--no-verify-jwt` on authenticated Supabase Edge Functions.
 
 ### Conditional Browser Web Pack (`WEB-01` to `WEB-07`, `frontend_web` ONLY, OWASP ASVS 5.0)
 
 *(Mark `N/A` for pure API/CLI/worker services. Load `resources/06-frontend-client-web.md`.)*
-- **WEB-01 (DOM XSS & Safe Rendering, ASVS V3.2 / V1.3):** Sanitize unavoidable untrusted HTML/Markdown (`DOMPurify`) before `dangerouslySetInnerHTML`, `v-html`, `{@html}`, or `innerHTML`; allowlist `https:`/`http:`/`mailto:` on dynamic `href`/`src`.
-- **WEB-02 (Browser Auth Token Storage, ASVS V3.3 / V7.2):** Store session/refresh tokens in server-set `HttpOnly; Secure; SameSite=Lax` cookies (BFF) rather than `localStorage` or `sessionStorage`.
-- **WEB-03 (CSP, Nonce & Clickjacking Defense, ASVS V3.4):** Enforce strict `Content-Security-Policy` without `'unsafe-inline'`/`'unsafe-eval'` in `script-src` (use per-request nonces/hashes), lock `object-src 'none'`, `base-uri 'self'`, and set `frame-ancestors 'none'` (or explicit allowlist) plus `X-Frame-Options: DENY`.
-- **WEB-04 (CSRF Protection, ASVS V3.5 / V3.3):** Protect cookie-authenticated state mutations with `SameSite=Lax`/`Strict` plus anti-CSRF tokens or `Origin`/`Sec-Fetch-Site` verification.
-- **WEB-05 (Cross-Window `postMessage` Validation, ASVS V3.5):** Verify exact `event.origin` and payload schema in `message` listeners; never call `postMessage(secret, '*')`.
+- **WEB-01 (DOM XSS, mXSS & Trusted Types, ASVS V3.2 / V1.3):** Sanitize unavoidable untrusted HTML/Markdown (`element.setHTML()` or `DOMPurify` + `require-trusted-types-for 'script'`) before DOM sinks, and allowlist `https:`/`http:`/`mailto:` on dynamic `href`/`src`.
+- **WEB-02 (Browser Auth Token Storage & Logout, ASVS V3.3 / V7.2):** Store session/refresh tokens in server-set `__Host-` `HttpOnly; Secure; SameSite=Lax` cookies (BFF) rather than `localStorage`/`sessionStorage`, and emit `Clear-Site-Data` on logout.
+- **WEB-03 (CSP L3, Nonce & Clickjacking Defense, ASVS V3.4):** Enforce strict `Content-Security-Policy` with per-request template nonces (never regex-stamped) + `'strict-dynamic'` (no `'unsafe-inline'`/`'unsafe-eval'`), `object-src 'none'`, `base-uri 'none'`, and `frame-ancestors 'none'` + `X-Frame-Options: DENY`.
+- **WEB-04 (CSRF, Fetch Metadata & XS-Leaks, ASVS V3.5 / V3.3):** Protect cookie-authenticated mutations with `SameSite=Lax`/`Strict`, HMAC-bound anti-CSRF tokens, `COOP`/`CORP`, and pre-auth `Sec-Fetch-Site` / `Origin` checks; validate/encode client `fetch()` path params against CSPT.
+- **WEB-05 (Cross-Window `postMessage` & Iframe Sandbox, ASVS V3.5):** Verify exact `event.origin` and payload schema in `message` listeners, never call `postMessage(secret, '*')`, and never combine `sandbox="allow-scripts allow-same-origin"` on untrusted same-origin iframes.
 - **WEB-06 (Open Redirect & Navigation Guard, ASVS V3.7 / V2.2):** Restrict `returnTo`/`next`/`redirect` targets to strict relative same-origin paths (`/^\/(?![\/\\])/.test(url)`) or an explicit origin allowlist.
 - **WEB-07 (Third-Party Script Integrity & Client Exposure, ASVS V3.6 / V8.3):** Pin external CDN scripts/styles with SRI (`integrity="sha384-..."` + `crossorigin="anonymous"`), keep minimal DTOs in RSC/client props, disable public prod source maps for proprietary code, and never rely on UI-only auth checks.
 

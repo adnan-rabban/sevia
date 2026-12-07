@@ -1,7 +1,6 @@
-# web-security-go-backend
+# Go Backend Security (`net/http`, `Gin`, `Echo`, `Chi`, `Fiber`, `GORM`)
 
-> Backend Security: Rules for AI Coding Agents. Conditional Go Backend Module (`net/http`, `Gin`, `Echo`, `Chi`, `Fiber`, `GORM`)
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Go backend code (`go.mod` or `.go` files using `net/http`, Gin, Echo, Chi, Fiber, or GORM). All exact minimum patched runtime/module versions and advisories live exclusively in `baselines.json` (`ecosystems.go.runtime_baselines`, `ecosystems.go.packages`, and `ecosystems.go.advisories`).
 
@@ -11,7 +10,19 @@
 
 - **Tell:** Opening user-selected files with `filepath.Join(baseDir, userPath)` (even after `filepath.Clean`), serving directories via unpatched Echo static middleware (`CVE-2026-118654`, `CVE-2026-118655`), or extracting `archive/tar` / `archive/zip` entries directly onto disk.
 - **Why:** `filepath.Join` does not prevent symlink escapes or prefix-matching mistakes across OS path separators, unpatched Echo static middleware allows double-unescape traversal and route-protection bypasses, and raw archive extraction allows Zip Slip file overwrites (`SEC-09`, `SEC-12`).
-- **Fix:** Confine all filesystem reads/writes to an **`*os.Root`** handle (`root, err := os.OpenRoot(baseDir)`, Go 1.24+), which enforces kernel-level directory confinement against `../` and symlink escapes (`root.Open`, `root.Create`, `root.Mkdir`). During tar/zip extraction, reject symlinks/hardlinks (`tar.TypeSymlink`, `tar.TypeLink`), cap decompressed bytes with `io.LimitReader`, write strictly via `*os.Root`, and keep `labstack/echo/v4` >= `baselines.json` (`SEC-09`, `SEC-12`, `SEC-27`).
+- **Fix:** Confine all filesystem reads/writes to an **`*os.Root`** handle (`root, err := os.OpenRoot(baseDir)`, Go 1.24+), which enforces kernel-level directory confinement against `../` and symlink escapes (`root.Open`, `root.Create`, `root.Mkdir`). During tar/zip extraction, reject symlinks/hardlinks (`tar.TypeSymlink`, `tar.TypeLink`), cap decompressed bytes with `io.LimitReader`, write strictly via `*os.Root`, and keep `labstack/echo/v4` >= `baselines.json` (`SEC-09`, `SEC-12`, `SEC-27`):
+  ```go
+  // Confined file read via os.OpenRoot (blocks ../ and symlink escapes) + parameterized GORM BOLA
+  root, err := os.OpenRoot(uploadDir)
+  if err != nil { return err }
+  defer root.Close()
+  f, err := root.Open(safeRelName) // kernel-enforced directory containment
+
+  // GORM: never db.First(&order, userIDStr); bind placeholders + explicit .Select() allowlist
+  res := db.Model(&Order{}).
+      Where("id = ? AND tenant_id = ? AND user_id = ?", orderID, tenantID, userID).
+      Select("Title").Updates(UpdateOrderDTO{Title: dto.Title})
+  ```
 
 ### SSRF IP Pinning (`net.Dialer.Control`), Redirects & TLS Verification (`SEC-08`, `SEC-33`)
 
@@ -69,7 +80,21 @@
 
 - **Tell:** Rendering HTML responses with `text/template` instead of `html/template`, casting untrusted strings to `template.HTML(userInput)` / `template.JS(...)`, skipping CSRF checks on cookie-authenticated endpoints, or registering broad subtree patterns in Go 1.25+ `http.NewCrossOriginProtection().AddInsecureBypassPattern(...)` (such as `/api/`).
 - **Why:** `text/template` performs zero contextual HTML/JS/URL escaping (instant XSS), `template.HTML` explicitly bypasses `html/template` escaping (`WEB-01`), and broad `ServeMux` bypass patterns silently exempt entire authenticated route trees from `Sec-Fetch-Site`/`Origin` CSRF checks (`WEB-04`).
-- **Fix:** Always use `html/template` for HTML output without wrapping untrusted strings in `template.HTML`/`template.URL`/`template.JS`; wrap cookie-authenticated handlers with `http.NewCrossOriginProtection()`, adding exact `AddTrustedOrigin(...)` values only when required and scoping `AddInsecureBypassPattern(...)` strictly to exact signature-verified webhook paths (`SEC-01`, `WEB-01`, `WEB-04`).
+- **Fix:** Always use `html/template` for HTML output without wrapping untrusted strings in `template.HTML`/`template.URL`/`template.JS`; wrap cookie-authenticated handlers with `http.NewCrossOriginProtection()`, adding exact `AddTrustedOrigin(...)` values only when required and scoping `AddInsecureBypassPattern(...)` strictly to exact signature-verified webhook paths (`SEC-01`, `WEB-01`, `WEB-04`):
+  ```go
+  // Hardened Go http.Server (Slowloris timeouts + CrossOriginProtection CSRF + MaxBytesReader)
+  cop := http.NewCrossOriginProtection()
+  cop.AddInsecureBypassPattern("POST /webhooks/stripe") // exact signed webhook path only, never /api/
+
+  srv := &http.Server{
+      Addr:              ":8080",
+      Handler:           cop.Handler(mux),
+      ReadHeaderTimeout: 5 * time.Second,
+      ReadTimeout:       15 * time.Second,
+      WriteTimeout:      30 * time.Second,
+      IdleTimeout:       60 * time.Second,
+  }
+  ```
 
 ### Framework Proxy Spoofing & Middleware CVEs: Gin, Chi, Echo, Fiber (`SEC-12`, `SEC-15`, `SEC-28`, `WEB-06`)
 

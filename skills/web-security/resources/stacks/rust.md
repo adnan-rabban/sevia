@@ -1,7 +1,6 @@
-# web-security-rust-backend
+# Rust Backend Security (`Axum`, `Actix-web`, `SQLx`, `Diesel`, `Reqwest`, `Rustls`)
 
-> Backend Security: Rules for AI Coding Agents. Conditional Rust Backend Module (`Axum`, `Actix-web`, `SQLx`, `Diesel`, `Reqwest`, `Rustls`)
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Rust backend code (`Cargo.toml` / `.rs` using Axum, Actix-web, Rocket, Tonic, SQLx, Diesel, or Reqwest). All exact minimum patched crate versions and RustSec advisories live exclusively in `baselines.json` (`ecosystems.rust.packages` and `ecosystems.rust.advisories`).
 
@@ -45,7 +44,27 @@
 
 - **Tell:** Deriving `#[derive(Debug)]` on structs holding API keys, session secrets, or passwords and logging them via `{:?}` (`tracing`/`log`), or deserializing untrusted JSON into DB entity structs without rejecting unknown fields.
 - **Why:** Derived `Debug` prints secret fields directly into logs and crash traces (as seen in `rustls` `RUSTSEC-2026-0346`), while default `serde` silently ignores extra keys or exposes internal fields if DB structs are reused as request/response DTOs (`SEC-04`, `SEC-11`).
-- **Fix:** Wrap secrets in `secrecy::SecretString` (or implement `fmt::Debug` manually to print `"[REDACTED]"`), annotate incoming request DTOs with `#[serde(deny_unknown_fields)]`, and map database models to dedicated output DTO structs (`SEC-04`, `SEC-11`).
+- **Fix:** Wrap secrets in `secrecy::SecretString` (or implement `fmt::Debug` manually to print `"[REDACTED]"`), annotate incoming request DTOs with `#[serde(deny_unknown_fields)]`, and map database models to dedicated output DTO structs (`SEC-04`, `SEC-11`):
+  ```rust
+  use secrecy::SecretString;
+  use serde::{Deserialize, Serialize};
+
+  #[derive(Deserialize)]
+  #[serde(deny_unknown_fields)] // rejects injected role/credits keys (SEC-04)
+  pub struct UpdateProfileDto {
+      pub display_name: String,
+  }
+
+  #[derive(Serialize)]
+  pub struct PublicProfileDto {
+      pub id: uuid::Uuid,
+      pub display_name: String, // never serialize password_hash or SecretString fields (SEC-11)
+  }
+
+  pub struct AppSecrets {
+      pub jwt_signing_key: SecretString, // Debug prints "[REDACTED]"
+  }
+  ```
 
 ### SQLx / Diesel Injection, BOLA & Subprocess Safety (`SEC-01`, `SEC-03`, `SEC-22`)
 
@@ -63,7 +82,39 @@
 
 - **Tell:** Building `reqwest::Client` with `.danger_accept_invalid_certs(true)` or `.danger_accept_invalid_hostnames(true)`, fetching user-supplied URLs with default redirect following, or sending stored server API keys to a caller-supplied `base_url`.
 - **Why:** Disabled TLS exposes outbound traffic to MITM, default redirects bypass initial URL checks to hit internal/metadata IPs (`169.254.169.254`), and attaching stored secrets to a caller-supplied host leaks credentials even over public IPs (`SEC-08`).
-- **Fix:** Keep TLS verification enabled, set `.redirect(reqwest::redirect::Policy::none())` and explicit `.timeout(Duration::from_secs(10))`, attach a custom `reqwest::dns::Resolve` implementation that unwraps `Ipv6Addr::to_ipv4_mapped()` and rejects loopback/private/link-local/CGNAT/multicast/metadata IPs before connect, and never attach stored server credentials to user-supplied origins (`SEC-08`, `SEC-33`).
+- **Fix:** Keep TLS verification enabled, set `.redirect(reqwest::redirect::Policy::none())` and explicit `.timeout(Duration::from_secs(10))`, attach an `Arc`-wrapped `reqwest::dns::Resolve` implementation that unwraps `Ipv6Addr::to_ipv4_mapped()` and rejects loopback/private/link-local/CGNAT/multicast/metadata IPs before connect (plus pre-validate literal IP hostnames because `reqwest` skips DNS resolution on IP literals), and never attach stored server credentials to user-supplied origins (`SEC-08`, `SEC-33`):
+  ```rust
+  use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+  use std::sync::Arc;
+  use std::time::Duration;
+  use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+
+  fn is_blocked_ip(ip: IpAddr) -> bool {
+      match ip {
+          IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local()
+              || v4.is_multicast() || v4.is_unspecified() || v4.is_broadcast()
+              || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64), // CGNAT 100.64.0.0/10
+          IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v4| is_blocked_ip(IpAddr::V4(v4)))
+              .unwrap_or_else(|| v6.is_loopback() || v6.is_multicast() || v6.is_unspecified()
+                  || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80),
+      }
+  }
+
+  struct SafeDnsResolver;
+  impl Resolve for SafeDnsResolver {
+      fn resolve(&self, name: Name) -> Resolving {
+          let host = name.as_str().to_owned();
+          Box::pin(async move {
+              let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+              if addrs.is_empty() || addrs.iter().any(|s| is_blocked_ip(s.ip())) {
+                  return Err("blocked non-public SSRF address".into());
+              }
+              Ok(Box::new(addrs.into_iter()) as Addrs)
+          })
+      }
+  }
+  // Client::builder().dns_resolver(Arc::new(SafeDnsResolver)).redirect(Policy::none()).timeout(Duration::from_secs(10)).build()?
+  ```
 
 ### `unsafe` / FFI Boundaries & Crate Supply Chain (`SEC-12`, `SEC-32`)
 

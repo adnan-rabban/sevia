@@ -1,7 +1,6 @@
-# web-security-java-spring
+# Java & Spring Boot Security (`Spring Boot`, `Spring Security 6/7`, `JPA/Hibernate`, `Jackson`, `Tomcat`)
 
-> Backend Security: Rules for AI Coding Agents. Conditional Java & Spring Boot Module (`Spring Boot`, `Spring Security 6/7`, `JPA/Hibernate`, `Jackson`, `Tomcat`)
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Java backend code (`pom.xml`, `build.gradle*`, `.java` using Spring Boot, Jakarta EE, JPA/Hibernate, Jackson, or Tomcat). All exact minimum patched Maven versions and advisories live exclusively in `baselines.json` (`ecosystems.java.packages` and `ecosystems.java.advisories`).
 
@@ -81,7 +80,14 @@
 
 - **Tell:** Extracting archive entries via `new File(destDir, entry.getName())` without canonical prefix verification, or building Gradle/Maven releases without locked transitive versions or CVE auditing.
 - **Why:** Crafted archive entries (`../../WEB-INF/classes/...`) overwrite executable classes or configs (**Zip Slip**, `SEC-09`), and floating transitive versions pull vulnerable Tomcat/Jackson/Spring artifacts (`SEC-12`, `SEC-32`).
-- **Fix:** Canonicalize every archive target (`Path target = realDest.resolve(entry.getName()).normalize(); if (!target.startsWith(realDest)) throw new SecurityException("Zip Slip");`), enforce Gradle `dependencyLocking { lockAllConfigurations() }` (or Maven Enforcer + pinned BOMs), and run OWASP `dependency-check` against `baselines.json` (`SEC-09`, `SEC-12`, `SEC-32`).
+- **Fix:** Canonicalize every archive target (`realDest` prefix check), enforce Gradle `dependencyLocking { lockAllConfigurations() }` (or Maven Enforcer + pinned BOMs), and run OWASP `dependency-check` against `baselines.json` (`SEC-09`, `SEC-12`, `SEC-32`):
+  ```java
+  Path realDest = destDir.toRealPath();
+  Path target = realDest.resolve(entry.getName()).normalize();
+  if (!target.startsWith(realDest)) {
+      throw new SecurityException("Zip Slip blocked: " + entry.getName());
+  }
+  ```
 
 ## Java & Spring Security Checklist
 

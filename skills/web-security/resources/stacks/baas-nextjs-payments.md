@@ -1,9 +1,8 @@
-# web-security-baas-nextjs-payments
+# BaaS, Next.js, Supabase, Firebase & Payments Security
 
-> Backend Security: Rules for AI Coding Agents. Conditional Stack Pack (Node.js, Next.js, Supabase, Firebase & Payments)
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core) and `baselines.json`.
+> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (`SEC-03`, `SEC-04`, `SEC-06`, `SEC-07`, `SEC-12`, `SEC-13`, `SEC-18`, `SEC-20`, `SEC-24`, `SEC-25`, `SEC-34`–`SEC-37`, paired with `baselines.json`).
 
-**Activation Condition:** Load this module **only** when the project uses Node.js/Next.js, Supabase, Firebase, or payment gateway webhooks (`Stripe`, `Midtrans`, `Xendit`). All exact minimum patched version numbers and per-release CVE lists live exclusively in `baselines.json` (`ecosystems.node.runtime_baselines`, `ecosystems.node.packages`, and `ecosystems.node.advisories`). This resource focuses on **source-detectable vulnerable sinks and remediation patterns** (`SEC-12`, `SEC-13`, `SEC-35` to `SEC-37`).
+**Activation Condition:** Load this module **only** when the project uses Node.js/Next.js, Supabase, Firebase, or payment gateway webhooks (`Stripe`, `Midtrans`, `Xendit`). All exact minimum patched version numbers and per-release CVE lists live exclusively in `baselines.json` (`ecosystems.node.runtime_baselines`, `ecosystems.node.packages`, and `ecosystems.node.advisories`). This resource focuses on **source-detectable vulnerable sinks and remediation patterns**.
 
 ## Patterns
 
@@ -16,11 +15,11 @@
   rg -n --glob '!node_modules/**' 'flushHeaders|respondWithFile|respondWithFD|brotliDecompress|createBrotliDecompress|content-encoding' .
   ```
 
-### Next.js `"use cache"`, `/_next/image`, Edge Cookies, `next dev` MCP & Response Injection (`SEC-04`, `SEC-09`, `SEC-10`, `SEC-11`, `SEC-12`, `SEC-26`)
+### Next.js Middleware Bypass, RSC Flight / `"use cache"`, `/_next/image` & Response Injection (`SEC-03`, `SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-26`)
 
-- **Tell:** Running Next.js or `sharp` below `ecosystems.node.packages` (`next_16`, `next_15`, `sharp`, `librsvg`, `netlify_plugin_nextjs`) in `baselines.json`, passing binary arguments (`Blob`, `Uint8Array`, `ArrayBuffer`) into or returning `TypedArray` instances from `"use cache"` functions, mixing `"use cache"` with `unstable_cache()`, reading root params inside nested `"use cache"` functions without passing them explicitly, setting `HttpOnly` cookies via `NextResponse.cookies.set()` in unpatched Edge Runtime handlers, returning raw upstream `fetch()` `Response` objects from App Router Route Handlers, enabling `images.dangerouslyAllowSVG: true`, or exposing `next dev` MCP endpoints to untrusted networks.
-- **Why:** These sinks enable SVG-as-AVIF bypasses and native SVG parser RCE in `/_next/image` and `next/og`, cross-user `"use cache"` collisions/poisoning or TypedArray RCE, Edge `HttpOnly` cookie leaks in `x-middleware-set-cookie`, and cross-client HTTP/1.1 response injection behind pipelining proxies (see `ecosystems.node.advisories` in `baselines.json`).
-- **Fix:** Meet `ecosystems.node.packages.{next_16, next_15, sharp, librsvg, netlify_plugin_nextjs}` in `baselines.json`, keep `images.dangerouslyAllowSVG: false`, allowlist `images.remotePatterns` strictly, pass and return only plain JSON primitives/DTOs in `"use cache"` (never binary args, `TypedArray` returns, or `unstable_cache()` mixing), pass root params explicitly into nested `"use cache"` functions, and construct fresh `NextResponse` objects in Route Handlers (`SEC-04`, `SEC-09`, `SEC-10`, `SEC-11`, `SEC-12`, `SEC-26`).
+- **Tell:** Relying on Next.js `middleware.ts` / `proxy.ts` as the sole authentication/authorization gate without DAL checks; running React (`react-server-dom-*`), Next.js, or `sharp` below `ecosystems.node.packages` in `baselines.json`; passing binary args (`Blob`, `Uint8Array`, `ArrayBuffer`) into or returning `TypedArray`s from `"use cache"` functions; mixing `"use cache"` with `unstable_cache()`; setting `HttpOnly` cookies via `NextResponse.cookies.set()` in unpatched Edge handlers; returning raw upstream `fetch()` `Response` objects from Route Handlers; enabling `images.dangerouslyAllowSVG: true`; or exposing `next dev` MCP endpoints to untrusted networks.
+- **Why:** Architectural middleware-only auth failed catastrophically under header-spoofing bypasses (`CVE-2025-29927`, CVSS 9.1); unpatched RSC Flight protocol deserialization yielded unauthenticated RCE (`CVE-2025-55182`, formerly also tracked as `CVE-2025-66478`, CVSS 10.0); unpatched Next.js/`sharp` sinks also expose SVG-as-AVIF RCE (`/_next/image`), `"use cache"` key collisions/poisoning, Edge `HttpOnly` cookie leaks (`x-middleware-set-cookie`), and cross-client HTTP/1.1 response injection (see `baselines.json`).
+- **Fix:** Enforce auth and ownership inside every DAL function, Route Handler, and Server Action (treat `middleware.ts`/`proxy.ts` strictly as optimistic routing, never the sole security boundary); keep React, Next.js, `sharp`, `librsvg`, and `@netlify/plugin-nextjs` >= `baselines.json`; keep `images.dangerouslyAllowSVG: false` with strict `images.remotePatterns`; pass/return only plain JSON DTOs in `"use cache"`; and construct fresh `NextResponse` objects in Route Handlers (`SEC-03`, `SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-26`).
 
 ### Secret Keys Inside Public Frontend Env Prefixes (`SEC-35`, `SEC-02`)
 
@@ -28,24 +27,30 @@
 - **Why:** Bundlers inline every `NEXT_PUBLIC_*`, `VITE_*`, `EXPO_PUBLIC_*`, `PUBLIC_*`, and `REACT_APP_*` value directly into the public browser JS bundle (`SEC-02`, `SEC-35`).
 - **Fix:** Remove public prefixes from all secret keys (`OPENAI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `STRIPE_SECRET_KEY`), add `import 'server-only';` at the top of server secret modules, and rotate any exposed key immediately (`SEC-35`).
 
-### Unprotected Supabase Tables, Storage, Edge Functions & `SECURITY DEFINER` RPCs (`SEC-36`, `SEC-18`, `SEC-34`)
+### Supabase RLS, `user_metadata` Privesc, `security_invoker` Views, PostgREST `.or()` & `SECURITY DEFINER` RPCs (`SEC-36`, `SEC-01`, `SEC-18`, `SEC-34`)
 
-- **Tell:** Creating a `public` table without `ENABLE ROW LEVEL SECURITY`, fixing post-Oct 30, 2026 Data API permission errors with `GRANT ALL ON TABLE ... TO anon`, writing `FOR UPDATE USING (true)`, storing `credits`/`is_admin` on a user-writable table, leaving `storage.objects` buckets public for sensitive files, deploying authenticated Edge Functions with `--no-verify-jwt`, or creating `SECURITY DEFINER` RPCs without revoking `PUBLIC`/`anon` execution.
+- **Tell:** Creating a `public` table without `ENABLE ROW LEVEL SECURITY`; fixing post-Oct 30, 2026 Data API permission errors with `GRANT ALL ON TABLE ... TO anon`; writing `FOR UPDATE USING (true)`; **checking `auth.jwt() -> 'user_metadata'` (`raw_user_meta_data`) for roles/admin flags in RLS or app code**; exposing PostgreSQL `VIEW`s in `public` without `WITH (security_invoker = true)`; interpolating raw user input into PostgREST `.or(\`title.ilike.%${q}%,body.ilike.%${q}%\`)` / `.filter()` strings; leaving `storage.objects` public for private files; deploying authenticated Edge Functions with `--no-verify-jwt`; or creating `SECURITY DEFINER` RPCs without revoking `PUBLIC`/`anon` execute.
 - **Why:**
-  - `NEXT_PUBLIC_SUPABASE_ANON_KEY` (`sb_publishable_*`) is public in the browser; any table without RLS or with `GRANT ALL ... TO anon` / `USING (true)` is open to direct PostgREST read/write/delete (e.g., Lovable `CVE-2025-48757`).
-  - Starting **October 30, 2026**, new `public` tables in existing Supabase projects no longer auto-receive `anon`/`authenticated` grants. Never "fix" the resulting permission error with `GRANT ALL ... TO anon` or `DISABLE ROW LEVEL SECURITY` (`SEC-34`, `SEC-36`).
-  - PostgreSQL `SECURITY DEFINER` functions bypass RLS and grant `EXECUTE` to `PUBLIC` (`anon`) by default (as seen in Capgo RPC exposure CVEs `CVE-2026-56284`, `CVE-2026-56082`, `CVE-2026-56339`). For **self-hosted** Supabase deployments (managed Supabase Cloud patches server components automatically), also verify Realtime and Auth/GoTrue container versions against `ecosystems.node.packages.{supabase_realtime, supabase_auth_gotrue}` in `baselines.json` (note: Auth `CVE-2026-31813` requires Apple or Azure OIDC providers to be enabled).
-- **Fix:** Ship table creation, least-privilege grants, Storage `storage.objects` RLS, and table RLS policies atomically, keep JWT verification enabled on authenticated Edge Functions, and lock down `SECURITY DEFINER` RPCs (`SEC-18`, `SEC-36`):
+  - `NEXT_PUBLIC_SUPABASE_ANON_KEY` (`sb_publishable_*`) is public in the browser; any table without RLS or with `GRANT ALL ... TO anon` / `USING (true)` is open to direct PostgREST read/write/delete (`CVE-2025-48757`).
+  - **`user_metadata` is user-writable** from the browser via `supabase.auth.updateUser({ data: { role: 'admin' } })` — any RLS policy trusting `user_metadata` gives instant admin escalation!
+  - **PostgreSQL views default to `SECURITY DEFINER`** (running as the view owner `postgres`), silently **bypassing all RLS policies** on underlying tables when queried through PostgREST!
+  - Interpolating unescaped input into PostgREST `.or(...)` lets attackers inject structural tokens (`,`, `.`, `()`, `"`) such as `1),id.gte.0,(true` to widen filters across the entire table.
+  - Starting **October 30, 2026**, new `public` tables no longer auto-receive `anon`/`authenticated` grants — never "fix" permission errors with `GRANT ALL ... TO anon` or disabling RLS. `SECURITY DEFINER` RPCs also grant `EXECUTE` to `PUBLIC` (`anon`) by default (`CVE-2026-56284`, `CVE-2026-56082`, `CVE-2026-56339`). For **self-hosted** Supabase, verify Realtime and Auth/GoTrue against `baselines.json` (`CVE-2026-31813` affects Apple/Azure OIDC).
+- **Fix:** Ship RLS, least-privilege grants to `authenticated`, `app_metadata` (server-only) or relational role tables, `WITH (security_invoker = true)` views, parameterized queries/sanitized PostgREST inputs (never raw interpolation in `.or()`), and locked-down `SECURITY DEFINER` RPCs (`SEC-18`, `SEC-36`):
   ```sql
   ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.projects FORCE ROW LEVEL SECURITY;
   GRANT SELECT, INSERT, UPDATE, DELETE ON public.projects TO authenticated;
 
+  -- Owner policy + server-controlled app_metadata admin check (NEVER user_metadata!)
   CREATE POLICY "Users manage own projects"
-    ON public.projects FOR ALL
-    TO authenticated
-    USING ((SELECT auth.uid()) = user_id)
+    ON public.projects FOR ALL TO authenticated
+    USING ((SELECT auth.uid()) = user_id OR (((SELECT auth.jwt()) -> 'app_metadata') ->> 'role') = 'admin')
     WITH CHECK ((SELECT auth.uid()) = user_id);
+
+  -- Views exposed via PostgREST MUST set security_invoker = true to respect table RLS
+  CREATE VIEW public.project_summaries WITH (security_invoker = true) AS
+    SELECT id, title, user_id FROM public.projects;
 
   REVOKE EXECUTE ON FUNCTION public.admin_rpc FROM PUBLIC, anon, authenticated;
   GRANT EXECUTE ON FUNCTION public.admin_rpc TO service_role;
@@ -68,26 +73,71 @@
   const decoded = await adminAuth.verifyIdToken(idToken, true); // checkRevoked = true
   ```
 
-### Unauthenticated Next.js `"use server"` Server Actions (`SEC-37`, `SEC-03`, `SEC-04`)
+### Unauthenticated Next.js `"use server"` Actions & Closure Serialization Leaks (`SEC-37`, `SEC-03`, `SEC-04`, `SEC-11`)
 
-- **Tell:** A `"use server"` function that assumes only React UI components can invoke it, verifies auth with `supabase.auth.getSession()`, skips `Zod` validation, or trusts a `userId` argument sent by the caller.
-- **Why:** Every `"use server"` function compiles to a public HTTP `POST` endpoint callable directly via `curl`, and `getSession()` reads unverified cookie data (`SEC-06`, `SEC-37`).
-- **Fix:** Inside every Server Action, enforce all three guards:
-  1. Authenticate via `const { data: { user } } = await supabase.auth.getUser(); if (!user) throw new Error('Unauthorized');` (`SEC-06`, `SEC-37`).
-  2. Validate all inputs with a strict `Zod` schema (`SEC-04`).
-  3. Scope mutations to `.eq('user_id', user.id)` (`SEC-03`).
+- **Tell:** A `"use server"` function that assumes only React UI components can invoke it, verifies auth with `supabase.auth.getSession()`, skips `Zod` validation, trusts a caller-passed `userId`, or defines an inline `"use server"` closure inside a Server Component that captures server secrets or unvalidated privileged IDs.
+- **Why:** Every `"use server"` function compiles to a public HTTP `POST` endpoint callable via `curl`; `getSession()` reads unverified cookie data (`SEC-06`, `SEC-37`); and variables captured by inline Server Action closures are serialized over the Flight protocol to the client and can be replayed across sessions (`SEC-11`).
+- **Fix:** Define Server Actions in dedicated `'use server'` modules with `import 'server-only'` dependencies (never capture secrets in closures), and enforce auth (`getUser()`), strict `Zod` parsing, and `user.id` scoping inside every Action (`SEC-03`, `SEC-04`, `SEC-37`):
+  ```ts
+  'use server';
+  import { z } from 'zod';
+  import { createServerSupabase } from '@/lib/supabase-server';
 
-### Client-Side Checkout Prices & Unprotected AI Wrapper Routes (`SEC-13`, `SEC-20`, `SEC-24`, `SEC-27`)
+  const RenameSchema = z.object({ projectId: z.string().uuid(), title: z.string().min(1).max(120) }).strict();
 
-- **Tell:** Creating a Stripe/Midtrans/Xendit checkout session using `{ price, amount, plan }` sent from the browser, granting entitlements on a `/checkout/success` redirect page, or calling OpenAI/Anthropic/Gemini from an unauthenticated or non-atomic API route.
-- **Why:** Attackers tamper with request prices (`SEC-13`), visit `/checkout/success` without paying, or trigger Denial-of-Wallet API exhaustion (`SEC-27`).
-- **Fix:** Accept only `{ planId }` from the client and look up prices on the server (`SEC-13`), grant paid plans/credits exclusively inside a signature-verified and idempotent webhook (`SEC-20`, `SEC-25`), and deduct positive AI credits atomically in SQL (`UPDATE quotas SET credits = credits - $1 WHERE user_id = $2 AND $1 > 0 AND credits >= $1`) before calling the LLM (`SEC-24`, `SEC-27`).
+  export async function renameProject(raw: unknown) {
+    const supabase = await createServerSupabase();
+    const { data: { user }, error } = await supabase.auth.getUser(); // never getSession()
+    if (error || !user) throw new Error('Unauthorized');
+    const { projectId, title } = RenameSchema.parse(raw);
+    const { error: dbErr } = await supabase
+      .from('projects')
+      .update({ title })
+      .eq('id', projectId)
+      .eq('user_id', user.id); // explicit DAL ownership predicate
+    if (dbErr) throw new Error('Update failed');
+  }
+  ```
+
+### Client-Side Prices & Payment Webhook Verification (`Stripe`, `Midtrans`, `Xendit`) (`SEC-13`, `SEC-07`, `SEC-20`, `SEC-24`, `SEC-25`)
+
+- **Tell:** Creating checkout sessions using `{ price, amount, plan }` sent from the browser, granting entitlements on a `/checkout/success` redirect page, parsing JSON (`await req.json()` / `express.json()`) before verifying Stripe signatures, comparing Midtrans `signature_key` or Xendit `x-callback-token` with `===`, skipping `gross_amount`/`fraud_status` checks on Midtrans, or omitting webhook event deduplication.
+- **Why:** Attackers tamper with checkout prices (`SEC-13`), visit `/checkout/success` without paying, forge webhooks if signatures are skipped or compared non-constant-time (`SEC-07`, `SEC-20`), or replay notifications to mint credits multiple times (`SEC-25`).
+- **Fix:** Look up prices strictly server-side from `{ planId }` (`SEC-13`), grant entitlements **only** inside signature-verified, idempotent webhooks (`SEC-20`, `SEC-25`), and deduct AI credits atomically in SQL (`SEC-24`):
+  ```ts
+  // Verified raw-body / constant-time payment webhook checks (Stripe, Midtrans, Xendit)
+  import { createHash, timingSafeEqual } from 'node:crypto';
+
+  function safeEqual(a: string, b: string): boolean {
+    const ba = Buffer.from(a, 'utf8'), bb = Buffer.from(b, 'utf8');
+    return ba.length === bb.length && timingSafeEqual(ba, bb);
+  }
+
+  // 1. Stripe: MUST read unparsed raw body (`await req.text()`), never `req.json()` before verification
+  // const event = stripe.webhooks.constructEvent(rawBody, sigHeader, process.env.STRIPE_WEBHOOK_SECRET!);
+
+  // 2. Midtrans: SHA-512(order_id + status_code + gross_amount + server_key) + amount & fraud_status check
+  export function verifyMidtrans(body: { order_id: string; status_code: string; gross_amount: string; signature_key: string; transaction_status: string; fraud_status?: string }) {
+    const expected = createHash('sha512')
+      .update(`${body.order_id}${body.status_code}${body.gross_amount}${process.env.MIDTRANS_SERVER_KEY!}`)
+      .digest('hex');
+    if (!safeEqual(expected, String(body.signature_key))) throw new Error('Invalid Midtrans signature');
+    // Also verify Number(body.gross_amount) === expectedOrderAmount && body.fraud_status !== 'deny' + idempotent DB insert
+  }
+
+  // 3. Xendit: constant-time compare `x-callback-token` header against env secret + deduplicate event id
+  export function verifyXendit(req: Request) {
+    const token = req.headers.get('x-callback-token') ?? '';
+    if (!safeEqual(token, process.env.XENDIT_CALLBACK_TOKEN!)) throw new Error('Invalid Xendit token');
+  }
+  ```
 
 ## BaaS, Next.js & Payments Checklist
 
-- [ ] Production containers and dependencies meet `baselines.json` (`ecosystems.node.runtime_baselines` and `ecosystems.node.packages`) (`SEC-12`).
-- [ ] Zero secret keys (`service_role`, `sb_secret_*`, OpenAI, Stripe, Firebase Admin) use `NEXT_PUBLIC_*`, `VITE_*`, or `EXPO_PUBLIC_*` prefixes (`SEC-35`).
-- [ ] Every Supabase table/bucket has `ENABLE ROW LEVEL SECURITY`, explicit grants to `authenticated` (no `GRANT ALL TO anon`), and `(SELECT auth.uid()) = user_id` policies (`SEC-36`).
+- [ ] Production runtimes and dependencies (Node.js, React RSC, Next.js, `sharp`, `librsvg`) meet `baselines.json` (`ecosystems.node`) (`SEC-12`).
+- [ ] Auth and authorization run inside every DAL function, Route Handler, and Server Action (never relying solely on `middleware.ts`/`proxy.ts`), and `"use server"` closures never capture secrets (`SEC-03`, `SEC-37`).
+- [ ] Zero secret keys (`service_role`, `sb_secret_*`, OpenAI, Stripe, Midtrans, Xendit, Firebase Admin) use `NEXT_PUBLIC_*`, `VITE_*`, or `EXPO_PUBLIC_*` prefixes, and secret modules import `'server-only'` (`SEC-35`).
+- [ ] Every Supabase table/bucket enables RLS with least-privilege `authenticated` grants (no `GRANT ALL TO anon`), checks `app_metadata` (never user-writable `user_metadata`), sets `WITH (security_invoker = true)` on views, and avoids raw interpolation in PostgREST `.or()`/`.filter()` (`SEC-36`, `SEC-01`).
 - [ ] Firebase `firestore.rules`/`storage.rules` enforce `request.auth.uid == userId` and server routes call `verifyIdToken(token, true)` (`SEC-36`, `SEC-06`).
-- [ ] Every `"use server"` Server Action verifies `supabase.auth.getUser()`, validates inputs with `Zod`, and filters queries by `user.id` (`SEC-37`).
-- [ ] Checkout prices are looked up on the server, entitlements are granted only via verified webhooks, and AI credits deduct atomically (`SEC-13`, `SEC-20`, `SEC-24`).
+- [ ] Every `"use server"` Action verifies `supabase.auth.getUser()`, validates inputs with strict `Zod`, and filters queries by `user.id` (`SEC-37`, `SEC-04`).
+- [ ] Checkout prices are computed server-side, Stripe/Midtrans/Xendit webhooks verify raw-body/constant-time signatures + `gross_amount` + idempotent event IDs, and AI credits deduct atomically (`SEC-07`, `SEC-13`, `SEC-20`, `SEC-24`, `SEC-25`).

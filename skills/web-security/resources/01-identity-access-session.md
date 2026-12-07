@@ -1,101 +1,140 @@
-# web-security-identity
+# Identity, Access, Federation & Session Security
 
-> Backend Security: Rules for AI Coding Agents. Multi-Language Identity, Access & Session Module
-> Part of `sevia` (`web-security`) v1.0.0. Read together with `SKILL.md` (the core).
+> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-03`–`SEC-07`, `SEC-13`–`SEC-15`, `SEC-21`, `SEC-26`–`SEC-28`, `SEC-34`; **OWASP ASVS 5.0 V6–V11** & **RFC 9700 / BCP 240**).
 
-This module deep-dives identity, authentication, OAuth 2.0 / OIDC (RFC 9700), object/property-level authorization (BOLA/BOPLA), session cookies, constant-time comparisons, and AEAD cryptography across **Node.js/TypeScript, Python (FastAPI/Django), Go, and PHP (Laravel)**. For Next.js Edge cookie leaks and Supabase `getUser()` / RLS specifics, see `resources/stacks/baas-nextjs-payments.md`.
+**Activation Condition:** Load together with `SKILL.md` whenever building or auditing authentication, password/token hashing, JWTs, OAuth 2.0/OIDC, WebAuthn/Passkeys, SAML SSO, BOLA/BFLA/BOPLA authorization, multi-tenant isolation, session cookies, or AEAD cryptography. For stack-specific framework APIs and CVEs, pair with the matching pack in `resources/stacks/` (e.g., `baas-nextjs-payments.md` for Next.js Edge cookies & Supabase `getUser()`, `python.md`, `go.md`, `php.md`, `java.md`, `rust.md`).
 
-## How to Use This Module
+## Identity & Access Control Matrix (OWASP ASVS 5.0)
 
-- Load together with `SKILL.md` whenever building or auditing login flows, tokens, permissions, session cookies, or encryption.
-- Every entry follows **Tell** (vulnerable pattern), **Why** (exploitation mechanism), and **Fix** (cross-ecosystem remediation) citing `SEC-XX`.
+| Surface | ASVS 5.0 | Mandatory Baseline Control |
+| :--- | :---: | :--- |
+| **Passwords & Tokens (`SEC-05`, `SEC-28`)** | V6.2 / V11 | Argon2id (`>= 19 MiB`, `t >= 2`), bcrypt (`cost >= 12`), or `scrypt` (`N = 2^17`); hash `>= 128-bit` CSPRNG reset/API tokens at rest |
+| **Self-Contained JWTs (`SEC-06`)** | V9 | Pin `algorithms`, `iss`, `aud`, `exp`, `typ`; ignore untrusted `jku`/`x5u`/`jwk` headers; sanitize `kid` against a static key map |
+| **OAuth 2.0 / OIDC (`SEC-06`)** | V10 | Auth Code + PKCE (`S256`) for all clients, exact `redirect_uri`, `state`/`nonce`, `iss` (RFC 9207), refresh rotation + reuse revocation, no auto-link on unverified email |
+| **WebAuthn / Passkeys (`SEC-06`, `SEC-28`)** | V6.7 | Exact `clientDataJSON.origin` & `type`, `rpIdHash`, server-side `UP`/`UV` bit checks, single-use `60–120s` challenge, `signCount` aware of synced vs device-bound keys |
+| **SAML 2.0 SSO (`SEC-06`, `SEC-01`)** | V6.8 | Single XML parser for signature + extraction, DTD/entity ban, strict assertion/XPath binding, reject multiple `SignedInfo`/duplicate assertions |
+| **Authorization & Multi-Tenancy (`SEC-03`, `SEC-04`)** | V8 | DAL ownership/tenant predicates (BOLA), per-action role/policy gates (BFLA), strict DTO allowlists (BOPLA), transaction-local DB tenant scoping (`set_config(..., true)`) |
+| **Sessions, Magic Links & Recovery (`SEC-14`, `SEC-15`, `SEC-26`)** | V6.4 / V7 | `__Host-` + `HttpOnly; Secure; SameSite=Lax/Strict`, rotate ID on login/privesc, `POST`-only magic-link consumption, canonical email normalization, pinned `APP_BASE_URL` |
 
 ## Patterns
 
-### Weak Password or Token Hashing (`SEC-05`)
+### Weak Password/Token Hashing & Non-Cryptographic PRNGs (`SEC-05`, `SEC-28`)
 
-- **Tell:** Passwords hashed with `md5`, `sha1`, unsalted `sha256`, or `bcrypt` with cost `< 10`; password-reset tokens or API keys stored in plaintext in the database; or low-entropy 6-digit OTPs hashed with plain SHA-256.
-- **Why:** Fast hashes crack at billions of guesses per second on GPUs, plain SHA-256 on short OTPs is trivially brute-forced, and plaintext reset tokens allow instant account takeover if a read-replica or backup leaks (`SEC-05`).
-- **Fix:** Hash passwords with **Argon2id** (`memoryCost >= 19456 KiB`, `timeCost >= 2`, `parallelism >= 1`) as the primary default, **bcrypt** (`cost >= 12`), or zero-dependency Node.js `crypto.scrypt` at OWASP Password Storage Cheat Sheet minimum (`N = 2^17 = 131072`, `r = 8`, `p = 1`, raising `maxmem` above 128 MiB because Node's 32 MiB default fails); hash high-entropy (`>= 128-bit` / 32-byte CSPRNG) reset/API tokens with SHA-256/HMAC before DB storage, and protect low-entropy OTPs with Argon2id/HMAC-pepper + strict attempt caps (`SEC-05`, `SEC-28`):
-  - **Node.js:** `argon2.hash(pw, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2 })` (or zero-dep `crypto.scrypt(pw, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, cb)`) / `crypto.createHash('sha256').update(rawToken).digest('hex')`
-  - **Python:** `argon2.PasswordHasher(memory_cost=19456, time_cost=2).hash(pw)` / `hashlib.sha256(raw_token.encode()).hexdigest()`
-  - **Go:** `argon2.IDKey([]byte(pw), salt, 2, 19456, 1, 32)` / `sha256.Sum256([]byte(rawToken))`
-  - **PHP/Laravel:** `Hash::driver('argon2id')->make($pw, ['memory' => 19456, 'time' => 2])` / `hash('sha256', $rawToken)`
+- **Tell:** Hashing passwords with `md5`, `sha1`, unsalted `sha256`, or `bcrypt` cost `< 10`; storing plaintext password-reset tokens or API keys in the DB; hashing 6-digit OTPs with plain SHA-256; or generating tokens/OTPs with `Math.random()`, `random.randint()`, `math/rand`, or `rand()`/`mt_rand()`.
+- **Why:** Fast hashes crack at billions of guesses per second on GPUs, plain SHA-256 over a 6-digit space reverses in milliseconds, plaintext reset tokens yield instant ATO on read-replica/backup leaks, and non-cryptographic PRNGs have predictable internal state (`SEC-05`, `SEC-28`).
+- **Fix:** Hash passwords with **Argon2id** (`memoryCost >= 19456 KiB`, `timeCost >= 2`, `parallelism >= 1`), **bcrypt** (`cost >= 12`), or zero-dependency Node.js `crypto.scrypt` (`N = 131072`, `r = 8`, `p = 1`, raising `maxmem` above 128 MiB because Node's 32 MiB default fails). Generate reset/API tokens (`>= 128-bit` / 32 bytes) and OTPs exclusively from OS CSPRNGs (`crypto.randomBytes`/`randomInt`, Python `secrets`, Go `crypto/rand`, PHP `random_bytes`/`random_int`, Rust `OsRng`), store reset/API tokens as SHA-256/HMAC digests, and protect short OTPs with Argon2id or HMAC-pepper plus `3–5` max attempts and a `5–10 min` TTL (`SEC-05`, `SEC-28`).
 
-### Unverified JWTs & Algorithm Confusion (`SEC-06`)
+### JWT Forgery: Algorithm Confusion, `kid`/`jku`/`x5u` Injection & Token Substitution (`SEC-06`, `SEC-01`, `SEC-08`)
 
-- **Tell:** Calling `jwt.decode(token)` without signature verification, accepting `alg: "none"`, omitting an explicit algorithm allowlist (`RS256` vs `HS256`), or trusting unverified cookie claims on the server.
-- **Why:** Attackers forge arbitrary user IDs and admin roles or sign tokens with a public RSA key treated as an HMAC secret (`SEC-06`).
-- **Fix:** Always verify signatures with a pinned algorithm allowlist and validate `iss`, `aud`, `exp`, and `nbf`:
-  - **Node.js (`jose`):** `await jwtVerify(token, jwks, { algorithms: ['RS256'], issuer, audience })`
-  - **Python (`PyJWT`):** `jwt.decode(token, key, algorithms=["RS256"], audience=aud, issuer=iss)`
-  - **Go (`golang-jwt/v5`):** `jwt.Parse(token, keyFunc, jwt.WithValidMethods([]string{"RS256"}), jwt.WithAudience(aud))`
-  - **PHP (`firebase/php-jwt`):** `JWT::decode($token, new Key($publicKey, 'RS256'))`
+- **Tell:** Calling `jwt.decode()` without signature verification, accepting `alg: "none"`, omitting an explicit algorithm allowlist (`RS256` vs `HS256`), resolving `header.kid` directly into a filesystem path or SQL query, fetching remote JWKS/certs from untrusted `jku`/`x5u` headers, trusting embedded `jwk` headers, or omitting `typ`/`aud` checks so a refresh or ID token is accepted as an access token.
+- **Why:** Unpinned algorithms let attackers sign forged tokens with an RSA public key as an HMAC secret; `kid` traversal to `/dev/null` forces an empty HMAC key (or triggers SQLi in key lookup tables); untrusted `jku`/`x5u` enables SSRF and verification against attacker-hosted keys; missing `typ`/`aud` permits cross-endpoint token confusion (`SEC-06`, ASVS V9).
+- **Fix:** Verify every JWT against a server-pinned JWKS/key map (never fetch URLs from `jku`/`x5u` and never trust inline `jwk`), validate `kid` strictly against an in-memory map of server-owned key IDs, pin `algorithms`, `issuer`, `audience`, and expected `typ`, and verify server-side revocation state for sensitive sessions (`SEC-06`):
+  ```ts
+  // Hardened JWT verification (Node.js `jose` — pins alg, iss, aud, typ; ignores jku/x5u/jwk)
+  import { createRemoteJWKSet, jwtVerify } from 'jose';
 
-### Insecure OAuth 2.0 & OIDC Flows (ASVS V10 / RFC 9700) (`SEC-06`)
+  const JWKS = createRemoteJWKSet(new URL(process.env.IDP_JWKS_URL!)); // server-pinned URL only
 
-- **Tell:** Using OAuth 2.0 Implicit (`response_type=token`) or Resource Owner Password Credentials (ROPC) grants, omitting PKCE (`S256`) or `state`/`nonce` validation, allowing wildcard or prefix-matched `redirect_uri` values, or skipping `iss`/`aud` verification on authorization responses and ID tokens.
-- **Why:** Implicit tokens leak via browser history, referrer headers, and XSS; missing PKCE enables authorization code interception/injection; wildcard `redirect_uri` allows code exfiltration via open redirects; and missing `iss` validation enables OAuth mix-up attacks across multiple IdPs (`SEC-06`, RFC 9700 / BCP 240).
+  export async function verifyAccessToken(token: string) {
+    const { payload, protectedHeader } = await jwtVerify(token, JWKS, {
+      algorithms: ['EdDSA', 'ES256', 'RS256'], // explicit asymmetric allowlist; never HS* + RS* mix
+      issuer: process.env.IDP_ISSUER!,
+      audience: process.env.API_AUDIENCE!,
+      typ: 'at+jwt', // reject ID/refresh token substitution
+    });
+    if (!protectedHeader.kid || typeof payload.sub !== 'string') {
+      throw new Error('Malformed token claims');
+    }
+    return payload;
+  }
+  ```
+
+### OAuth 2.0 / OIDC Flaws: Missing PKCE, Mix-Up, Pre-ATO & Refresh Reuse (`SEC-06`, `SEC-28`)
+
+- **Tell:** Using OAuth 2.0 Implicit (`response_type=token`) or ROPC grants, skipping PKCE (`S256`) or `state`/`nonce`, using wildcard/prefix `redirect_uri` checks, omitting `iss` validation across multiple IdPs, auto-linking an OAuth login to an existing password account purely by matching `email` (ignoring `email_verified` or unverified pre-registration), or issuing non-rotating refresh tokens.
+- **Why:** Missing PKCE enables authorization-code interception/injection; missing `iss` enables multi-IdP **mix-up attacks** (RFC 9207); auto-linking unverified emails enables **Pre-Account Takeover (Pre-ATO)** where an attacker pre-registers the victim's email with a password and retains full access after the victim signs in with Google/GitHub; unrotated refresh tokens grant silent indefinite access after theft (`SEC-06`, RFC 9700 / ASVS V10).
 - **Fix:**
-  - Use **Authorization Code Flow + PKCE (`code_challenge_method=S256`)** for **all** client types (public and confidential); remove Implicit and ROPC grants.
-  - Enforce **exact string matching** on pre-registered `redirect_uri` values (no wildcards or substring matches).
-  - Bind every authorization request with a CSPRNG `state` (CSRF protection) and OIDC `nonce`, validate `iss` (RFC 9207) and `aud` on callback/ID tokens, keep access tokens short-lived, and rotate refresh tokens on use (`SEC-06`, `SEC-28`).
+  - Require **Authorization Code + PKCE (`S256`)** for all clients (public and confidential), forbid Implicit and ROPC, enforce **exact `redirect_uri` matching**, validate CSPRNG `state`, OIDC `nonce`, `iss` (RFC 9207), and `aud`.
+  - **Block Pre-ATO:** Never auto-link a federated login to an existing account unless both the provider asserts `email_verified === true` AND the local account email was already verified (otherwise prompt authenticated explicit linking, or invalidate unverified local credentials on verified IdP takeover).
+  - Enforce **Refresh Token Rotation with Reuse Detection** (or sender-constrained DPoP/mTLS): if an already-rotated token is presented again, revoke the entire token family immediately (`SEC-06`, `SEC-24`):
+  ```sql
+  -- Atomic refresh-token consumption & reuse-family revocation (PostgreSQL)
+  UPDATE refresh_tokens
+     SET used_at = now()
+   WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+  RETURNING id, family_id, user_id;
+  -- If 0 rows returned and token_hash exists with used_at IS NOT NULL:
+  -- UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $family_id;
+  ```
 
-### ID-Only Lookup Without Ownership Scope: BOLA / IDOR (`SEC-03`)
+### WebAuthn / Passkey Server Verification Pitfalls (`SEC-06`, `SEC-28`, `SEC-34`)
 
-- **Tell:** Fetching, updating, or deleting records by primary key alone (`WHERE id = $1`) or relying solely on router/edge middleware without scoping the Data Access Layer query.
-- **Why:** Any authenticated user can swap an ID/UUID to read, modify, or delete another user's or tenant's private records (`SEC-03`).
-- **Fix:** Enforce ownership/tenant predicates directly inside every data-layer query:
-  - **SQL / Node.js:** `DELETE FROM orders WHERE id = $1 AND user_id = $2 AND tenant_id = $3`
-  - **Python (SQLAlchemy / Django):** `Order.objects.filter(id=order_id, user=request.user).first()`
-  - **Go (`database/sql`):** `db.ExecContext(ctx, "UPDATE docs SET title=$1 WHERE id=$2 AND owner_id=$3", title, id, userID)`
-  - **PHP (Laravel):** `$request->user()->orders()->whereKey($id)->firstOrFail()` + Policy authorization (`$this->authorize('update', $order)`).
+- **Tell:** Validating WebAuthn assertions by checking only `rpId` while accepting loose `origin` suffixes (`.endsWith("example.com")`), requesting `userVerification: "required"` in client options without inspecting the `UV` bit (`0x04`) in server-side `authenticatorData`, reusing or failing to expire/delete challenges atomically, or treating `signCount === 0` as a cloning error on cloud-synced passkeys.
+- **Why:** Loose origin checks allow lookalike phishing proxies; omitting server-side `UV` validation lets modified clients downgrade biometric/PIN login to silent presence-only auth; unconsumed challenges allow assertion replay; naive `signCount` enforcement either ignores real hardware-key cloning or locks out legitimate synced-passkey users (`SEC-06`, ASVS V6.7).
+- **Fix:** Generate a `>= 16-byte` CSPRNG challenge stored server-side (`60–120s` TTL) and delete it atomically on first verification attempt; verify exact `clientDataJSON.origin` allowlist, `clientDataJSON.type` (`webauthn.create`/`webauthn.get`), `rpIdHash === SHA256(expectedRpId)`, `UP` (`0x01`) + required `UV` (`0x04`) flags, and enforce monotonic `signCount` checks on **device-bound** credentials (flagging regression when both stored and new counters are `> 0`, without breaking `0`-counter synced passkeys) (`SEC-06`, `SEC-28`):
+  ```ts
+  // Server-side WebAuthn assertion guard (paired with @simplewebauthn/server or fido2-lib)
+  const challenge = await consumeChallengeAtomically(req.session.id); // single-use, <= 120s TTL
+  if (!challenge) throw new AuthError('Missing or replayed WebAuthn challenge');
 
-### Raw Body Mass Assignment: BOPLA (`SEC-04`, `SEC-13`)
+  const verification = await verifyAuthenticationResponse({
+    response: body,
+    expectedChallenge: challenge,
+    expectedOrigin: ALLOWED_ORIGINS, // exact Set e.g. ['https://app.example.com'], never endsWith()
+    expectedRPID: 'app.example.com',
+    requireUserVerification: true,   // enforces authenticatorData UV flag (0x04) + UP flag (0x01)
+    credential: storedPasskey,
+  });
+  if (!verification.verified) throw new AuthError('Invalid passkey assertion');
+  const nextCounter = verification.authenticationInfo.newCounter;
+  if (storedPasskey.counter > 0 && nextCounter <= storedPasskey.counter) {
+    await flagClonedHardwareKey(storedPasskey.id); // device-bound clone signal (synced keys stay 0)
+  }
+  ```
 
-- **Tell:** Passing `req.body`, `await request.json()`, `$request->all()`, or unvalidated dicts directly into ORM `.create()`/`.update()` calls.
-- **Why:** Attackers inject extra fields (`{"role": "admin", "credits": 999999, "is_verified": true}`) to escalate privileges or mint balance (`SEC-04`, `SEC-13`).
-- **Fix:** Parse inputs through strict allowlist DTOs that reject or strip unknown fields, and bind sensitive columns (`role`, `credits`, `tenant_id`) strictly from server state:
-  - **Node.js:** `z.object({ displayName: z.string().min(1).max(80) }).strict().parse(body)`
-  - **Python (Pydantic v2):** `class ProfileUpdate(BaseModel): model_config = ConfigDict(extra="forbid"); display_name: str`
-  - **Go:** `dec := json.NewDecoder(r.Body); dec.DisallowUnknownFields()`
-  - **PHP (Laravel):** `$user->update($request->validated())` with explicit `$fillable` on the Model (never `$guarded = []`).
+### SAML 2.0 XML Signature Wrapping (XSW) & Parser Differentials (`SEC-06`, `SEC-01`)
 
-### Predictable OTPs & Non-Cryptographic PRNGs (`SEC-28`)
+- **Tell:** Parsing SAML assertions with one XML library for signature verification and another (or loose XPath like `//Assertion`) for extracting `NameID`/roles, permitting DTD/XML comments inside `NameID`, or running unpatched SAML/XML-signature libraries (`CVE-2025-29774` in `xml-crypto` multiple `SignedInfo` references; `CVE-2025-25291` in `ruby-saml` REXML vs Nokogiri differential).
+- **Why:** Attackers wrap a legitimately signed assertion in an ignored node while placing a forged admin assertion where application logic reads it, or exploit XML parser differentials and comment truncation (`admin<!-- -->@evil.com`) for full enterprise SSO bypass (`SEC-06`, `SEC-01`).
+- **Fix:** Use a single maintained, patched SAML library (verified via lockfile audit), disable DTD/external entities completely, enforce strict schema validation and single-assertion/single-`SignedInfo` rules, extract `NameID`/attributes **exclusively from the exact signed node validated by the signature verifier**, verify `InResponseTo`, `AudienceRestriction`, `Destination`, and `NotBefore`/`NotOnOrAfter`, and reject replayed assertion IDs (`SEC-06`, `SEC-01`).
 
-- **Tell:** Generating OTP codes, reset tokens, or session IDs with `Math.random()`, `random.randint()`, `math/rand`, or `rand()`/`mt_rand()`.
-- **Why:** Non-cryptographic PRNGs have predictable internal state, letting attackers guess valid OTPs or session identifiers (`SEC-28`).
-- **Fix:** Always use OS-backed CSPRNG APIs (`crypto.randomInt` / `crypto.randomBytes` in Node.js, `secrets.randbelow` / `secrets.token_urlsafe` in Python, `crypto/rand` in Go, `random_int` / `random_bytes` in PHP) and cap OTP attempts at `3–5` with a `5–10 minute` TTL (`SEC-28`).
+### Object/Function/Property Authorization (BOLA, BFLA, BOPLA) & Multi-Tenant Pool Leaks (`SEC-03`, `SEC-04`, `SEC-13`, `SEC-34`)
 
-### Loose Session Cookie Attributes & Session Fixation (`SEC-26`)
+- **Tell:** Fetching/mutating records by primary key alone (`WHERE id = $1`), protecting admin/staff routes only in UI navigation or coarse middleware without per-action role checks (**BFLA**), binding raw request bodies (`req.body`, `$request->all()`) straight into ORM models (**BOPLA**), or calling session-level `SET app.current_tenant = ...` on pooled PostgreSQL connections (e.g., PgBouncer transaction pooling) or sharing mutable tenant globals across async requests.
+- **Why:** Missing DAL predicates let any user hijack peer/cross-tenant records (BOLA); missing endpoint role guards let standard users call `/api/admin/*` or destructive tenant actions (BFLA); raw body binding lets attackers set `role: "admin"` or `credits: 999999` (BOPLA); session-level `SET` on a pooled DB connection bleeds Tenant A's RLS context into Tenant B's next request (`SEC-03`, `SEC-04`, `SEC-13`, ASVS V8).
+- **Fix:** Enforce object ownership + tenant predicates inside every DAL query, require explicit per-action role/policy guards on every privileged handler, parse all inputs through strict allowlist DTOs (`Zod .strict()`, Pydantic `extra="forbid"`, Go `DisallowUnknownFields`, Laravel `validated()`), and scope multi-tenant DB sessions strictly inside explicit transactions using **`set_config(..., true)`** (`SET LOCAL`) paired with fail-closed `current_setting('app.current_tenant', false)` and request-scoped `AsyncLocalStorage.run()` (`SEC-03`, `SEC-04`, `SEC-34`):
+  ```sql
+  -- Multi-tenant fail-closed transaction + DAL BOLA guard (safe under PgBouncer transaction mode)
+  BEGIN;
+  SELECT set_config('app.current_tenant', $1, true); -- is_local = true: auto-clears on COMMIT/ROLLBACK
+  -- RLS policy uses current_setting('app.current_tenant', false) so unset context errors instead of matching NULL
+  DELETE FROM orders WHERE id = $2 AND tenant_id = $1 AND user_id = $3 RETURNING id;
+  COMMIT;
+  ```
 
-- **Tell:** Setting session cookies without `HttpOnly`, `Secure`, or `SameSite`, or retaining the same session ID across login and privilege changes.
-- **Why:** Missing `HttpOnly` exposes session tokens to XSS (`document.cookie`), missing `SameSite` enables CSRF, and static session IDs allow session fixation (`SEC-26`).
-- **Fix:** Enforce `HttpOnly`, `Secure`, `SameSite=Lax` (or `Strict`), `__Host-` prefix over HTTPS, regenerate session IDs upon authentication/privilege change (`req.session.regenerate`, `request.session.cycle_key()`, `$request->session()->regenerate()`), and revoke refresh tokens on password reset (`SEC-26`).
+### Session Fixation, Cookie Hardening, Constant-Time Equality & AEAD Crypto (`SEC-07`, `SEC-21`, `SEC-26`)
 
-### Non-Constant-Time Secret Comparison & Unauthenticated Ciphers (`SEC-07`, `SEC-21`)
+- **Tell:** Setting session cookies without `HttpOnly`, `Secure`, `SameSite`, or `__Host-` prefix; keeping the same session ID across login/privilege escalation; leaving existing sessions active after password reset or MFA change; comparing API keys/HMACs with `===`/`==`; or encrypting data at rest with `AES-ECB`, unauthenticated `AES-CBC`, or static IVs/nonces.
+- **Why:** Weak cookie flags expose sessions to XSS, CSRF, and subdomain cookie tossing (`Domain=.example.com`); static IDs enable session fixation; non-constant-time equality leaks timing side channels; unauthenticated ciphers allow ciphertext tampering and padding oracles (`SEC-07`, `SEC-21`, `SEC-26`, ASVS V7 / V11).
+- **Fix:** Name session cookies with `__Host-` (forces `Secure`, `Path=/`, and omits `Domain`) alongside `HttpOnly; SameSite=Lax` (or `Strict`) and bounded idle + absolute TTLs; regenerate session IDs on login/privilege change and revoke active sessions/refresh families on password or MFA changes (`SEC-26`). Compare all secrets/HMACs in constant time (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`, `subtle::ConstantTimeEq`) (`SEC-07`), and encrypt sensitive fields using **AEAD** (`AES-256-GCM` or `ChaCha20-Poly1305`) with a fresh 12-byte CSPRNG nonce per operation (`SEC-21`).
 
-- **Tell:** Comparing API keys or webhook signatures with `===` / `==`, or encrypting sensitive data with `AES-ECB`, unauthenticated `AES-CBC`, or static IVs/nonces.
-- **Why:** Standard string comparison leaks timing side channels, and unauthenticated ciphers allow ciphertext tampering and padding-oracle attacks (`SEC-07`, `SEC-21`).
-- **Fix:** Use constant-time comparison (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`) (`SEC-07`), and encrypt at rest using **AEAD** (`AES-256-GCM` or `ChaCha20-Poly1305`) with a fresh 12-byte CSPRNG nonce per operation (`SEC-21`).
+### Account Enumeration, OTP/SMS Bombing, Magic-Link `GET` Pre-Consumption & Unicode ATO (`SEC-14`, `SEC-15`, `SEC-27`)
 
-### Account Enumeration, Brute-Force Lockout & MFA (`SEC-14`, `SEC-27`)
-
-- **Tell:** Returning distinct login/reset errors (`"Email not found"` vs `"Wrong password"`), skipping per-account + per-IP rate limiting on `/login`, `/otp`, or `/forgot-password`, or allowing password-only access to admin/billing panels without MFA.
-- **Why:** Distinct responses or response-time differences let attackers harvest valid user emails (account enumeration), and uncapped login endpoints permit credential stuffing and brute-force attacks (`SEC-14`, `SEC-27`).
-- **Fix:** Return uniform generic responses (`"Invalid credentials"`, `"If that account exists, a reset link was sent"`) with comparable server timing (run dummy password hash work on unknown users), enforce layered per-IP and per-account rate limits/backoff (avoiding permanent lockout DoS by pairing exponential backoff or step-up CAPTCHA), and require phishing-resistant MFA (WebAuthn/Passkeys or TOTP with hashed backup codes) on privileged accounts (`SEC-14`, `SEC-27`).
-
-### Untrusted `Host` & `X-Forwarded-*` Header Injection (`SEC-15`)
-
-- **Tell:** Generating password-reset, magic-link, or email-verification URLs from `req.headers.host` or `req.headers['x-forwarded-host']`, or enabling `app.set('trust proxy', true)` unconditionally so any client can spoof `X-Forwarded-For` to bypass IP rate limits.
-- **Why:** Attackers send a forged `Host`/`X-Forwarded-Host: evil.example` header during password reset so the victim's email contains a reset token pointing to the attacker's domain, or spoof `X-Forwarded-For` to evade rate limits (`SEC-15`, `SEC-14`).
-- **Fix:** Always build absolute auth/reset URLs from a pinned server-side `APP_BASE_URL` env config (never request `Host` headers), and configure proxy trust explicitly to the exact hop count or trusted proxy CIDR (`app.set('trust proxy', 1)` in Express, `ALLOWED_HOSTS` in Django, `TrustedProxies` in Go/Laravel) (`SEC-15`).
+- **Tell:** Returning distinct login/reset errors (`"Email not found"` vs `"Wrong password"`), leaving `/send-otp`, `/magic-link`, or `/invite` uncapped against SMS/email bombing, consuming single-use magic-link or verification tokens on a `GET` request, building reset/magic links from `req.headers.host` / `X-Forwarded-Host`, trusting `X-Forwarded-For` blindly (`trust proxy: true`), or storing/looking up emails/usernames without canonical Unicode normalization (e.g., Turkish `ı`/`İ` or NFKC case-folding mismatch).
+- **Why:** Distinct errors/timing leak valid accounts; uncapped OTP/invite routes rack up massive SMS/email bills (cost DoS); corporate email scanners (Microsoft Safe Links, Proofpoint) pre-fetch `GET` links and burn single-use tokens (or trigger unintended auth state mutations); spoofed `Host` headers hijack reset links to attacker domains; Unicode/case-folding discrepancies between registration and password-reset queries allow an attacker to register a confusable variant and hijack the victim's reset flow (`SEC-14`, `SEC-15`, `SEC-27`, ASVS V6.4).
+- **Fix:**
+  - Return uniform responses (`"Invalid credentials"`, `"If that account exists, a link was sent"`) with constant-work dummy password verification on unknown accounts, and apply layered per-IP, per-account, and per-phone/email cooldown + exponential backoff (avoiding permanent lockout DoS).
+  - **Magic Links & Email Verification:** Make `GET /auth/verify?token=...` strictly idempotent/read-only (render a lightweight confirmation page), and consume the single-use hashed token only on explicit **`POST`** submission (`SEC-14`).
+  - **Canonical Identifiers:** Normalize emails/usernames consistently at both registration and lookup (ASCII lowercase domain via Punycode/IDNA, reject mixed-script/confusable/control characters, and enforce DB-level `UNIQUE` on the canonical normalized column).
+  - Construct all absolute auth/reset URLs from a pinned server-side `APP_BASE_URL` env config, and pin exact trusted proxy hop counts or CIDRs (`SEC-15`). Require phishing-resistant MFA (Passkeys/WebAuthn or TOTP with hashed backup codes) on admin/billing accounts.
 
 ## Identity & Access Checklist
 
-- [ ] Passwords use Argon2id, bcrypt (`cost >= 12`), or `crypto.scrypt` (`N = 2^17`); high-entropy reset/API tokens are hashed at rest (`SEC-05`).
-- [ ] JWTs/sessions are cryptographically verified with pinned algorithms, and OAuth/OIDC flows follow RFC 9700 (Auth Code + PKCE `S256`, exact `redirect_uri`, `state`/`nonce`, `iss`/`aud`) (`SEC-06`).
-- [ ] Every read/write query enforces `user_id` / `tenant_id` ownership in the DAL predicate (`SEC-03`).
-- [ ] Input payloads pass strict DTO allowlists excluding `role`, `credits`, and `balance` (`SEC-04`, `SEC-13`).
-- [ ] Auth endpoints prevent account enumeration, enforce per-account + per-IP brute-force controls and MFA on privileged accounts, and construct reset URLs from pinned `APP_BASE_URL` (`SEC-14`, `SEC-15`, `SEC-27`).
-- [ ] Cookies enforce `HttpOnly`, `Secure`, `SameSite` with rotation (`SEC-26`), secrets use constant-time equality (`SEC-07`), and tokens use CSPRNG (`SEC-28`).
+- [ ] Passwords use Argon2id, bcrypt (`cost >= 12`), or `crypto.scrypt` (`N = 2^17`, `maxmem > 128 MiB`); high-entropy reset/API tokens are hashed at rest and all tokens/OTPs use OS CSPRNGs (`SEC-05`, `SEC-28`).
+- [ ] JWTs pin `algorithms`, `iss`, `aud`, `exp`, and `typ` against server-configured keys/JWKS, ignoring `jku`/`x5u`/`jwk` headers and validating `kid` against a static key map (`SEC-06`).
+- [ ] OAuth/OIDC enforces Auth Code + PKCE (`S256`), exact `redirect_uri`, `state`/`nonce`, `iss` (RFC 9207), refresh-token rotation with reuse-family revocation, and blocks Pre-ATO auto-linking on unverified emails (`SEC-06`).
+- [ ] WebAuthn/Passkey verification checks exact `origin`, `type`, `rpIdHash`, server-side `UP` + `UV` flags, atomic single-use `60–120s` challenges, and device-bound `signCount` regression (`SEC-06`, `SEC-28`).
+- [ ] SAML SSO uses a single patched XML parser with DTD disabled, extracts claims only from the verified signed node, and blocks assertion replay (`SEC-06`, `SEC-01`).
+- [ ] Every DAL query enforces `user_id`/`tenant_id` (BOLA), every privileged action enforces role/policy checks (BFLA), DTOs strip/forbid unknown fields (BOPLA), and pooled multi-tenant DB sessions use transaction-local `set_config(..., true)` + fail-closed `current_setting(..., false)` (`SEC-03`, `SEC-04`, `SEC-13`, `SEC-34`).
+- [ ] Session cookies use `__Host-`, `HttpOnly`, `Secure`, `SameSite`, rotate on login/privesc, and revoke on password/MFA change; secret comparisons are constant-time and at-rest encryption uses AEAD with unique nonces (`SEC-07`, `SEC-21`, `SEC-26`).
+- [ ] Auth/OTP/invite endpoints enforce uniform errors, per-IP + per-account rate/bombing limits, `POST`-only magic-link consumption, canonical Unicode identifier normalization, pinned `APP_BASE_URL`, and exact trusted-proxy CIDRs (`SEC-14`, `SEC-15`, `SEC-27`).
