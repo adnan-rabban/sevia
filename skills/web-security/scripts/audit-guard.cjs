@@ -1,5 +1,5 @@
 /**
- * audit-guard.cjs (sevia v1.0.1)
+ * audit-guard.cjs (sevia v1.0.2)
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
@@ -60,7 +60,7 @@ const ENTRY_POINT_PATTERNS = [
   { type: 'nextjs_use_cache', regex: /['"]use cache['"]/ },
   {
     type: 'http_route_handler',
-    regex: /(?:\bexport\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\b|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"])/,
+    regex: /(?:\bexport\s+(?:(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE)\b|const\s+(?:GET|POST|PUT|PATCH|DELETE)\b\s*[:=])|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"])/,
   },
   {
     type: 'webhook_or_payment',
@@ -92,7 +92,15 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'injection_or_deserialization_sink',
-    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open)\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"])/,
+    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open)\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
+  },
+  {
+    type: 'cors_or_proxy_config',
+    regex: /(?:\bcors\s*\(|\bCORSMiddleware\b|\ballow_credentials\b|\btrustProxies\s*\(|\bALLOWED_HOSTS\b|Access-Control-Allow-Origin)/,
+  },
+  {
+    type: 'crypto_or_rng',
+    regex: /(?:\bhashlib\.(?:md5|sha1)\s*\(|\bcreateHash\s*\(\s*['"](?:md5|sha1)['"]\s*\)|['"]crypto\/(?:md5|sha1)['"]|['"]math\/rand(?:\/v2)?['"])/,
   },
 ];
 
@@ -104,7 +112,7 @@ const REQUIREMENTS_RE = /^requirements.*\.txt$/i;
 const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.go$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php)$)/;
 const RED_FLAGS_NOTE =
-  'Heuristic single-line pattern leads only (test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST.';
+  'Heuristic single-line pattern leads (with bounded multi-line call lookahead on selected rules; test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST.';
 
 const RED_FLAG_RULES = [
   {
@@ -177,6 +185,9 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
     regex: /\bsubprocess\.(?:run|Popen|call|check_output|check_call)\s*\([^)]*\bshell\s*=\s*True\b/,
+    useBlockMatcher: true,
+    multilineTrigger: /\bsubprocess\.(?:run|Popen|call|check_output|check_call)\s*\(/,
+    multilineMatch: (block) => extractCallArguments(block).some((arg) => /^shell\s*=\s*True\b/.test(arg)),
     message: 'Python subprocess invoked with shell=True',
   },
   {
@@ -240,8 +251,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
-    regex: /os\.environ\.get\(\s*['"](?:SECRET_KEY|JWT_SECRET|SESSION_SECRET|API_SECRET)['"]\s*,\s*['"][^'"]{3,}['"]\s*\)/,
-    message: 'Hardcoded fallback secret in os.environ.get()',
+    regex: /\bos\.(?:environ\.get|getenv)\s*\(\s*['"](?:SECRET_KEY|JWT_SECRET|SESSION_SECRET|API_SECRET)['"]\s*,\s*['"][^'"]{3,}['"]\s*\)/,
+    message: 'Hardcoded fallback secret in os.environ.get() / os.getenv()',
   },
   {
     id: 'laravel_unguarded_model',
@@ -297,6 +308,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.py',
     regex: /(?:origin\s*:\s*['"]\*['"][^\n]*credentials\s*:\s*true|credentials\s*:\s*true[^\n]*origin\s*:\s*['"]\*['"]|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][^\n]*allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[^\n]*allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
+    multilineTrigger: /(?:\bcors\s*\(|\badd_middleware\s*\(|\bCORSMiddleware\s*\(|\bcors(?:Opts|Options|Config)\s*[:=]\s*\{)/,
+    multilineRegex: /(?:origin\s*:\s*['"]\*['"][\s\S]*credentials\s*:\s*true|credentials\s*:\s*true[\s\S]*origin\s*:\s*['"]\*['"]|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][\s\S]*allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[\s\S]*allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
     message: 'Wildcard CORS origin combined with credentials=true',
   },
   {
@@ -398,12 +411,12 @@ const RED_FLAG_RULES = [
   },
   {
     id: 'iframe_sandbox_scripts_same_origin',
-    rule: 'WEB-01',
+    rule: 'WEB-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) =>
       JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte' || ext === '.html' || ext === '.php' || ext === '.twig',
     regex: /\bsandbox\s*=\s*['"][^'"]*(?:allow-scripts[^'"]*allow-same-origin|allow-same-origin[^'"]*allow-scripts)[^'"]*['"]/i,
-    message: 'iframe combines allow-scripts and allow-same-origin (breaks sandbox isolation on same-origin content)',
+    message: 'iframe combines allow-scripts and allow-same-origin (breaks sandbox isolation on same-origin content; falsify in Pass 2 if src is strictly cross-origin)',
   },
   {
     id: 'js_postmessage_wildcard',
@@ -411,6 +424,12 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte',
     regex: /\bpostMessage\s*\([^\n;]+,\s*['"]\*['"]\s*(?:,[^\n)]*)?\)/,
+    useBlockMatcher: true,
+    multilineTrigger: /\bpostMessage\s*\(/,
+    multilineMatch: (block) => {
+      const targetOriginArg = extractCallArgument(block, 1);
+      return targetOriginArg === "'*'" || targetOriginArg === '"*"';
+    },
     message: 'postMessage() uses wildcard "*" targetOrigin (specify an exact origin)',
   },
   {
@@ -446,16 +465,268 @@ function isCommentLine(lineText, ext, base = '') {
     return trimmed.startsWith('#');
   }
   if (ext === '.sql') {
-    return trimmed.startsWith('--') || trimmed.startsWith('/*');
+    if (trimmed.startsWith('--')) return true;
+    if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext).trim();
+    return false;
   }
   if (ext === '.php') {
     if (trimmed.startsWith('#[')) return false; // PHP 8 attribute
-    return trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('/*') || /^\*(?:\s|$)/.test(trimmed);
+    if (trimmed.startsWith('//') || trimmed.startsWith('#') || /^\*(?:\s|$)/.test(trimmed)) return true;
+    if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext).trim();
+    return false;
   }
   if (ext === '.vue' || ext === '.svelte' || ext === '.twig' || ext === '.html') {
-    return trimmed.startsWith('<!--') || trimmed.startsWith('{#');
+    if (trimmed.startsWith('<!--')) {
+      const end = trimmed.indexOf('-->');
+      return end < 0 || !trimmed.slice(end + 3).trim();
+    }
+    if (trimmed.startsWith('{#')) {
+      const end = trimmed.indexOf('#}');
+      return end < 0 || !trimmed.slice(end + 2).trim();
+    }
+    if ((ext === '.vue' || ext === '.svelte') && trimmed.startsWith('/*')) {
+      return !stripInlineComment(trimmed, ext).trim();
+    }
+    if ((ext === '.vue' || ext === '.svelte') && (trimmed.startsWith('//') || /^\*(?:\s|$)/.test(trimmed))) {
+      return true;
+    }
+    return false;
   }
-  return trimmed.startsWith('//') || trimmed.startsWith('/*') || /^\*(?:\s|$)/.test(trimmed);
+  if (trimmed.startsWith('//') || /^\*(?:\s|$)/.test(trimmed)) return true;
+  if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext).trim();
+  return false;
+}
+
+const C_STYLE_COMMENT_EXTS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.vue',
+  '.svelte',
+  '.go',
+  '.rs',
+  '.java',
+  '.php',
+  '.c',
+  '.cpp',
+  '.cs',
+  '.rules',
+]);
+
+function stripInlineComment(lineText, ext) {
+  if (ext === '.py') {
+    let quote = null;
+    let escaped = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '#') return lineText.slice(0, i);
+    }
+    return lineText;
+  }
+
+  if (ext === '.sql') {
+    const out = [];
+    let quote = null;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (quote) {
+        out.push(ch);
+        if (ch === quote) {
+          if (lineText[i + 1] === quote) {
+            out.push(quote);
+            i++;
+          } else {
+            quote = null;
+          }
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === '-' && lineText[i + 1] === '-') break;
+      if (ch === '/' && lineText[i + 1] === '*') {
+        const end = lineText.indexOf('*/', i + 2);
+        if (end < 0) break;
+        out.push(' ');
+        i = end + 1;
+        continue;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  }
+
+  if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
+
+  const out = [];
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < lineText.length; i++) {
+    const ch = lineText[i];
+    if (quote) {
+      out.push(ch);
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out.push(ch);
+      continue;
+    }
+    if (ch === '/' && lineText[i + 1] === '/') break;
+    if (ch === '/' && lineText[i + 1] === '*') {
+      const end = lineText.indexOf('*/', i + 2);
+      if (end < 0) break;
+      out.push(' ');
+      i = end + 1;
+      continue;
+    }
+    if (ext === '.php' && ch === '#' && lineText[i + 1] !== '[') break;
+    out.push(ch);
+  }
+  return out.join('');
+}
+
+function extractBoundedBlock(lines, idx, triggerMatch, ext, base, maxLines = 12, maxChars = 768) {
+  const openChar = triggerMatch[0].endsWith('{') ? '{' : '(';
+  const closeChar = openChar === '{' ? '}' : ')';
+  const startCol = triggerMatch.index + triggerMatch[0].length - 1;
+  const out = [];
+  let len = 0;
+  let depth = 0;
+  let started = false;
+  let quote = null;
+  let escaped = false;
+
+  const limit = Math.min(lines.length, idx + maxLines);
+  for (let look = idx; look < limit && len < maxChars; look++) {
+    if (look > idx && isCommentLine(lines[look], ext, base)) continue;
+    const clean = stripInlineComment(lines[look], ext);
+    const colStart = look === idx ? startCol : 0;
+    for (let i = colStart; i < clean.length && len < maxChars; i++) {
+      const ch = clean[i];
+      out.push(ch);
+      len++;
+      if (quote) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch === openChar) {
+        depth++;
+        started = true;
+      } else if (ch === closeChar && started) {
+        depth--;
+        if (depth === 0) return out.join('');
+      }
+    }
+    if (len < maxChars) {
+      out.push('\n');
+      len++;
+    }
+  }
+  return out.join('');
+}
+
+function extractCallArguments(block) {
+  if (!block || block[0] !== '(') return [];
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  let start = 1;
+  for (let i = 1; i < block.length; i++) {
+    const ch = block[i];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '{' || ch === '[') {
+      depth++;
+    } else if (ch === ')' || ch === '}' || ch === ']') {
+      if (depth === 0 && ch === ')') {
+        const arg = block.slice(start, i).trim();
+        if (arg || args.length > 0) args.push(arg);
+        return args;
+      }
+      if (depth > 0) depth--;
+    } else if (ch === ',' && depth === 0) {
+      args.push(block.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = block.slice(start).trim();
+  if (tail) args.push(tail);
+  return args;
+}
+
+function extractCallArgument(block, argIndex) {
+  const args = extractCallArguments(block);
+  return argIndex >= 0 && argIndex < args.length ? args[argIndex] : null;
+}
+
+function matchesMultilineTrigger(rf, lines, idx, cleanLine, ext, base) {
+  const flags = rf.multilineTrigger.flags.includes('g') ? rf.multilineTrigger.flags : `${rf.multilineTrigger.flags}g`;
+  const triggerRe = new RegExp(rf.multilineTrigger.source, flags);
+  let triggerMatch;
+  while ((triggerMatch = triggerRe.exec(cleanLine)) !== null) {
+    const block = extractBoundedBlock(lines, idx, triggerMatch, ext, base);
+    if (typeof rf.multilineMatch === 'function') {
+      if (rf.multilineMatch(block)) return true;
+    } else if (rf.multilineRegex && rf.multilineRegex.test(block)) {
+      return true;
+    }
+    if (triggerMatch[0].length === 0) triggerRe.lastIndex++;
+  }
+  return false;
+}
+
+function matchesRedFlagRule(rf, lines, idx, ext, base) {
+  const cleanLine = stripInlineComment(lines[idx], ext);
+  if (!cleanLine.trim()) return false;
+  if (rf.useBlockMatcher && rf.multilineTrigger) {
+    return matchesMultilineTrigger(rf, lines, idx, cleanLine, ext, base);
+  }
+  if (rf.regex.test(cleanLine)) return true;
+  if (!rf.multilineTrigger) return false;
+  return matchesMultilineTrigger(rf, lines, idx, cleanLine, ext, base);
 }
 
 function isTestOrFixturePath(posixRel, base) {
@@ -614,6 +885,56 @@ function isManifestOrInfra(base, posixRelPath) {
   return false;
 }
 
+const HIGH_PRIORITY_ENTRY_CATEGORIES = new Set([
+  'infra_or_manifest',
+  'ci_workflow',
+  'http_route_handler',
+  'nextjs_server_action',
+  'webhook_or_payment',
+  'auth_or_session',
+  'cors_or_proxy_config',
+  'injection_or_deserialization_sink',
+  'firebase_rules',
+  'ai_or_mcp_tool',
+]);
+
+function getEntryPriority(ep) {
+  if (ep.file.endsWith('.sql')) {
+    return ep.categories.includes('infra_or_manifest') ? 0 : 2;
+  }
+  if (ep.categories.some((c) => HIGH_PRIORITY_ENTRY_CATEGORIES.has(c))) return 0;
+  if (ep.categories.every((c) => c === 'database_migration_or_rls')) return 2;
+  return 1;
+}
+
+function selectPrioritizedEntries(entryPoints, maxEntries) {
+  const buckets = [new Map(), new Map(), new Map()];
+  for (const ep of entryPoints) {
+    const bucket = buckets[getEntryPriority(ep)];
+    if (!bucket.has(ep.file)) bucket.set(ep.file, []);
+    bucket.get(ep.file).push(ep);
+  }
+  const selected = [];
+  for (const byFile of buckets) {
+    if (selected.length >= maxEntries) break;
+    const queues = [...byFile.values()];
+    let cursor = 0;
+    let progressed = true;
+    while (selected.length < maxEntries && progressed) {
+      progressed = false;
+      for (const q of queues) {
+        if (cursor < q.length) {
+          selected.push(q[cursor]);
+          progressed = true;
+          if (selected.length >= maxEntries) break;
+        }
+      }
+      cursor++;
+    }
+  }
+  return selected;
+}
+
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
@@ -631,16 +952,17 @@ function buildInventory(targetDir = '.', options = {}) {
     const base = path.basename(filePath);
     const relPath = path.relative(resolvedRoot, filePath);
     const posixRel = toPosixPath(relPath);
+    const isTestFile = !includeTests && isTestOrFixturePath(posixRel, base);
 
-    if (isManifestOrInfra(base, posixRel)) {
+    if (isManifestOrInfra(base, posixRel) && !isTestFile) {
       const cat = GITHUB_WORKFLOW_RE.test(posixRel) ? 'ci_workflow' : 'infra_or_manifest';
       entryPoints.push({ file: posixRel, line: 1, categories: [cat] });
     }
 
-    const scanCode = CODE_EXTS.has(ext);
+    const scanCode = CODE_EXTS.has(ext) && !isTestFile;
     let applicableRedFlags = [];
     if (isRedFlagCandidateFile(ext, base, posixRel)) {
-      if (!includeTests && isTestOrFixturePath(posixRel, base)) {
+      if (isTestFile) {
         skippedTestFiles++;
       } else {
         applicableRedFlags = RED_FLAG_RULES.filter((r) => r.matchFile(ext, base, posixRel));
@@ -654,7 +976,8 @@ function buildInventory(targetDir = '.', options = {}) {
 
     const lines = content.split(/\r?\n/);
     lines.forEach((lineText, idx) => {
-      if (scanCode) {
+      const commentLine = isCommentLine(lineText, ext, base);
+      if (scanCode && !commentLine) {
         const matched = [];
         for (const pat of ENTRY_POINT_PATTERNS) {
           if (pat.regex.test(lineText)) {
@@ -670,9 +993,9 @@ function buildInventory(targetDir = '.', options = {}) {
         }
       }
 
-      if (applicableRedFlags.length > 0 && !isCommentLine(lineText, ext, base)) {
+      if (applicableRedFlags.length > 0 && !commentLine) {
         for (const rf of applicableRedFlags) {
-          if (rf.regex.test(lineText)) {
+          if (matchesRedFlagRule(rf, lines, idx, ext, base)) {
             redFlags.push({
               id: rf.id,
               rule: rf.rule,
@@ -700,7 +1023,7 @@ function buildInventory(targetDir = '.', options = {}) {
   }
 
   const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
-  const returned = truncated ? entryPoints.slice(0, maxEntries) : entryPoints;
+  const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
   const returnedRedFlags = redFlagsTruncated ? redFlags.slice(0, maxRedFlags) : redFlags;
 
@@ -1004,12 +1327,12 @@ function runSelfTest() {
     const fixtures = {
       '.github/workflows/deploy.yml': 'on: pull_request_target\njobs: {}\n',
       'apps/web/next.config.mjs': 'export default { images: { dangerouslyAllowSVG: true } };\n',
-      'apps/nest/users.controller.ts': '@Controller("users")\n@Post()\nasync create() { return prisma.$queryRawUnsafe(q); }\n',
-      'apps/go/main.go': 'import "text/template"\nr.POST("/orders", handler)\n_, _ = jwt.ParseWithClaims(tok, claims, keyFn)\n_ = &tls.Config{InsecureSkipVerify: true}\n_ = exec.Command("sh", "-c", cmd)\n_ = db.Raw(q)\n',
+      'apps/nest/users.controller.ts': '@Controller("users")\n@Post()\nasync create() {\n  const h = crypto.createHash("sha1");\n  await pool.query("SELECT 1");\n  return prisma.$queryRawUnsafe(q);\n}\n',
+      'apps/go/main.go': 'import ("text/template"; "math/rand")\nr.POST("/orders", handler)\n_, _ = jwt.ParseWithClaims(tok, claims, keyFn)\n_ = &tls.Config{InsecureSkipVerify: true}\n_ = exec.Command("sh", "-c", cmd)\n_ = db.Raw(q)\n_ = db.QueryRowContext(ctx, "SELECT 1")\n',
       'apps/gochi/main.go': 'r := chi.NewRouter()\nr.Get("/orders/{id}", getOrder)\nr.Post("/orders", createOrder)\n',
       'apps/java/UserController.java': '@RestController\npublic class UserController {\n  @GetMapping("/users/{id}") @PreAuthorize("hasRole(\'USER\')") public User get() { new SpelExpressionParser(); new RestTemplate(); return null; }\n}\n',
       'apps/rust/main.rs': '#[get("/orders/{id}")]\nasync fn get_order() { let _ = reqwest::get("https://x"); let _ = sqlx::raw_sql("SELECT 1"); }\nfn app() { Router::new().route("/pay", post(pay)); }\n',
-      'apps/api/main.py': '@app.post("/pay")\ndef pay():\n    yaml.load("raw")\n    torch.load("m.pt")\n    httpx.get("https://x", verify=False)\n',
+      'apps/api/main.py': 'import hashlib, os\nJWT_KEY = os.getenv("JWT_SECRET", "dev-fallback")\nSAFE_KEY = os.getenv("API_SECRET")\n@app.post("/pay")\ndef pay(cursor):\n    cursor.execute("SELECT 1")\n    hashlib.md5(b"x")\n    yaml.load("raw")\n    torch.load("m.pt")\n    httpx.get("https://x", verify=False)\n',
       'apps/php/routes.php': 'Route::post("/charge", fn() => unserialize($x));\n#[Route("/posts/{id}")]\n#[IsGranted("edit", "post")]\nHttp::withoutVerifying()->get($url);\n',
       'apps/php/view.twig': '<div>{{ bio | raw }}</div>\n',
       'apps/svelte/Page.svelte': '<div>{@html userHtml}</div>\n',
@@ -1036,11 +1359,16 @@ function runSelfTest() {
   assert(inv.detected_stacks.includes('github_actions'), 'detects github_actions at root');
   assert(hasEntry('.github/workflows/deploy.yml', 'ci_workflow'), 'inventories root .github/workflows/*.yml');
   assert(hasEntry('apps/nest/users.controller.ts', 'http_route_handler'), 'inventories NestJS @Controller/@Post');
-  assert(hasEntry('apps/nest/users.controller.ts', 'injection_or_deserialization_sink'), 'inventories prisma.$queryRawUnsafe');
+  const hasEntryAt = (file, line, cat) => inv.entry_points.some((e) => e.file === file && e.line === line && e.categories.includes(cat));
+  assert(hasEntryAt('apps/nest/users.controller.ts', 5, 'injection_or_deserialization_sink'), 'inventories pool.query SQL sink');
+  assert(hasEntryAt('apps/nest/users.controller.ts', 6, 'injection_or_deserialization_sink'), 'inventories prisma.$queryRawUnsafe');
+  assert(hasEntryAt('apps/nest/users.controller.ts', 4, 'crypto_or_rng'), 'inventories Node crypto.createHash(sha1)');
   assert(hasEntry('apps/go/main.go', 'http_route_handler'), 'inventories Go Gin/Echo r.POST("/orders")');
   assert(hasEntry('apps/go/main.go', 'auth_or_session'), 'inventories Go jwt.ParseWithClaims auth boundary');
   assert(hasEntry('apps/go/main.go', 'file_upload_or_ssrf'), 'inventories Go InsecureSkipVerify TLS/SSRF sink');
-  assert(hasEntry('apps/go/main.go', 'injection_or_deserialization_sink'), 'inventories Go text/template, exec.Command, and db.Raw sinks');
+  assert(hasEntryAt('apps/go/main.go', 6, 'injection_or_deserialization_sink'), 'inventories Go db.Raw sink');
+  assert(hasEntryAt('apps/go/main.go', 7, 'injection_or_deserialization_sink'), 'inventories Go db.QueryRowContext sink');
+  assert(hasEntryAt('apps/go/main.go', 1, 'crypto_or_rng'), 'inventories Go math/rand import');
   assert(hasEntry('apps/gochi/main.go', 'http_route_handler'), 'inventories Go chi r.Get/r.Post');
   assert(hasEntry('apps/java/UserController.java', 'http_route_handler'), 'inventories Java Spring @RestController/@GetMapping');
   assert(hasEntry('apps/java/UserController.java', 'auth_or_session'), 'inventories Java Spring @PreAuthorize');
@@ -1049,7 +1377,9 @@ function runSelfTest() {
   assert(hasEntry('apps/rust/main.rs', 'http_route_handler'), 'inventories Rust actix #[get] and axum .route()');
   assert(hasEntry('apps/rust/main.rs', 'file_upload_or_ssrf'), 'inventories Rust reqwest:: SSRF sink');
   assert(hasEntry('apps/rust/main.rs', 'injection_or_deserialization_sink'), 'inventories Rust sqlx::raw_sql sink');
-  assert(hasEntry('apps/api/main.py', 'injection_or_deserialization_sink'), 'inventories yaml.load("raw") and torch.load()');
+  assert(hasEntryAt('apps/api/main.py', 6, 'injection_or_deserialization_sink'), 'inventories Python cursor.execute SQL sink');
+  assert(hasEntryAt('apps/api/main.py', 8, 'injection_or_deserialization_sink'), 'inventories Python yaml.load("raw") sink');
+  assert(hasEntryAt('apps/api/main.py', 7, 'crypto_or_rng'), 'inventories Python hashlib.md5');
   assert(hasEntry('apps/api/main.py', 'file_upload_or_ssrf'), 'inventories Python httpx.get / verify=False sink');
   assert(hasEntry('apps/php/routes.php', 'injection_or_deserialization_sink'), 'inventories PHP unserialize($x)');
   assert(hasEntry('apps/php/routes.php', 'http_route_handler'), 'inventories Laravel Route::post and Symfony #[Route]');
@@ -1064,6 +1394,10 @@ function runSelfTest() {
   assert(hasRedFlag('apps/web/next.config.mjs', 'nextjs_dangerously_allow_svg'), 'flags dangerouslyAllowSVG in next.config.mjs');
   assert(hasRedFlag('apps/go/main.go', 'tls_go_insecure_skip_verify'), 'flags Go InsecureSkipVerify red flag');
   assert(hasRedFlag('apps/api/main.py', 'tls_python_verify_false'), 'flags Python verify=False red flag');
+  assert(
+    inv.red_flags.filter((rf) => rf.file === 'apps/api/main.py' && rf.id === 'py_fallback_secret').length === 1,
+    'flags os.getenv() fallback secret literal and ignores os.getenv() without default'
+  );
   assert(hasRedFlag('apps/php/routes.php', 'tls_php_verify_disabled'), 'flags Laravel Http::withoutVerifying red flag');
   assert(hasRedFlag('firestore.rules', 'firebase_open_rules'), 'flags open Firestore allow read, write: if true');
   assert(hasRedFlag('.github/workflows/deploy.yml', 'gha_pull_request_target'), 'flags GitHub Actions pull_request_target');
@@ -1085,6 +1419,167 @@ function runSelfTest() {
       invWithTests.red_flags.some((rf) => rf.file === 'apps/go/client_test.go' && rf.id === 'tls_go_insecure_skip_verify'),
     'scans test/fixture files when includeTests is enabled'
   );
+
+  // Multi-line lookahead and CORS/postMessage entry-point coverage
+  const tmpMulti = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-guard-multiline-'));
+  try {
+    const multiFixtures = {
+      'apps/multiline/worker.py': [
+        'import subprocess',
+        'from fastapi.middleware.cors import CORSMiddleware',
+        'def run_job(arg: str):',
+        '    return subprocess.run(',
+        '        build_cmd(arg),',
+        '        shell=True,',
+        '        check=False,',
+        '    )',
+        'def safe_job(arg: str):',
+        '    subprocess.run(',
+        "        ['ls', '--', arg],",
+        '        # shell=True',
+        '        shell=False,',
+        '    )',
+        '    subprocess.run(["echo", "shell=True"], shell=False)',
+        '    subprocess.run(',
+        '        ["echo", "shell=True"],',
+        '        shell=False,',
+        '    )',
+        '    other = dict(shell=True)',
+        'def run_long_job(arg: str):',
+        '    return subprocess.run(',
+        '        build_cmd(arg),',
+        '        env={"A": "1"},',
+        '        cwd="/tmp",',
+        '        timeout=5,',
+        '        capture_output=True,',
+        '        text=True,',
+        '        shell=True,',
+        '    )',
+        'app.add_middleware(',
+        '    CORSMiddleware,',
+        "    allow_origins=['*'],",
+        '    allow_credentials=True,',
+        ')',
+      ].join('\n'),
+      'apps/multiline/server.ts': [
+        "import cors from 'cors';",
+        'export const corsOptions = cors({',
+        "  origin: '*',",
+        '  credentials: true,',
+        '});',
+        'export function sendRisky(win: Window) {',
+        '  win.postMessage(',
+        '    { ok: true }, /* target */',
+        "    /* safe */ '*',",
+        '  );',
+        '}',
+        'export function sendSafe(win: Window) {',
+        '  win.postMessage(',
+        "    ['a', '*'],",
+        "    'https://app.example.com',",
+        '  );',
+        "  win.postMessage({ ok: true }, 'https://app.example.com') && logEvent('a', '*');",
+        "  win.postMessage({ ok: true }, 'https://app.example.com'); // postMessage(x, '*')",
+        '}',
+        'export const safeCors = cors({',
+        "  origin: '*', /* credentials: true */",
+        '  credentials: false,',
+        '}); // credentials: true',
+        'const unrelated = { credentials: true };',
+        "export const safeThenRisky = cors({ origin: 'https://safe.example.com' }); export const riskySecond = cors({",
+        "  origin: '*',",
+        "  methods: ['GET'],",
+        "  allowedHeaders: ['Content-Type'],",
+        "  exposedHeaders: ['X-Req'],",
+        '  maxAge: 600,',
+        '  optionsSuccessStatus: 204,',
+        '  credentials: true,',
+        '});',
+      ].join('\n'),
+    };
+    for (const [rel, content] of Object.entries(multiFixtures)) {
+      const full = path.join(tmpMulti, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+    }
+    const multiInv = buildInventory(tmpMulti, { maxEntries: 0, maxRedFlags: 0 });
+    const hasMultiEntry = (file, cat) => multiInv.entry_points.some((e) => e.file === file && e.categories.includes(cat));
+    const hasMultiFlagAt = (file, line, id) =>
+      multiInv.red_flags.some((rf) => rf.file === file && rf.line === line && rf.id === id);
+    const countMultiFlags = (file, id) =>
+      multiInv.red_flags.filter((rf) => rf.file === file && rf.id === id).length;
+
+    assert(hasMultiEntry('apps/multiline/server.ts', 'cors_or_proxy_config'), 'inventories cors() entry point in TS');
+    assert(hasMultiEntry('apps/multiline/worker.py', 'cors_or_proxy_config'), 'inventories CORSMiddleware entry point in Python');
+    assert(hasMultiEntry('apps/multiline/server.ts', 'injection_or_deserialization_sink'), 'inventories postMessage() entry point');
+    assert(hasMultiFlagAt('apps/multiline/worker.py', 4, 'py_subprocess_shell_true'), 'flags multi-line Python subprocess.run shell=True');
+    assert(hasMultiFlagAt('apps/multiline/worker.py', 22, 'py_subprocess_shell_true'), 'flags 9-line Python subprocess.run shell=True within bounded lookahead');
+    assert(
+      countMultiFlags('apps/multiline/worker.py', 'py_subprocess_shell_true') === 2,
+      'skips safe subprocess with commented shell=True, "shell=True" string literals, and adjacent dict'
+    );
+    assert(hasMultiFlagAt('apps/multiline/worker.py', 31, 'cors_wildcard_with_credentials'), 'flags multi-line Python CORSMiddleware wildcard with credentials');
+    assert(countMultiFlags('apps/multiline/worker.py', 'cors_wildcard_with_credentials') === 1, 'flags exactly 1 Python multi-line CORS finding');
+    assert(hasMultiFlagAt('apps/multiline/server.ts', 2, 'cors_wildcard_with_credentials'), 'flags multi-line Express cors() wildcard with credentials');
+    assert(hasMultiFlagAt('apps/multiline/server.ts', 25, 'cors_wildcard_with_credentials'), 'flags second cors() trigger on line and 9-line cors block');
+    assert(
+      countMultiFlags('apps/multiline/server.ts', 'cors_wildcard_with_credentials') === 2,
+      'ignores inline /* credentials: true */, trailing // comments, and separate cors statements'
+    );
+    assert(hasMultiFlagAt('apps/multiline/server.ts', 7, 'js_postmessage_wildcard'), 'flags multi-line postMessage(..., /* comment */ "*")');
+    assert(
+      countMultiFlags('apps/multiline/server.ts', 'js_postmessage_wildcard') === 1,
+      'ignores safe postMessage with array "*", && logEvent(..., "*"), and trailing // comments'
+    );
+  } finally {
+    fs.rmSync(tmpMulti, { recursive: true, force: true });
+  }
+
+  // Comment/test filtering, const Next.js routes, prioritized truncation, and WEB-05 iframe mapping
+  const tmpPriority = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-guard-priority-'));
+  try {
+    const sqlLines = Array.from({ length: 12 }, (_, idx) => `CREATE TABLE t_${idx} (id int); SELECT * FROM t_${idx} FOR UPDATE;`).join('\n');
+    const priorityFixtures = {
+      '000_migrations/001_init.sql': sqlLines + '\n',
+      'tests/route.test.ts': 'export const GET = () => fetch("https://example.com");\n',
+      'z_app/comments.ts': '// OpenAI McpServer Anthropic\nexport const GET_USER = 1;\n',
+      'z_app/api/orders/route.ts': [
+        'export const GET = withAuth(handler);',
+        'export const POST: RouteHandler = withRateLimit(createOrder);',
+        'export function DELETE() { return new Response(null); }',
+      ].join('\n'),
+      'z_app/lib/auth.ts': 'export function check(req) { return getSession(req); }\n',
+      'z_app/ui/Embed.tsx': 'export const E = () => <iframe sandbox="allow-scripts allow-same-origin" src="/preview" />;\n',
+    };
+    for (const [rel, content] of Object.entries(priorityFixtures)) {
+      const full = path.join(tmpPriority, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+    }
+    const fullPriority = buildInventory(tmpPriority, { maxEntries: 0, maxRedFlags: 0 });
+    const fullPriorityWithTests = buildInventory(tmpPriority, { maxEntries: 0, maxRedFlags: 0, includeTests: true });
+    const cappedPriority = buildInventory(tmpPriority, { maxEntries: 3, maxRedFlags: 0 });
+
+    assert(!fullPriority.entry_points.some((e) => e.file === 'z_app/comments.ts'), 'skips comment-only entry_points and non-route GET_USER const');
+    assert(!fullPriority.entry_points.some((e) => e.file === 'tests/route.test.ts'), 'skips test files from entry_points by default');
+    assert(fullPriorityWithTests.entry_points.some((e) => e.file === 'tests/route.test.ts'), 'includes test files in entry_points when includeTests=true');
+    assert(
+      fullPriority.entry_points.filter((e) => e.file === 'z_app/api/orders/route.ts' && e.categories.includes('http_route_handler')).length === 3,
+      'inventories export const GET, typed export const POST, and sync export function DELETE Next.js routes'
+    );
+    assert(
+      cappedPriority.truncated === true &&
+        cappedPriority.returned_entry_points === 3 &&
+        cappedPriority.entry_points.some((e) => e.file === 'z_app/api/orders/route.ts') &&
+        cappedPriority.entry_points.some((e) => e.file === 'z_app/lib/auth.ts') &&
+        !cappedPriority.entry_points.some((e) => e.file.endsWith('.sql')),
+      'prioritizes app routes/auth over historical .sql migrations when truncating maxEntries'
+    );
+    const iframeFlag = fullPriority.red_flags.find((rf) => rf.id === 'iframe_sandbox_scripts_same_origin');
+    assert(iframeFlag && iframeFlag.rule === 'WEB-05', 'maps iframe_sandbox_scripts_same_origin to WEB-05 (aligned with SKILL.md)');
+  } finally {
+    fs.rmSync(tmpPriority, { recursive: true, force: true });
+  }
 
   // Truncation cap test + MOB/DSK + --root file:line verification
   const tmpCap = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-guard-cap-'));
@@ -1277,4 +1772,12 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildInventory, scanRedFlags, validateFindings, isValidSecRule, isTestOrFixturePath, RED_FLAG_RULES };
+module.exports = {
+  buildInventory,
+  scanRedFlags,
+  validateFindings,
+  isValidSecRule,
+  isTestOrFixturePath,
+  ENTRY_POINT_PATTERNS,
+  RED_FLAG_RULES,
+};

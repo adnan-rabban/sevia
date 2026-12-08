@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Multi-platform security benchmark for audit-guard.cjs (web), mobile-guard.cjs
+ * Per-rule contract benchmark for audit-guard.cjs (web), mobile-guard.cjs
  * (mobile), and desktop-guard.cjs (desktop). Verifies 100% recall across all
- * 67 deterministic red_flag rules and 0% false positives on hardened fixtures.
+ * 69 deterministic red_flag rules and 0% false positives on hardened fixtures.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -126,12 +126,23 @@ const HARDENED_CORPUS = {
     "const secret = process.env.JWT_SECRET;",
     "if (!secret) throw new Error('JWT_SECRET missing');",
     "const corsOpts = { origin: 'https://app.example.com', credentials: true };",
+    "const safeMultiCors = cors({",
+    "  origin: '*', /* credentials: true */",
+    "  // credentials: true",
+    "  credentials: false,",
+    "}); // credentials: true",
     "const verified = jwt.verify(token, key, { algorithms: ['RS256'] });",
     "export async function run(id: string) { return prisma.$queryRaw`SELECT id FROM orders WHERE id = ${id}`; }",
   ].join("\n"),
   "src/web/Profile.tsx": [
     "export function Profile({ bio }: { bio: string }) {",
     "  window.parent.postMessage({ theme: 'dark', id: 1 }, 'https://app.example.com'); logEvent('ok', '*');",
+    "  window.parent.postMessage({ theme: 'dark', id: 1 }, 'https://app.example.com') && logEvent('ok', '*');",
+    "  window.parent.postMessage({ theme: 'dark', id: 1 }, 'https://app.example.com'); // postMessage(x, '*')",
+    "  window.parent.postMessage(",
+    "    ['a', '*'],",
+    "    'https://app.example.com',",
+    "  );",
     '  return <div><div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(bio) }} /><iframe sandbox="allow-scripts" src="https://usercontent.example.net/preview" /></div>;',
     "}",
   ].join("\n"),
@@ -142,11 +153,19 @@ const HARDENED_CORPUS = {
     "DEBUG = False",
     "ALLOWED_HOSTS = ['api.example.com']",
     "SECRET = os.environ['SECRET_KEY']",
+    "JWT_KEY = os.getenv('JWT_SECRET')",
+    "EMPTY_OPT = os.getenv('API_SECRET', '')",
     "def handle(raw, path, url, archive, token, key):",
     "    yaml.safe_load(raw)",
     "    yaml.load(raw, Loader=yaml.SafeLoader)",
     "    torch.load('model.pt', map_location='cpu', weights_only=True)",
     "    subprocess.run(['exiftool', '--', path], shell=False, check=True)",
+    "    subprocess.run(['echo', 'shell=True'], shell=False, check=True)",
+    "    subprocess.run(",
+    "        ['echo', 'shell=True', '--', path],",
+    "        # shell=True",
+    "        shell=False,",
+    "    )",
     "    httpx.get(url, verify=True, follow_redirects=False, timeout=10.0)",
     "    tarfile.open(archive).extractall('/tmp/out', filter='data')",
     "    jwt.decode(token, key, algorithms=['RS256'])",
