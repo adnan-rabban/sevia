@@ -1,0 +1,422 @@
+{
+  "schema_version": 1,
+  "corpus_name": "sevia-multi-stack-corpus-v1",
+  "license": "MIT",
+  "provenance": "Balanced multi-stack evaluation corpus (20 vulnerable cases and 20 safe counterparts across Node, Python, and Go).",
+  "cases": [
+    {
+      "id": "node-tls-reject-false",
+      "stack": "node",
+      "file": "node/tls_vuln.js",
+      "line": 6,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tls_reject_unauthorized_false",
+      "notes": "Disables TLS certificate verification on Node https.Agent"
+    },
+    {
+      "id": "node-fallback-secret",
+      "stack": "node",
+      "file": "node/secret_fallback_vuln.js",
+      "line": 4,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "js_fallback_secret",
+      "notes": "Hardcoded fallback JWT secret via || operator"
+    },
+    {
+      "id": "node-sqli-template",
+      "stack": "node",
+      "file": "node/sqli_vuln.js",
+      "line": 5,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Template literal SQL interpolation passed to pool.query()"
+    },
+    {
+      "id": "node-jwt-decode-unverified",
+      "stack": "node",
+      "file": "node/jwt_decode_vuln.js",
+      "line": 8,
+      "rule": "SEC-06",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "auth_or_session",
+      "notes": "jsonwebtoken jwt.decode() called without jwt.verify() in file"
+    },
+    {
+      "id": "node-ssrf-fetch",
+      "stack": "node",
+      "file": "node/ssrf_vuln.js",
+      "line": 5,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "file_upload_or_ssrf",
+      "notes": "Unvalidated request query URL passed as first argument to fetch()"
+    },
+    {
+      "id": "node-weak-rng-token",
+      "stack": "node",
+      "file": "node/weak_rng_vuln.js",
+      "line": 5,
+      "rule": "SEC-28",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "Non-cryptographic Math.random() used to generate password reset token"
+    },
+    {
+      "id": "node-bola-order",
+      "stack": "node",
+      "file": "node/bola_vuln.js",
+      "line": 5,
+      "rule": "SEC-03",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "BOLA: fetches order by req.params.id without owner or tenant predicate"
+    },
+    {
+      "id": "node-safe-tls",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 8,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Enforces rejectUnauthorized: true"
+    },
+    {
+      "id": "node-safe-secret-env",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 10,
+      "rule": "SEC-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Loads JWT_SECRET from env with fail-closed check (line 9 holds env key name constant decoy)"
+    },
+    {
+      "id": "node-safe-sqli-param",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 14,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Parameterized pool.query() with $1 binding"
+    },
+    {
+      "id": "node-safe-jwt-verify",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 19,
+      "rule": "SEC-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Verifies JWT signature with pinned RS256 algorithm"
+    },
+    {
+      "id": "node-safe-fetch-origin",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 23,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Fixed HTTPS origin; req. appears only inside request options header"
+    },
+    {
+      "id": "node-safe-csprng",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 28,
+      "rule": "SEC-28",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses crypto.randomBytes(32); line 27 also contains RegExp.prototype.exec() decoy"
+    },
+    {
+      "id": "node-safe-bola-scoped",
+      "stack": "node",
+      "file": "node/app_safe.js",
+      "line": 33,
+      "rule": "SEC-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Scopes order lookup by authenticated req.user.id"
+    },
+    {
+      "id": "py-getenv-fallback",
+      "stack": "python",
+      "file": "python/getenv_fallback_vuln.py",
+      "line": 4,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "py_fallback_secret",
+      "notes": "Hardcoded fallback secret via os.getenv() default argument"
+    },
+    {
+      "id": "py-hardcoded-secret",
+      "stack": "python",
+      "file": "python/hardcoded_secret_vuln.py",
+      "line": 2,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "Direct string literal assigned to SECRET_KEY (synthetic non-provider string)"
+    },
+    {
+      "id": "py-pickle-loads",
+      "stack": "python",
+      "file": "python/pickle_vuln.py",
+      "line": 6,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "py_pickle_loads",
+      "notes": "Unsafe pickle.loads() deserialization"
+    },
+    {
+      "id": "py-subprocess-shell",
+      "stack": "python",
+      "file": "python/subprocess_shell_vuln.py",
+      "line": 6,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "py_subprocess_shell_true",
+      "notes": "subprocess.run() invoked with shell=True and interpolated command"
+    },
+    {
+      "id": "py-os-system",
+      "stack": "python",
+      "file": "python/os_system_vuln.py",
+      "line": 6,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "os.system() shell invocation (already surfaced in entry_points, no red_flag yet)"
+    },
+    {
+      "id": "py-sqli-fstring-multiline",
+      "stack": "python",
+      "file": "python/sqli_multiline_vuln.py",
+      "line": 9,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Multi-line SQL f-string constructed on lines 5-8 and executed via cursor.execute()"
+    },
+    {
+      "id": "py-md5-password",
+      "stack": "python",
+      "file": "python/md5_password_vuln.py",
+      "line": 6,
+      "rule": "SEC-05",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "crypto_or_rng",
+      "notes": "Hashes password with unsalted MD5 (surfaced via crypto_or_rng entry point)"
+    },
+    {
+      "id": "py-safe-getenv",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 9,
+      "rule": "SEC-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "os.getenv() without hardcoded fallback literal"
+    },
+    {
+      "id": "py-safe-json-loads",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 13,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Safe JSON deserialization via json.loads()"
+    },
+    {
+      "id": "py-safe-subprocess",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 17,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Argument-array subprocess.run() with -- delimiter and shell=False"
+    },
+    {
+      "id": "py-safe-sqli-param",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 21,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Parameterized cursor.execute() query"
+    },
+    {
+      "id": "py-safe-pyjwt-decode",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 25,
+      "rule": "SEC-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "PyJWT jwt.decode() WITH signature verification and pinned RS256 (PyJWT has no .verify())"
+    },
+    {
+      "id": "py-safe-hibp-sha1",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 30,
+      "rule": "SEC-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Legitimate HIBP k-anonymity 5-char SHA-1 prefix (NIST SP 800-63B)"
+    },
+    {
+      "id": "py-safe-requests-params",
+      "stack": "python",
+      "file": "python/app_safe.py",
+      "line": 34,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Fixed HTTPS origin; request.args appears only in query params dict"
+    },
+    {
+      "id": "go-tls-skip-verify",
+      "stack": "go",
+      "file": "go/tls_vuln.go",
+      "line": 7,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tls_go_insecure_skip_verify",
+      "notes": "Disables TLS verification via tls.Config{InsecureSkipVerify: true}"
+    },
+    {
+      "id": "go-exec-shell",
+      "stack": "go",
+      "file": "go/exec_shell_vuln.go",
+      "line": 7,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "go_exec_shell_invocation",
+      "notes": "Invokes sh -c with untrusted command via exec.Command()"
+    },
+    {
+      "id": "go-sqli-sprintf",
+      "stack": "go",
+      "file": "go/sqli_vuln.go",
+      "line": 10,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "fmt.Sprintf() SQL string passed directly to db.QueryRow()"
+    },
+    {
+      "id": "go-ssrf-http-get",
+      "stack": "go",
+      "file": "go/ssrf_vuln.go",
+      "line": 7,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "file_upload_or_ssrf",
+      "notes": "Request query parameter passed directly to http.Get()"
+    },
+    {
+      "id": "go-weak-rng-otp",
+      "stack": "go",
+      "file": "go/weak_rng_vuln.go",
+      "line": 10,
+      "rule": "SEC-28",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "math/rand.Intn() used for OTP (import flagged at file level via crypto_or_rng)"
+    },
+    {
+      "id": "go-client-price",
+      "stack": "go",
+      "file": "go/client_price_vuln.go",
+      "line": 10,
+      "rule": "SEC-13",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Trusts client-supplied UnitPrice in checkout total calculation"
+    },
+    {
+      "id": "go-safe-tls",
+      "stack": "go",
+      "file": "go/app_safe.go",
+      "line": 22,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Enforces TLS 1.3 without skipping certificate validation"
+    },
+    {
+      "id": "go-safe-exec",
+      "stack": "go",
+      "file": "go/app_safe.go",
+      "line": 26,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "exec.CommandContext() with explicit binary, -- delimiter, and arg slice"
+    },
+    {
+      "id": "go-safe-sqli-param",
+      "stack": "go",
+      "file": "go/app_safe.go",
+      "line": 30,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Parameterized db.QueryRowContext() with $1 placeholder"
+    },
+    {
+      "id": "go-safe-http-origin",
+      "stack": "go",
+      "file": "go/app_safe.go",
+      "line": 34,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Fixed HTTPS origin with url.QueryEscape() query parameter"
+    },
+    {
+      "id": "go-safe-crypto-rand",
+      "stack": "go",
+      "file": "go/app_safe.go",
+      "line": 38,
+      "rule": "SEC-28",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses crypto/rand.Int() for OTP generation"
+    },
+    {
+      "id": "go-safe-server-price",
+      "stack": "go",
+      "file": "go/app_safe.go",
+      "line": 46,
+      "rule": "SEC-13",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Computes total from server-side catalog lookup by SKU"
+    }
+  ]
+}
