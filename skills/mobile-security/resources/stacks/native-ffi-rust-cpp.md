@@ -12,7 +12,7 @@
 - **Why:** Rust's standalone TLS stack ignores OS XML/plist trust rules completely. Disabling cert validation opens MitM interception; `ring` lacks hybrid post-quantum key exchange (`X25519MLKEM768`) and is deprecated in current `rustls`; skipping Android JVM initialization panics on the first TLS handshake (`Expect rustls-platform-verifier to be initialized`) because Android trust verification lives inside ART/JVM (`MOB-03`, `MOB-13`).
 - **Fix:** Use current **`rustls` with `aws-lc-rs`** (audit transitive providers via `cargo tree -i rustls -i ring`) paired with **`rustls-platform-verifier`** (`ClientConfig::with_platform_verifier()` -> `SecTrustEvaluateWithError` on iOS; on Android, depend on `com.rustls_platform_verifier:rustls-platform-verifier-android` via Gradle and call `init_hosted(&mut env)` in `Application.onCreate` before any TLS request) or implement explicit SPKI pinning with backup pins in Rust (`MOB-03`, `MOB-13`):
   ```rust
-  #[no_mangle]
+  #[unsafe(no_mangle)] // Rust Edition 2024 (use #[no_mangle] on Edition 2021)
   pub extern "C" fn Java_com_example_app_NativeLib_initTls(mut env: jni::JNIEnv, _cls: jni::objects::JClass) {
       let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
           rustls_platform_verifier::android::init_hosted(&mut env).ok();
@@ -20,18 +20,22 @@
   }
   ```
 
-### FFI Panic Containment (`catch_unwind`), `unsafe` Unwind Safety & Unbounded Deserialization (`MOB-11`, `MOB-12`)
+### FFI Panic Containment (`catch_unwind`), `unsafe` Unwind Safety & Binary Deserialization (`MOB-11`, `MOB-12`)
 
-- **Tell:** Exposing `pub extern "C"` entry points without `std::panic::catch_unwind`, temporarily breaking pointer/slice invariants inside `unsafe` blocks without a `Drop` guard (or trusting safe caller trait impls for bounds), parsing deeply nested FFI formats without recursion-depth caps, calling `.unwrap()`/`bincode::deserialize(slice)` without a byte cap on data crossing FFI/IPC/network, building `--release` without integer overflow checks, or updating crates without lockfile/cooldown controls.
-- **Why:** Unwinding a panic across `extern "C"` / JNI / Swift FFI aborts the entire mobile app (or triggers UB), and unwinding inside `unsafe` exposes half-initialized state when destructors run. Safe Rust also aborts unrecoverably on stack overflow from unbounded recursion, and its safety relies on a current `rustc` compiler/`std`. Default `bincode::deserialize` has **no allocation limit**, so a crafted length prefix inside an FFI buffer triggers instant gigabyte allocation and OOM termination; release Rust wraps integer overflows silently; and malicious `crates.io` releases execute arbitrary code via `build.rs`/proc-macros during mobile builds (`MOB-11`, `MOB-12`).
-- **Fix:** Wrap custom FFI entry points with `std::panic::catch_unwind` returning typed error codes (or generate safe bindings with `UniFFI` / `flutter_rust_bridge`), guard `unsafe` invariants against unwinding with `Drop` guards and never trust non-`unsafe` trait outputs for memory safety, cap recursion depth and deserialization sizes explicitly (`with_limit(...)`), enable `[profile.release] overflow-checks = true`, keep `rustc` current, configure `[registry] global-min-publish-age` in `.cargo/config.toml` (Rust 1.100+), build with `--locked`, and run `cargo audit` / `cargo deny` directly against RustSec on every release (`MOB-11`, `MOB-12`):
+- **Tell:** Exposing `pub extern "C"` entry points without `std::panic::catch_unwind`, temporarily breaking pointer/slice invariants inside `unsafe` blocks without a `Drop` guard (or trusting safe caller trait impls for bounds), parsing deeply nested FFI formats without recursion-depth caps, calling `.unwrap()`, unmaintained `bincode::deserialize(slice)` (`RUSTSEC-2025-0141`), or unchecked `rkyv::access_unchecked` / `from_bytes_unchecked` on untrusted FFI buffers, building `--release` without integer overflow checks, or updating crates without lockfile/cooldown controls.
+- **Why:** Unwinding a panic across `extern "C"` / JNI / Swift FFI aborts the entire mobile app (or triggers UB), and unwinding inside `unsafe` exposes half-initialized state when destructors run. Safe Rust also aborts unrecoverably on stack overflow from unbounded recursion, and its safety relies on a current `rustc` compiler/`std`. Default `bincode::deserialize` has **no allocation limit** and `bincode` is **permanently unmaintained (`RUSTSEC-2025-0141`)**; calling `rkyv` `*_unchecked` (or unpatched `rkyv` `RUSTSEC-2026-0122`/`0233`/`0234`/`0235`) yields immediate UAF/OOB memory corruption on crafted bytes; release Rust wraps integer overflows silently; and malicious `crates.io` releases execute arbitrary code via `build.rs`/proc-macros during mobile builds (`MOB-11`, `MOB-12`).
+- **Fix:** Wrap custom FFI entry points with `std::panic::catch_unwind` returning typed error codes (or generate safe bindings with `UniFFI` / `flutter_rust_bridge`), adopt Edition 2024 `unsafe extern "C"` / `#[unsafe(no_mangle)]`, guard `unsafe` invariants against unwinding with `Drop` guards and never trust non-`unsafe` trait outputs for memory safety, cap recursion depth and FFI buffer lengths explicitly before deserializing, migrate off `bincode` to bounded `postcard`, `prost`, or patched checked `rkyv::access` / `rkyv::from_bytes` (`bytecheck`), enable `[profile.release] overflow-checks = true`, keep `rustc` current, configure `[registry] global-min-publish-age` in `.cargo/config.toml` (Rust 1.100+), build offline (`cargo fetch --locked` -> `--locked --offline`), and run `cargo audit` / `cargo deny` directly against RustSec on every release (`MOB-11`, `MOB-12`):
   ```rust
-  use bincode::Options;
-  let parsed: Payload = bincode::DefaultOptions::new()
-      .with_limit(2 * 1024 * 1024) // Cap allocation to prevent FFI OOM DoS
-      .reject_trailing_bytes()
-      .deserialize(input_bytes)
-      .map_err(|_| FfiError::InvalidInput)?;
+  const MAX_FFI_BYTES: usize = 256 * 1024;
+
+  pub fn parse_ffi_payload(input_bytes: &[u8]) -> Result<Payload, FfiError> {
+      if input_bytes.len() > MAX_FFI_BYTES {
+          return Err(FfiError::PayloadTooLarge);
+      }
+      // Prefer maintained postcard (with bounded fields/containers), prost, or checked rkyv::from_bytes
+      // over unmaintained bincode (RUSTSEC-2025-0141); legacy bincode callers must enforce with_limit().
+      postcard::from_bytes(input_bytes).map_err(|_| FfiError::InvalidInput)
+  }
   ```
 
 ### Native Binary Secret Myth, Dead-Store Elimination & C/C++ Crypto Traps (`MOB-01`, `MOB-02`, `MOB-10`, `MOB-12`)
@@ -70,7 +74,7 @@
 ## Native FFI (Rust / C++) Mobile Checklist
 
 - [ ] Rust networking uses current `rustls` with `aws-lc-rs` (not deprecated `ring`, audited via `cargo tree`) plus `rustls-platform-verifier` (Android Gradle + JNI `init_hosted` before first TLS request) or explicit SPKI pinning, with zero `danger_accept_invalid_certs(true)` (`MOB-03`, `MOB-13`).
-- [ ] Custom FFI entry points wrap logic in `catch_unwind` (or UniFFI / `flutter_rust_bridge`), `unsafe` blocks are unwind-safe (`Drop` guards), parsers/deserializers cap recursion depth and byte sizes (`with_limit`), `[profile.release] overflow-checks = true` is set, `rustc` is current, and `--locked` builds pass `cargo audit` / `cargo deny` (`MOB-11`, `MOB-12`).
+- [ ] Custom FFI entry points wrap logic in `catch_unwind` (or UniFFI / `flutter_rust_bridge`), use Edition 2024 `unsafe extern`/`#[unsafe(no_mangle)]` and unwind-safe `Drop` guards, cap recursion depth and FFI buffer sizes, migrate off unmaintained `bincode` (`RUSTSEC-2025-0141`) and avoid `rkyv` `*_unchecked` (use bounded `postcard`/`prost` or checked `rkyv`), set `[profile.release] overflow-checks = true`, keep `rustc` current, and run `--locked` builds with `cargo audit` / `cargo deny` (`MOB-11`, `MOB-12`).
 - [ ] Zero secrets hardcoded in `.so`/`.xcframework`; runtime secrets use `secrecy`/`zeroize` or `explicit_bzero`/`OPENSSL_cleanse` (never plain `memset`); comparisons use `CRYPTO_memcmp`/`ConstantTimeEq` and OS CSPRNGs (`MOB-01`, `MOB-02`, `MOB-10`).
 - [ ] C/C++ NDK builds preserve `FORTIFY_SOURCE=2`, stack protector, PIE, full RELRO, `noexecstack`, and `-fvisibility=hidden`, with bounds-checked parsers and immutable library paths (`MOB-11`, `MOB-12`).
 - [ ] JNI code checks `env->ExceptionCheck()` after fallible calls and calls `DeleteLocalRef` inside loops (`MOB-11`, `MOB-12`).
