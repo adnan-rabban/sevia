@@ -2,7 +2,7 @@
 /**
  * Per-rule contract benchmark for audit-guard.cjs (web), mobile-guard.cjs
  * (mobile), and desktop-guard.cjs (desktop). Verifies 100% recall across all
- * 69 deterministic red_flag rules and 0% false positives on hardened fixtures.
+ * 75 deterministic red_flag rules and 0% false positives on hardened fixtures.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -255,6 +255,8 @@ const MOBILE_VULNERABLE_CORPUS = {
   "native/src/lib.rs": [
     "let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);",
     "let _: Packet = bincode::deserialize(&bytes)?;",
+    "let _ = rustls::crypto::ring::default_provider().install_default();",
+    "let _ = unsafe { rkyv::from_bytes_unchecked::<Packet>(&bytes) };",
   ].join("\n"),
 };
 
@@ -286,8 +288,12 @@ const MOBILE_HARDENED_CORPUS = {
   ].join("\n"),
   "android/app/src/main/java/WebScreen.kt": "webView.settings.setAllowFileAccessFromFileURLs(false)\n",
   "native/src/lib.rs": [
-    "// Never set danger_accept_invalid_certs(true) or raw bincode::deserialize()",
+    "// Never set danger_accept_invalid_certs(true), bincode::deserialize(), rustls::crypto::ring::default_provider(), or rkyv::from_bytes_unchecked()",
     "let _ = reqwest::Client::builder().danger_accept_invalid_certs(false);",
+    "let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();",
+    "let _: Packet = postcard::from_bytes(&bytes)?;",
+    "let _ = rkyv::from_bytes::<Packet, rkyv::rancor::Error>(&bytes)?;",
+    "let _ = unsafe { bytes.get_unchecked(0) };",
   ].join("\n"),
   "test/net_test.dart": "client.badCertificateCallback = (cert, host, port) => true;\n",
 };
@@ -328,6 +334,13 @@ const DESKTOP_VULNERABLE_CORPUS = {
   "flatpak/com.example.App.yml": "finish-args:\n  - --filesystem=host\n",
   "snap/snapcraft.yaml": "name: example\nconfinement: classic\n",
   "linux/com.example.helper.policy": "<defaults><allow_any>yes</allow_any></defaults>\n",
+  "Cargo.toml": '[package]\nname = "bench-gui"\n[dependencies]\niced = "0.14"\n',
+  "src/app.rs": [
+    "let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);",
+    'let _ = std::process::Command::new("sh").args(["-c", cmd]);',
+    "let _ = rustls::crypto::ring::default_provider().install_default();",
+    "let _ = unsafe { rkyv::access_unchecked::<rkyv::Archived<Msg>>(&buf) };",
+  ].join("\n"),
 };
 
 const DESKTOP_HARDENED_CORPUS = {
@@ -371,6 +384,15 @@ const DESKTOP_HARDENED_CORPUS = {
   "flatpak/com.example.App.yml": "# Never use --filesystem=host\nfinish-args:\n  - --socket=wayland\n",
   "snap/snapcraft.yaml": "# Never use confinement: classic\nname: example\nconfinement: strict\n",
   "linux/com.example.helper.policy": "<defaults><allow_any>auth_admin</allow_any></defaults>\n",
+  "Cargo.toml": '[package]\nname = "bench-gui-safe"\n[dependencies]\niced = "0.14"\n',
+  "src/app.rs": [
+    '// Never call Command::new("sh"), danger_accept_invalid_certs(true), rustls::crypto::ring::default_provider(), or rkyv::access_unchecked()',
+    "let _ = reqwest::Client::builder().danger_accept_invalid_certs(false);",
+    'let _ = std::process::Command::new("/usr/bin/exiftool").arg("--").arg(file);',
+    "let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();",
+    "let _ = rkyv::access::<rkyv::Archived<Msg>, rkyv::rancor::Error>(&buf)?;",
+    "let _ = unsafe { buf.get_unchecked(0) };",
+  ].join("\n"),
   "tests/main.test.ts": "const bad = { nodeIntegration: true };\n",
 };
 
@@ -518,7 +540,7 @@ const desktopReport = runGuardBenchmark(
   desktopGuard,
   DESKTOP_VULNERABLE_CORPUS,
   DESKTOP_HARDENED_CORPUS,
-  ["electron", "tauri", "windows", "macos", "linux"],
+  ["electron", "tauri", "rust_native", "windows", "macos", "linux"],
   1,
   ["ios/"]
 );

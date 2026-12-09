@@ -182,6 +182,81 @@ try {
   assert(herokuAuto.status === 0, "generic app.json auto inventory succeeds");
   const herokuAutoJson = JSON.parse(herokuAuto.stdout);
   assert(herokuAutoJson.platform === undefined && herokuAutoJson.platforms === undefined, "generic app.json routes to web guard only");
+
+  // Rust Cargo.toml auto-detection: pure-GUI -> desktop only; pure-web -> web only; workspace -> web + desktop; dev-dep ignored
+  const rustGuiDir = path.join(tmp, "rust-gui-only");
+  fs.mkdirSync(path.join(rustGuiDir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(rustGuiDir, "Cargo.toml"),
+    '[package]\nname = "my-iced-app"\n[dependencies]\niced = "0.14"\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(rustGuiDir, "src", "main.rs"), "fn main() {}\n", "utf8");
+  const rustGuiAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", rustGuiDir], {
+    encoding: "utf8",
+  });
+  assert(rustGuiAuto.status === 0, "rust-gui-only auto inventory succeeds");
+  const rustGuiJson = JSON.parse(rustGuiAuto.stdout);
+  assert(
+    rustGuiJson.platform === "desktop" && Array.isArray(rustGuiJson.detected_stacks) && rustGuiJson.detected_stacks.includes("rust_native"),
+    `pure-Rust iced GUI must route to desktop-only with rust_native stack (got ${JSON.stringify(rustGuiJson)})`
+  );
+  const rustGuiDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", rustGuiDir], {
+    encoding: "utf8",
+  });
+  assert(
+    rustGuiDoctor.status === 0 && rustGuiDoctor.stdout.includes("Rust") && rustGuiDoctor.stdout.includes("Desktop"),
+    "doctor detects both Rust and Desktop for pure-Rust iced GUI repo"
+  );
+
+  const rustWebDir = path.join(tmp, "rust-web-devdep");
+  fs.mkdirSync(path.join(rustWebDir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(rustWebDir, "Cargo.toml"),
+    '[package]\nname = "my-axum-api"\n[dependencies]\naxum = "0.8"\n[dev-dependencies]\niced = "0.14"\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(rustWebDir, "src", "main.rs"), "fn main() {}\n", "utf8");
+  const rustWebAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", rustWebDir], {
+    encoding: "utf8",
+  });
+  assert(rustWebAuto.status === 0, "rust-web-devdep auto inventory succeeds");
+  const rustWebJson = JSON.parse(rustWebAuto.stdout);
+  assert(
+    rustWebJson.platform === undefined && rustWebJson.platforms === undefined,
+    `Rust axum backend with iced only in [dev-dependencies] must route to web-only (got ${JSON.stringify(rustWebJson.platforms || rustWebJson.platform)})`
+  );
+
+  const rustDualDir = path.join(tmp, "rust-dual-workspace");
+  fs.mkdirSync(path.join(rustDualDir, "crates", "api", "src"), { recursive: true });
+  fs.mkdirSync(path.join(rustDualDir, "crates", "gui", "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(rustDualDir, "Cargo.toml"),
+    '[workspace]\nmembers = ["crates/api", "crates/gui"]\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(rustDualDir, "crates", "api", "Cargo.toml"),
+    '[package]\nname = "api"\n[dependencies]\naxum = "0.8"\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(rustDualDir, "crates", "gui", "Cargo.toml"),
+    '[package]\nname = "gui"\n[dependencies]\negui = "0.38"\n',
+    "utf8"
+  );
+  const rustDualAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", rustDualDir], {
+    encoding: "utf8",
+  });
+  assert(rustDualAuto.status === 0, "rust-dual-workspace auto inventory succeeds");
+  const rustDualJson = JSON.parse(rustDualAuto.stdout);
+  assert(
+    Array.isArray(rustDualJson.platforms) &&
+      rustDualJson.platforms.length === 2 &&
+      rustDualJson.platforms.includes("web") &&
+      rustDualJson.platforms.includes("desktop"),
+    `dual-stack Rust workspace must route to [web, desktop] (got ${JSON.stringify(rustDualJson.platforms || rustDualJson.platform)})`
+  );
   run(["inventory", "--help"]);
 
   const findingsFile = path.join(tmp, "findings.json");

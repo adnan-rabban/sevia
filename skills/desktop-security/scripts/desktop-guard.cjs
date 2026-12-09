@@ -1,5 +1,6 @@
 /**
  * desktop-guard.cjs (sevia v1.0.2)
+ * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency desktop attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
@@ -63,23 +64,23 @@ const RED_FLAGS_NOTE =
 const ENTRY_POINT_PATTERNS = [
   {
     type: 'desktop_ipc_or_preload',
-    regex: /\b(?:ipcMain\.(?:handle|on)|ipcRenderer\.(?:invoke|send|on)|contextBridge\.exposeInMainWorld|senderFrame|NSXPCConnection|setCodeSigningRequirement|CreateNamedPipe|SO_PEERCRED)\b|#\[tauri::command\]/,
+    regex: /\b(?:ipcMain\.(?:handle|on)|ipcRenderer\.(?:invoke|send|on)|contextBridge\.exposeInMainWorld|senderFrame|NSXPCConnection|setCodeSigningRequirement|CreateNamedPipe|SO_PEERCRED|with_ipc_handler|with_custom_protocol|bincode::deserialize)\b|#\[tauri::command\]|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b/,
   },
   {
     type: 'desktop_webview_or_window',
-    regex: /\b(?:BrowserWindow|WebContentsView|nodeIntegration|contextIsolation|webSecurity|webviewTag|will-navigate|will-redirect|will-attach-webview|setWindowOpenHandler|setPermissionRequestHandler|setPermissionCheckHandler|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|assetProtocol)\b/,
+    regex: /\b(?:BrowserWindow|WebContentsView|nodeIntegration|contextIsolation|webSecurity|webviewTag|will-navigate|will-redirect|will-attach-webview|setWindowOpenHandler|setPermissionRequestHandler|setPermissionCheckHandler|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|assetProtocol|WebViewBuilder|with_navigation_handler|with_new_window_req_handler|eframe::run_native)\b/,
   },
   {
     type: 'desktop_credential_or_storage',
-    regex: /\b(?:safeStorage|getSelectedStorageBackend|CryptProtectData|ProtectedData\.Protect|CRYPTPROTECT_LOCAL_MACHINE|DataProtectionScope|kSecUseDataProtectionKeychain|tauri-plugin-store|keyring::Entry|PR_SET_DUMPABLE)\b/,
+    regex: /\b(?:safeStorage|getSelectedStorageBackend|CryptProtectData|ProtectedData\.Protect|CRYPTPROTECT_LOCAL_MACHINE|DataProtectionScope|kSecUseDataProtectionKeychain|tauri-plugin-store|keyring::Entry|arboard::Clipboard|PR_SET_DUMPABLE)\b/,
   },
   {
     type: 'desktop_protocol_or_updater',
-    regex: /\b(?:protocol\.handle|setAsDefaultProtocolClient|shell\.openExternal|second-instance|open-url|autoUpdater|electron-updater|dangerousInsecureTransportProtocol|SUFeedURL|SUPublicEDKey)\b/,
+    regex: /\b(?:protocol\.handle|setAsDefaultProtocolClient|shell\.openExternal|second-instance|open-url|autoUpdater|electron-updater|dangerousInsecureTransportProtocol|SUFeedURL|SUPublicEDKey|open::that(?:_detached)?|webbrowser::open|self_update::backends|tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract)\b/,
   },
   {
     type: 'desktop_os_sandbox_or_privilege',
-    regex: /\b(?:FuseV1Options|EnableEmbeddedAsarIntegrityValidation|SetDefaultDllDirectories|LOAD_LIBRARY_SEARCH_SYSTEM32|ProcessImageLoadPolicy|com\.apple\.security\.|allow_any|confinement)\b/,
+    regex: /\b(?:FuseV1Options|EnableEmbeddedAsarIntegrityValidation|SetDefaultDllDirectories|LOAD_LIBRARY_SEARCH_SYSTEM32|ProcessImageLoadPolicy|com\.apple\.security\.|allow_any|confinement|libloading::Library::new|wasmtime::Engine|cap_std::fs::Dir|Command::new)\b/,
   },
 ];
 
@@ -205,6 +206,38 @@ const RED_FLAG_RULES = [
     regex: /<allow_any>\s*yes\s*<\/allow_any>/,
     message: 'Polkit policy grants privileged action without auth (<allow_any>yes</allow_any>)',
   },
+  {
+    id: 'rust_desktop_tls_invalid_certs',
+    rule: 'DSK-12',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /danger_accept_invalid_(?:certs|hostnames)\s*\(\s*true\s*\)/,
+    message: 'Rust desktop HTTP client disables TLS certificate/hostname validation',
+  },
+  {
+    id: 'rust_desktop_command_shell',
+    rule: 'DSK-02',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\bCommand::new\s*\(\s*"(?:\/bin\/)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)"\s*\)/,
+    message: 'Rust desktop Command::new() invokes a shell interpreter (pass binary and args directly with -- delimiter)',
+  },
+  {
+    id: 'rust_desktop_rustls_ring',
+    rule: 'DSK-12',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\brustls::crypto::ring::default_provider\s*\(/,
+    message: 'Rust desktop app selects deprecated rustls ring crypto provider (lacks hybrid PQC; triage as HARDENING toward aws-lc-rs unless constrained by CMake/NASM-free targets)',
+  },
+  {
+    id: 'rust_desktop_rkyv_unchecked',
+    rule: 'DSK-02',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\s*(?:::<[^(\n]+>)?\s*\(/,
+    message: 'Unchecked rkyv deserialization on desktop boundary (use checked rkyv::access / from_bytes with bytecheck on untrusted bytes)',
+  },
 ];
 
 function isCommentLine(lineText, ext, base = '') {
@@ -291,6 +324,76 @@ function safeReadText(filePath) {
   }
 }
 
+const RUST_NATIVE_GUI_DEPS = new Set([
+  'iced',
+  'egui',
+  'eframe',
+  'slint',
+  'gpui',
+  'gtk4',
+  'libadwaita',
+  'floem',
+  'dioxus-desktop',
+  'wry',
+]);
+
+function hasRustNativeGuiDep(cargoRaw) {
+  let inActiveDeps = false;
+  for (const rawLine of String(cargoRaw || '').split(/\r?\n/)) {
+    let line = rawLine;
+    let quote = null;
+    let escaped = false;
+    for (let i = 0; i < rawLine.length; i++) {
+      const ch = rawLine[i];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (ch === '\\' && quote === '"') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === '#') {
+        line = rawLine.slice(0, i);
+        break;
+      }
+    }
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('[') && !trimmed.startsWith('[[')) {
+      const end = trimmed.indexOf(']');
+      if (end > 1) {
+        const header = trimmed.slice(1, end).trim();
+        if (
+          header === 'dependencies' ||
+          header === 'workspace.dependencies' ||
+          /^target\.[^[\]]+\.dependencies$/.test(header)
+        ) {
+          inActiveDeps = true;
+          continue;
+        }
+        const subDep =
+          /^(?:workspace\.)?dependencies\.([A-Za-z0-9_-]+)$/.exec(header) ||
+          /^target\.[^[\]]+\.dependencies\.([A-Za-z0-9_-]+)$/.exec(header);
+        if (subDep && RUST_NATIVE_GUI_DEPS.has(subDep[1].toLowerCase())) return true;
+        inActiveDeps = false;
+      }
+      continue;
+    }
+    if (inActiveDeps) {
+      const keyMatch = /^([A-Za-z0-9_-]+)\s*=/.exec(trimmed);
+      if (keyMatch) {
+        if (RUST_NATIVE_GUI_DEPS.has(keyMatch[1].toLowerCase())) return true;
+        const pkgAlias = /\bpackage\s*=\s*["']([A-Za-z0-9_-]+)["']/.exec(trimmed);
+        if (pkgAlias && RUST_NATIVE_GUI_DEPS.has(pkgAlias[1].toLowerCase())) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function detectStacks(files, fileCache, resolvedRoot) {
   const stacks = new Set();
   const baseNames = new Set(files.map((f) => path.basename(f)));
@@ -312,6 +415,12 @@ function detectStacks(files, fileCache, resolvedRoot) {
     } catch {
       // Ignore malformed package.json
     }
+  }
+
+  for (const entry of relEntries.filter((e) => e.base === 'Cargo.toml' && !/(?:^|\/)src-tauri\//i.test(e.rel))) {
+    const raw = fileCache.get(entry.full) ?? safeReadText(entry.full);
+    if (raw !== null) fileCache.set(entry.full, raw);
+    if (raw && hasRustNativeGuiDep(raw)) stacks.add('rust_native');
   }
 
   if ([...baseNames].some((n) => n.startsWith('forge.config.') || n.startsWith('electron-builder.'))) {
@@ -664,6 +773,13 @@ function runSelfTest() {
       'flatpak/com.example.App.yml': 'finish-args:\n  - --filesystem=host\n',
       'snap/snapcraft.yaml': 'name: example\nconfinement: classic\n',
       'linux/com.example.helper.policy': '<defaults><allow_any>yes</allow_any></defaults>\n',
+      'Cargo.toml': '[package]\nname = "demo-gui"\n[dependencies]\niced = "0.14"\n',
+      'src/app.rs': [
+        'let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);',
+        'let _ = std::process::Command::new("sh").args(["-c", cmd]);',
+        'let _ = rustls::crypto::ring::default_provider().install_default();',
+        'let _ = unsafe { rkyv::access_unchecked::<rkyv::Archived<Msg>>(&buf) };',
+      ].join('\n') + '\n',
       'tests/window.test.ts': 'const cfg = { nodeIntegration: true };\n',
     };
     for (const [rel, content] of Object.entries(fixtures)) {
@@ -676,12 +792,13 @@ function runSelfTest() {
     const invWithTests = buildInventory(tmpDir, { includeTests: true });
     assert(inv.detected_stacks.includes('electron'), 'detects electron stack');
     assert(inv.detected_stacks.includes('tauri'), 'detects tauri stack');
+    assert(inv.detected_stacks.includes('rust_native'), 'detects rust_native GUI stack');
     assert(inv.detected_stacks.includes('windows'), 'detects windows stack');
     assert(inv.detected_stacks.includes('macos'), 'detects macos stack');
     assert(inv.detected_stacks.includes('linux'), 'detects linux stack');
-    assert(inv.total_red_flags === 15, `detects all 15 desktop red_flags (got ${inv.total_red_flags})`);
+    assert(inv.total_red_flags === 19, `detects all 19 desktop red_flags (got ${inv.total_red_flags})`);
     assert(inv.red_flags_skipped_test_files === 1, 'skips desktop test file by default');
-    assert(invWithTests.total_red_flags === 16, 'scans test file when includeTests=true');
+    assert(invWithTests.total_red_flags === 20, 'scans test file when includeTests=true');
 
     const valid = validateFindings(
       {

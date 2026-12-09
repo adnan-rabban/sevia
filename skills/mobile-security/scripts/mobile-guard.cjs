@@ -1,5 +1,6 @@
 /**
  * mobile-guard.cjs (sevia v1.0.2)
+ * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency mobile attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
@@ -81,7 +82,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'mobile_native_ffi',
-    regex: /\b(?:extern\s+"C"|JNI_OnLoad|Java_|bincode::deserialize|flutter_rust_bridge|uniffi|DexClassLoader|PathClassLoader|System\.loadLibrary)\b/,
+    regex: /\b(?:extern\s+"C"|JNI_OnLoad|Java_|bincode::deserialize|flutter_rust_bridge|uniffi|DexClassLoader|PathClassLoader|System\.loadLibrary|rustls::crypto::ring)\b|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b/,
   },
 ];
 
@@ -199,7 +200,23 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
     regex: /\bbincode::deserialize\s*\(/,
-    message: 'Unbounded bincode::deserialize() on mobile FFI boundary (enforce size cap via DefaultOptions::with_limit)',
+    message: 'Unbounded bincode::deserialize() on mobile FFI boundary (bincode is unmaintained per RUSTSEC-2025-0141; migrate to bounded postcard/prost or checked rkyv, or enforce with_limit on legacy code)',
+  },
+  {
+    id: 'rust_ffi_rustls_ring',
+    rule: 'MOB-03',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\brustls::crypto::ring::default_provider\s*\(/,
+    message: 'Rust mobile FFI selects deprecated rustls ring crypto provider (lacks hybrid PQC; triage as HARDENING toward aws-lc-rs)',
+  },
+  {
+    id: 'rust_ffi_rkyv_unchecked',
+    rule: 'MOB-11',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.rs',
+    regex: /\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\s*(?:::<[^(\n]+>)?\s*\(/,
+    message: 'Unchecked rkyv deserialization on mobile FFI boundary (use checked rkyv::access / from_bytes with bytecheck)',
   },
 ];
 
@@ -680,8 +697,12 @@ function runSelfTest() {
       'src/Browser.tsx':
         '<WebView originWhitelist={["*"]} allowUniversalAccessFromFileURLs={true} />\nconst k = process.env.EXPO_PUBLIC_STRIPE_SECRET;\n',
       'android/WebView.kt': 'webView.settings.setAllowUniversalAccessFromFileURLs(true)\n',
-      'rust/src/lib.rs':
-        'let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);\nlet _: Msg = bincode::deserialize(&buf)?;\n',
+      'rust/src/lib.rs': [
+        'let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);',
+        'let _: Msg = bincode::deserialize(&buf)?;',
+        'let _ = rustls::crypto::ring::default_provider().install_default();',
+        'let _ = unsafe { rkyv::from_bytes_unchecked::<Msg>(&buf) };',
+      ].join('\n') + '\n',
       'test/net_test.dart': 'client.badCertificateCallback = (cert, host, port) => true;\n',
     };
     for (const [rel, content] of Object.entries(fixtures)) {
@@ -696,9 +717,9 @@ function runSelfTest() {
     assert(inv.detected_stacks.includes('ios'), 'detects ios stack');
     assert(inv.detected_stacks.includes('flutter'), 'detects flutter stack');
     assert(inv.detected_stacks.includes('native_ffi'), 'detects native_ffi stack');
-    assert(inv.total_red_flags === 14, `detects all 14 mobile red_flags (got ${inv.total_red_flags})`);
+    assert(inv.total_red_flags === 16, `detects all 16 mobile red_flags (got ${inv.total_red_flags})`);
     assert(inv.red_flags_skipped_test_files === 1, 'skips mobile test file by default');
-    assert(invWithTests.total_red_flags === 15, 'scans test file when includeTests=true');
+    assert(invWithTests.total_red_flags === 17, 'scans test file when includeTests=true');
 
     const valid = validateFindings(
       {

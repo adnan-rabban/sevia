@@ -1,5 +1,6 @@
 /**
  * audit-guard.cjs (sevia v1.0.2)
+ * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
@@ -92,7 +93,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'injection_or_deserialization_sink',
-    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open)\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
+    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open|tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract|bincode::deserialize)\b|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}]*\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
   },
   {
     type: 'cors_or_proxy_config',

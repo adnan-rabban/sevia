@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { TARGETS, resolvePointerFile, resolveSkills, resolveTargets } from "./targets.mjs";
 import { createPalette, detectTheme } from "./theme.mjs";
 import { getSymbols, renderError, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
-import { runDoctor } from "./doctor.mjs";
+import { classifyCargoToml, runDoctor } from "./doctor.mjs";
 import { runTui } from "./tui.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -445,7 +445,17 @@ function detectTargetPlatforms(targetDir) {
         found.web = true;
       }
       if (name === "Cargo.toml" && !/(?:^|\/)src-tauri\//.test(rel)) {
-        found.web = true;
+        try {
+          const info = classifyCargoToml(fs.readFileSync(full, "utf8"));
+          if (info.hasDesktopGui) found.desktop = true;
+          if (info.hasWebBackend) found.web = true;
+          if (info.hasMobileFfi) found.mobile = true;
+          if (!info.hasDesktopGui && !info.hasWebBackend && !info.hasMobileFfi && !info.isVirtualWorkspace) {
+            found.web = true;
+          }
+        } catch {
+          found.web = true;
+        }
       }
       if (name === "app.json") {
         try {
