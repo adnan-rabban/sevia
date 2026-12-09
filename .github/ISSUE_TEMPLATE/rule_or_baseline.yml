@@ -1,0 +1,45 @@
+name: Rule, baseline, or corpus proposal
+description: Propose a security variant, baselines.json update, or evaluation corpus addition.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Proposal area
+      options:
+        - Security rule / deep-dive resource (Tell / Why / Fix)
+        - Version floor update (skills/web-security/baselines.json)
+        - Evaluation corpus case (tests/corpus/)
+        - Guard pattern (audit-guard.cjs / mobile-guard.cjs / desktop-guard.cjs)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target platform
+      options:
+        - web-security
+        - mobile-security
+        - desktop-security
+        - All platforms
+    validations:
+      required: true
+
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Security class and primary references
+      description: Link the upstream CVE, GHSA, RUSTSEC, OWASP/ASVS/MASVS, or RFC reference.
+    validations:
+      required: true
+
+  - type: textarea
+    id: examples
+    attributes:
+      label: Vulnerable pattern and safe counterpart
+      description: >
+        Provide a synthetic vulnerable example and a syntactically similar safe counterpart.
+        Note expected false-positive risks if proposing a guard pattern.
+    validations:
+      required: true

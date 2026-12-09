@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a bug, false positive, or false negative in the CLI or guard scripts.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        For exploitable security vulnerabilities in `cli/`, `*-guard.cjs`, or GitHub Actions workflows,
+        do not open a public issue. Use GitHub Private Vulnerability Reporting per `SECURITY.md`.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - web-security (audit-guard.cjs)
+        - mobile-security (mobile-guard.cjs)
+        - desktop-security (desktop-guard.cjs)
+        - CLI installer / TUI (cli/)
+        - Baselines checker (scripts/check-baselines.mjs)
+        - Tests / CI
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the bug, false positive, or missed high-signal pattern.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Include the command run and a small synthetic code snippet (no real secrets).
+      placeholder: |
+        npx sevia inventory ./repro
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+      description: Include the relevant JSON fields (`entry_points`, `red_flags`, exit code, or validation error).
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: sevia version/commit, Node.js version, and OS.
+      placeholder: "sevia v1.0.2, Node 22.x, Windows 11 / Ubuntu 24.04 / macOS 15"
+    validations:
+      required: true

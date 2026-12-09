@@ -5,17 +5,17 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -24,7 +24,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
-          registry-url: "https://registry.npmjs.org"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -52,17 +51,104 @@ jobs:
 
       - name: Validate skills, audit-guard, and package before publish
         run: |
-          python3 tests/validate_skills.py
-          node cli/index.mjs self-test
-          node tests/smoke_cli.mjs
+          npm test
           npm pack --dry-run
 
-      - name: Publish to npm
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+
+      - name: Verify bundled npm supports OIDC Trusted Publishing
+        run: |
+          NPM_VERSION="$(npm --version)"
+          echo "Using bundled npm ${NPM_VERSION}"
+          NPM_VERSION="$NPM_VERSION" node -e '
+            const ver = (process.env.NPM_VERSION || "").trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) {
+              console.error(`Error: npm >= 11.5.1 is required for OIDC Trusted Publishing (found ${ver})`);
+              process.exit(1);
+            }
+          '
+
+      - name: Publish to npm via OIDC Trusted Publishing
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Build GitHub Release notes from CHANGELOG.md
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { execFileSync } = require("node:child_process");
+            const tag = process.env.GITHUB_REF_NAME || "";
+            const ver = tag.replace(/^v/, "");
+            const repo = process.env.GITHUB_REPOSITORY || "adnan-rabban/sevia";
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            const startIdx = lines.findIndex((l) => l === `## [${ver}]` || l.startsWith(`## [${ver}] `));
+            if (startIdx < 0) {
+              console.log("No CHANGELOG section found for", ver);
+              process.exit(0);
+            }
+            let endIdx = lines.length;
+            for (let i = startIdx + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("## [")) {
+                endIdx = i;
+                break;
+              }
+            }
+            const body = lines.slice(startIdx + 1, endIdx).join("\n").trim();
+            if (!body) process.exit(0);
+            let prevTag = "";
+            try {
+              const tags = execFileSync("git", ["tag", "--sort=-v:refname"], { encoding: "utf8" })
+                .split(/\r?\n/)
+                .filter((t) => /^v\d+\.\d+\.\d+$/.test(t));
+              const idx = tags.indexOf(tag);
+              if (idx >= 0 && idx + 1 < tags.length) prevTag = tags[idx + 1];
+            } catch {}
+            const compareUrl = prevTag
+              ? `https://github.com/${repo}/compare/${prevTag}...${tag}`
+              : `https://github.com/${repo}/commits/${tag}`;
+            const notes = [
+              `## sevia ${tag}`,
+              "",
+              "### Install",
+              "",
+              "```bash",
+              "npx sevia",
+              "```",
+              "",
+              "Requires Node.js >= 22. Zero runtime npm dependencies.",
+              "",
+              body,
+              "",
+              `**Full Changelog**: ${compareUrl}`,
+              "",
+            ].join("\n");
+            const outPath = path.join(process.env.RUNNER_TEMP || "/tmp", "release-notes.md");
+            fs.writeFileSync(outPath, notes, "utf8");
+            console.log("Wrote release notes to", outPath);
+          '
 
       - name: Create GitHub Release
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/release-notes.md"
+          if [ -s "$NOTES_FILE" ]; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
