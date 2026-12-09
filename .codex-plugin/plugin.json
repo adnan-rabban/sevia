@@ -1,6 +1,6 @@
 {
   "name": "sevia",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
   "author": {
     "name": "Adnan Rabbani",

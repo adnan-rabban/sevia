@@ -2,6 +2,20 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [1.0.2] - 2026-12-09
+
+### Added
+- Multi-stack evaluation corpus (`tests/corpus/`: 20 isolated vulnerable fixtures and 20 syntactically similar `safe_decoy` counterparts across Node, Python, and Go) and zero-dependency scorer (`tests/score_corpus.mjs`, `npm run test:corpus`) wired into `npm test` and CI.
+- Contributor guide (`CONTRIBUTING.md`) and GitHub issue/PR templates (`.github/PULL_REQUEST_TEMPLATE.md`, `.github/ISSUE_TEMPLATE/`).
+
+### Changed
+- Improved `skills/web-security/scripts/audit-guard.cjs` inventory accuracy while keeping `RED_FLAG_RULES` at 40 rules with `0%` false positives: added `os.getenv()` support to `py_fallback_secret`, bounded multi-line lookahead for `py_subprocess_shell_true`, `cors_wildcard_with_credentials`, and `js_postmessage_wildcard`, `export function` and `export const` Next.js App Router route detection, `cors_or_proxy_config`, `crypto_or_rng`, raw SQL, and `postMessage` entry points, default comment and test-file exclusion on `entry_points`, and priority-stratified round-robin truncation under `--max-entries`.
+- Updated `tests/benchmark_guard.mjs` header to reflect all 69 contract rules and added multi-line safe fixtures.
+- Hardened `.github/workflows/release.yml` with workflow-level `permissions: {}`, a dedicated Node 22 `verify` job (`npm test` + `npm pack --dry-run`), a Node 24 `publish` job using npm OIDC Trusted Publishing (`npm >= 11.5.1` without long-lived `NPM_TOKEN` or floating `npm@latest`), and automatic GitHub Release notes generated from `CHANGELOG.md`.
+
+### Fixed
+- Re-mapped `iframe_sandbox_scripts_same_origin` in `skills/web-security/scripts/audit-guard.cjs` from `WEB-01` to `WEB-05` to match `skills/web-security/SKILL.md`, with an explicit Pass 2 cross-origin falsification note.
+
 ## [1.0.1] - 2026-12-08
 
 ### Fixed

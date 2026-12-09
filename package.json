@@ -1,6 +1,6 @@
 {
   "name": "sevia",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
   "type": "module",
   "license": "MIT",
@@ -63,8 +63,9 @@
     "validate": "node -e \"const {spawnSync}=require('node:child_process');process.exit(spawnSync(process.platform==='win32'?'python':'python3',['tests/validate_skills.py'],{stdio:'inherit'}).status??1)\"",
     "test:guard": "node cli/index.mjs self-test",
     "test:bench": "node tests/benchmark_guard.mjs",
+    "test:corpus": "node tests/score_corpus.mjs",
     "test:smoke": "node tests/smoke_cli.mjs",
     "test:cli": "node cli/index.mjs --help",
-    "test": "npm run validate && npm run test:guard && npm run test:bench && npm run test:smoke && npm run test:cli"
+    "test": "npm run validate && npm run test:guard && npm run test:bench && npm run test:corpus && npm run test:smoke && npm run test:cli"
   }
 }

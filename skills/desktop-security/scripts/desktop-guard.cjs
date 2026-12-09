@@ -1,5 +1,5 @@
 /**
- * desktop-guard.cjs (sevia v1.0.1)
+ * desktop-guard.cjs (sevia v1.0.2)
  * Standalone zero-dependency desktop attack-surface inventory and evidence-based findings validator.
  *
  * Usage:

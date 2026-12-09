@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "sevia",
   "displayName": "Sevia",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Web, mobile, and desktop security filter with evidence-based audits.",
   "logo": "assets/sevia-icon.png",
   "suggestedPrompts": [

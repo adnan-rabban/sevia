@@ -4,7 +4,7 @@ description: Mobile client security filter and structured auditor (MOB-01 to MOB
 ---
 # mobile-security
 
-> Part of **sevia** (`v1.0.1`). Mobile App Security Module (`MOB-01` to `MOB-16`, mapped to **OWASP MASVS v2.1 / MASTG v2**) for **Expo / React Native, Flutter, native Android (Kotlin/Java, Android 10+ / API 29+), and native iOS (Swift, iOS 18+)**.
+> Part of **sevia** (`v1.0.2`). Mobile App Security Module (`MOB-01` to `MOB-16`, mapped to **OWASP MASVS v2.1 / MASTG v2**) for **Expo / React Native, Flutter, native Android (Kotlin/Java, Android 10+ / API 29+), and native iOS (Swift, iOS 18+)**.
 
 Pair with `web-security` when auditing full-stack mobile apps: mobile clients are **untrusted execution environments**, so client controls protect user credentials and local attack surfaces while server APIs enforce authorization and billing integrity.
 
