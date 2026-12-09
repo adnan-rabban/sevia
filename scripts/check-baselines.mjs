@@ -141,11 +141,16 @@ async function checkRustCrates(baselines, changes) {
     { key: "actix_http", pkg: "actix-http", majorPin: 3, minorPin: null },
     { key: "actix_files", pkg: "actix-files", majorPin: 0, minorPin: 7 },
     { key: "rustls", pkg: "rustls", majorPin: 0, minorPin: 23 },
+    { key: "rustls_webpki", pkg: "rustls-webpki", majorPin: 0, minorPin: 103 },
     { key: "aws_lc_sys", pkg: "aws-lc-sys", majorPin: 0, minorPin: null },
     { key: "openssl", pkg: "openssl", majorPin: 0, minorPin: 10 },
     { key: "jsonwebtoken", pkg: "jsonwebtoken", majorPin: null, minorPin: null },
     { key: "h2", pkg: "h2", majorPin: 0, minorPin: 4 },
+    { key: "quinn_proto", pkg: "quinn-proto", majorPin: 0, minorPin: 11 },
+    { key: "tokio", pkg: "tokio", majorPin: 1, minorPin: null },
     { key: "sqlx", pkg: "sqlx", majorPin: 0, minorPin: 8 },
+    { key: "tar", pkg: "tar", majorPin: 0, minorPin: 4 },
+    { key: "zip", pkg: "zip", majorPin: 9, minorPin: null },
   ];
 
   const pkgs = baselines?.ecosystems?.rust?.packages;

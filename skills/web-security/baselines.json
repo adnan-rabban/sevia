@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-08",
+  "last_updated": "2026-12-09",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -215,7 +215,7 @@
       },
       "manual_review_metadata": {
         "rustc_toolchain": {
-          "last_reviewed": "2026-12-08",
+          "last_reviewed": "2026-12-09",
           "scope": "Rust editions, stable rustc & Cargo toolchain (latest stable 1.100.1; 1.100.0 adds Cargo min-publish-age cooldown; crates verified via crates.io OSV)"
         }
       },
@@ -224,15 +224,30 @@
         "actix_http": "3.21.3",
         "actix_files": "0.7.4",
         "rustls": "0.23.48",
+        "rustls_webpki": "0.103.16",
         "aws_lc_sys": "0.39.0",
         "openssl": "0.10.80",
         "jsonwebtoken": "10.3.0",
         "h2": "0.4.16",
-        "sqlx": "0.8.1"
+        "quinn_proto": "0.11.19",
+        "tokio": "1.53.3",
+        "sqlx": "0.8.1",
+        "tar": "0.4.46",
+        "zip": "9.0.5"
       },
       "lockfile_install": "cargo build --locked --release",
       "audit_command": "cargo audit --json",
       "advisories": [
+        {
+          "as_of": "2026-12-09",
+          "component": "tokio_webpki_and_quinn",
+          "summary": "tokio fixes AsyncFd::new I/O safety violation (RUSTSEC-2026-0386) and broadcast channel !Sync clone unsoundness (RUSTSEC-2025-0023); rustls-webpki fixes acceptance of distrusted intermediates (CVE-2026-111943 / RUSTSEC-2026-0382), CRL Distribution Point and URI/wildcard name-constraint flaws, and CRL parser panic (CVE-2026-93599/93600/93601/93602, RUSTSEC-2026-0049/0098/0099/0104); quinn-proto fixes MAX_STREAM_DATA stream-limit bypass, Retry-token panic/OOM, zero-length STREAM panic, and unbounded stream/CID exhaustion (CVE-2026-25800, RUSTSEC-2026-0185/0338/0339/0523/0524)."
+        },
+        {
+          "as_of": "2026-12-09",
+          "component": "archives_and_unmaintained_crates",
+          "summary": "tar fixes symlink chmod escape (CVE-2026-33056 / RUSTSEC-2026-0067), nonzero-header PAX size ignore (CVE-2026-33055 / RUSTSEC-2026-0068), and PAX header desynchronization (GHSA-3pv8-6f4r-ffg2); zip fixes critical ZipStreamReader dual-header Zip Cloaking overwrite/RCE (CVE-2026-115905 / RUSTSEC-2026-0548), AES HMAC premature-EOF bypass (CVE-2026-115906 / RUSTSEC-2026-0545), symlink extraction/chmod/OOM escapes and SUID/SGID preservation (CVE-2026-115908/115909, RUSTSEC-2026-0367/0368/0369/0429/0546), and legacy decoder ZIP64 DoS (CVE-2026-115907 / RUSTSEC-2026-0547). Avoid abandoned tokio-tar (CVE-2025-62518 / RUSTSEC-2025-0111), unmaintained astral-tokio-tar (RUSTSEC-2026-0440), and unmaintained bincode (RUSTSEC-2025-0141)."
+        },
         {
           "as_of": "2026-12-05",
           "component": "rustls_and_tls_crypto",
@@ -255,7 +270,8 @@
         }
       ],
       "advisory_notes": [
-        "Commit Cargo.lock, keep rustc current (Safe Rust soundness relies on compiler/stdlib fixes), prefer rustls with aws-lc-rs over deprecated ring for PQC TLS, enable [profile.release] overflow-checks = true, and run cargo-audit / cargo-deny directly against RustSec (OSV/Dependabot can lag upstream releases)."
+        "Commit Cargo.lock, keep rustc current (Safe Rust soundness relies on compiler/stdlib fixes), prefer rustls with aws-lc-rs over deprecated ring for PQC TLS, enable [profile.release] overflow-checks = true, and run cargo-audit / cargo-deny directly against RustSec (OSV/Dependabot can lag upstream releases).",
+        "Avoid abandoned tokio-tar and unmaintained astral-tokio-tar (use sync tar inside tokio::task::spawn_blocking), migrate off unmaintained bincode to bounded postcard, prost, or checked rkyv, and avoid ZipArchive::extract() / ZipStreamReader::extract() on unpatched zip (prefer enclosed_name() with symlink skipping and byte caps)."
       ]
     },
     "java": {
