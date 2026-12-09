@@ -198,6 +198,7 @@ def check_resources_and_baselines() -> None:
         "03-linux-platform.md",
         "stacks/electron.md",
         "stacks/tauri.md",
+        "stacks/rust-native.md",
     ]
     for fname in expected_desktop_resources:
         rel = f"skills/desktop-security/resources/{fname}"
@@ -368,7 +369,7 @@ def main() -> int:
 
     print(
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16), 22 deep-dive resources, baselines.json, and 12 plugin manifests validated."
+        "desktop: DSK-01..16), 23 deep-dive resources, baselines.json, and 12 plugin manifests validated."
     )
     return 0
 

@@ -1,10 +1,10 @@
 ---
 name: desktop-security
-description: Cross-platform desktop application security filter and structured auditor (DSK-01 to DSK-16) for Electron, Tauri, and OS-level hardening on Windows, macOS, and Linux. Use whenever writing, reviewing, or auditing desktop IPC, WebViews, Electron Fuses/ASAR, Tauri capabilities, Flatpak/Snap/macOS sandboxing, OS credential storage, auto-updaters, code signing, custom URL protocols, local loopback servers, or native installers.
+description: Cross-platform desktop application security filter and structured auditor (DSK-01 to DSK-16) for Electron, Tauri, pure-Rust native GUIs, and OS-level hardening on Windows, macOS, and Linux. Use whenever writing, reviewing, or auditing desktop IPC, WebViews, Electron Fuses/ASAR, Tauri capabilities, Rust native desktop apps (iced, egui, slint, gpui, gtk4, wry), Flatpak/Snap/macOS sandboxing, OS credential storage, auto-updaters, code signing, custom URL protocols, local loopback servers, or native installers.
 ---
 # desktop-security
 
-> Part of **sevia** (`v1.0.2`). Desktop Application Security Module (`DSK-01` to `DSK-16`) for **Electron, Tauri, and OS-level desktop hardening (Windows, macOS, Linux)**.
+> Part of **sevia** (`v1.0.2`). Desktop Application Security Module (`DSK-01` to `DSK-16`) for **Electron, Tauri, pure-Rust native GUIs, and OS-level desktop hardening (Windows, macOS, Linux)**.
 
 Desktop applications run with the full OS user's filesystem, network, and credential privileges. A single XSS, unvalidated IPC handler, disabled Electron fuse, custom protocol injection, or unsigned auto-update turns into immediate local Remote Code Execution (RCE).
 
@@ -15,7 +15,7 @@ Desktop applications run with the full OS user's filesystem, network, and creden
 
 ## Module Routing (Composable 2-Layer)
 
-Inspect project manifests (`package.json`, `forge.config.*`, `electron-builder.*`, `src-tauri/tauri.conf.json`, `src-tauri/capabilities/*.json`, `src-tauri/Cargo.toml`, `.wixproj`, `Info.plist`, `*.entitlements`, `flatpak/*.json`/`*.yml`, `snapcraft.yaml`, `.desktop`) and load **only** the OS(es) and framework in scope—never load macOS/Linux resources for a Windows-only app or vice versa:
+Inspect project manifests (`package.json`, `forge.config.*`, `electron-builder.*`, `src-tauri/tauri.conf.json`, `src-tauri/capabilities/*.json`, `Cargo.toml`, `.wixproj`, `Info.plist`, `*.entitlements`, `flatpak/*.json`/`*.yml`, `snapcraft.yaml`, `.desktop`) and load **only** the OS(es) and framework in scope—never load macOS/Linux resources for a Windows-only app or vice versa:
 
 | File / Module | Load When |
 | :--- | :--- |
@@ -26,6 +26,7 @@ Inspect project manifests (`package.json`, `forge.config.*`, `electron-builder.*
 | **Conditional Cross-Platform Framework Packs** | *(Load **ONLY** when the framework manifest is detected)* |
 | `resources/stacks/electron.md` | Electron (`package.json` with `electron`, `@electron/fuses`, `forge.config.*`, `electron-builder.*`) |
 | `resources/stacks/tauri.md` | Tauri v2 (`src-tauri/`, `tauri.conf.json`, `@tauri-apps/*`) |
+| `resources/stacks/rust-native.md` | Pure-Rust native GUIs (`Cargo.toml` with `iced`, `egui`/`eframe`, `slint`, `gpui`, `gtk4`, `floem`, `dioxus-desktop`, `wry`) |
 
 ## Mandatory Rules (`DSK-01` to `DSK-16`)
 
