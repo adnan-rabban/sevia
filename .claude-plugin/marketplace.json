@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
-    "version": "1.0.2"
+    "version": "1.1.0"
   },
   "plugins": [
     {
       "name": "sevia",
       "source": "./",
       "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
-      "version": "1.0.2",
+      "version": "1.1.0",
       "strict": true
     }
   ]
