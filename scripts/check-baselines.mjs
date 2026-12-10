@@ -147,6 +147,7 @@ async function checkRustCrates(baselines, changes) {
     { key: "jsonwebtoken", pkg: "jsonwebtoken", majorPin: null, minorPin: null },
     { key: "h2", pkg: "h2", majorPin: 0, minorPin: 4 },
     { key: "quinn_proto", pkg: "quinn-proto", majorPin: 0, minorPin: 11 },
+    { key: "serde_json", pkg: "serde_json", majorPin: 1, minorPin: null },
     { key: "tokio", pkg: "tokio", majorPin: 1, minorPin: null },
     { key: "sqlx", pkg: "sqlx", majorPin: 0, minorPin: 8 },
     { key: "tar", pkg: "tar", majorPin: 0, minorPin: 4 },

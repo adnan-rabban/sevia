@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-09",
+  "last_updated": "2026-12-10",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -13,9 +13,9 @@
   "ecosystems": {
     "node": {
       "runtime_baselines": {
-        "22_lts": "22.23.5",
-        "24_lts": "24.22.3",
-        "26_active_lts": "26.13.1"
+        "22_lts": "22.24.0",
+        "24_lts": "24.24.0",
+        "26_active_lts": "26.15.0"
       },
       "bundled_baselines": {
         "undici_node24": "7.30.2",
@@ -50,6 +50,11 @@
       "lockfile_install": "npm ci --ignore-scripts",
       "audit_command": "npm audit --json",
       "advisories": [
+        {
+          "as_of": "2026-12-09",
+          "component": "node",
+          "summary": "17 CVEs fixed across 22.x/24.x/26.x (2026-12-07 release): HTTP/2 stream.respondWithFD() use-after-free DoS (CVE-2026-143941), TLS 1.2 renegotiation client-cert bypass (CVE-2026-143942), IPv6 bracketed hostname verification bypass in tls.checkServerIdentity() (CVE-2026-143943), public PEM parsing event-loop hang in crypto.createPublicKey()/verify() (CVE-2026-143948), proxy credential exposure in unparsable URLs (CVE-2026-144275), HTTP/2 flaws (CVE-2026-143884/143936), and bundled OpenSSL/undici/llhttp/zlib updates."
+        },
         {
           "as_of": "2026-11-11",
           "component": "node",
@@ -215,7 +220,7 @@
       },
       "manual_review_metadata": {
         "rustc_toolchain": {
-          "last_reviewed": "2026-12-09",
+          "last_reviewed": "2026-12-10",
           "scope": "Rust editions, stable rustc & Cargo toolchain (latest stable 1.100.1; 1.100.0 adds Cargo min-publish-age cooldown; crates verified via crates.io OSV)"
         }
       },
@@ -230,6 +235,7 @@
         "jsonwebtoken": "10.3.0",
         "h2": "0.4.16",
         "quinn_proto": "0.11.19",
+        "serde_json": "1.0.157",
         "tokio": "1.53.3",
         "sqlx": "0.8.1",
         "tar": "0.4.46",
@@ -238,6 +244,11 @@
       "lockfile_install": "cargo build --locked --release",
       "audit_command": "cargo audit --json",
       "advisories": [
+        {
+          "as_of": "2026-12-10",
+          "component": "serde_json",
+          "summary": "serde_json fixes Safe Rust stack-overflow abort DoS when parsing untrusted Value (RUSTSEC-2026-0650), RawValue deserialization from a Map skipping JSON validation (RUSTSEC-2026-0649), and bool map-key deserialization producing a non-UTF-8 error message (RUSTSEC-2026-0659)."
+        },
         {
           "as_of": "2026-12-09",
           "component": "tokio_webpki_and_quinn",
