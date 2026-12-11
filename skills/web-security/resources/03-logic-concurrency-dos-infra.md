@@ -1,6 +1,6 @@
 # Business Logic, Concurrency, Edge Caching & Infrastructure Security
 
-> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-15`, `SEC-20`, `SEC-23`–`SEC-27`, `SEC-29`, `SEC-31`, `SEC-33`, `SEC-34`; **OWASP ASVS 5.0 V2, V12, V13, V14, V16**).
+> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-15`, `SEC-18`, `SEC-20`, `SEC-23`–`SEC-27`, `SEC-29`, `SEC-31`, `SEC-33`, `SEC-34`; **OWASP ASVS 5.0 V2, V12, V13, V14, V16**).
 
 **Activation Condition:** Load together with `SKILL.md` whenever building or auditing wallet/credit/coupon logic, state-machine workflows, payment idempotency, background workers/queues, CDN/edge caching, reverse proxy routing (Nginx/Envoy/ALB), custom SaaS domains, decompression/HTTP framing, structured logging, or Docker/TLS deployments. For runtime-specific HTTP/2, Brotli, and HTTPS heap-leak CVEs, pair with `baselines.json` and `resources/stacks/*.md`.
 
@@ -13,7 +13,7 @@
 | **Edge Caching (`SEC-04`, `SEC-15`, `SEC-29`)** | V13 / V14 | `Cache-Control: private, no-store` on authenticated responses; CDN respects origin directives; never reflect unkeyed headers (`X-Forwarded-Host`) |
 | **HTTP Framing & DoS (`SEC-12`, `SEC-27`, `SEC-31`)** | V12 / V13 | End-to-end HTTP/2 (no H2→H1 downgrade), close pooled connections on timeout/error, cap decompression `maxOutputLength`, no early `flushHeaders()` |
 | **Reverse Proxy & DNS (`SEC-09`, `SEC-15`, `SEC-26`)** | V13 | Matching Nginx `location`/`alias` trailing slashes, reject `;`/`..;` path params, remove dangling CNAMEs, DNS `TXT` + SNI/`Host` check on SaaS custom domains |
-| **Logs, Errors & Containers (`SEC-11`, `SEC-31`, `SEC-34`)** | V13 / V16 | Generic error JSON + `request_id`, fail-closed auth/rate-limit `catch`, redact auth/cookie/proxy secrets, `127.0.0.1` DB ports, non-root + `cap_drop: [ALL]` |
+| **Logs, Errors & Containers (`SEC-11`, `SEC-18`, `SEC-31`, `SEC-34`)** | V13 / V16 | Generic error JSON + `request_id`, fail-closed auth/rate-limit `catch`, structured JSON log-forging defense + redaction, append-only security audit trails, `127.0.0.1` DB ports, non-root + `cap_drop: [ALL]` |
 
 ## Patterns
 
@@ -87,13 +87,13 @@
 - **Why:** Attackers claim dangling `CNAME` targets (**Subdomain Takeover**), obtain valid TLS certs for `blog.example.com`, bypass wildcard CORS/CSP, and inject `Domain=.example.com` cookies (**Cookie Tossing**) to fixate sessions or bypass double-submit CSRF on `app.example.com`. Unverified SaaS custom-domain bindings let one tenant hijack another's hostname or TLS routing (`SEC-15`, `SEC-26`).
 - **Fix:** Remove DNS records **before** decommissioning external hosts and audit dangling CNAMEs continuously; lock sensitive cookies with the **`__Host-`** prefix (no `Domain` attribute, `Secure`, `Path=/`); replace `*.example.com` CORS/CSP rules with exact host allowlists; and require per-tenant DNS `TXT` challenge verification plus exact TLS SNI == `Host` tenant routing before issuing certificates or serving custom SaaS domains (`SEC-15`, `SEC-26`, `SEC-31`).
 
-### Stack Trace Leakage, Fail-Closed Defaults & Structured Log Redaction (`SEC-11`, `SEC-34`)
+### Stack Trace Leakage, Fail-Closed Defaults, Log Forging & Structured Redaction (`SEC-11`, `SEC-18`, `SEC-34`; ASVS V16)
 
-- **Tell:** Returning `err.stack`, Python tracebacks, or `APP_DEBUG=true` in production API responses; swallowing auth/rate-limit/Redis errors in `catch` blocks that call `next()` (fail-open); or logging raw request `headers`, `body`, or exception messages containing tokens, cookies, passwords, or proxy URLs (`CVE-2026-123871`).
-- **Why:** Stack traces expose internal file paths, SQL schemas, and framework versions; fail-open `catch` blocks turn transient DB/Redis outages into total auth/rate-limit bypasses; unredacted logs persist live credentials into SIEMs and log aggregators (`SEC-11`, `SEC-34`).
-- **Fix:** Return generic structured JSON errors with a correlation ID (`{"error":"INTERNAL_ERROR","request_id":"..."}`), fail closed (`401`/`403`/`429`/`503`) on every auth, signature, and rate-limit exception, and configure central log redaction across every service (`SEC-11`, `SEC-34`):
+- **Tell:** Returning `err.stack`, Python tracebacks, or `APP_DEBUG=true` in production API responses; swallowing auth/rate-limit/Redis errors in `catch` blocks that call `next()` (fail-open); logging raw request `headers`, `body`, or exception messages containing tokens, cookies, passwords, or proxy URLs (`CVE-2026-123871`); concatenating raw user input into plain-text line logs (`logger.info("Login failed for " + email)`); or storing security audit events only on mutable local app-host files without `actor_id`/`tenant_id`/`request_id`.
+- **Why:** Stack traces expose internal file paths, SQL schemas, and framework versions; fail-open `catch` blocks turn transient DB/Redis outages into total auth/rate-limit bypasses; unredacted logs persist live credentials into SIEMs; raw `\r\n` or ANSI escape sequences in line-oriented logs inject forged audit lines or corrupt SIEM/terminal parsers (**Log Injection / `CWE-117`**, ASVS `V16`); and local-only mutable logs can be erased during host compromise (`SEC-11`, `SEC-18`, `SEC-34`).
+- **Fix:** Return generic structured JSON errors with a correlation ID (`{"error":"INTERNAL_ERROR","request_id":"..."}`), fail closed (`401`/`403`/`429`/`503`) on every auth, signature, and rate-limit exception, emit strictly **structured JSON logs** isolating untrusted fields (stripping control bytes `\x00-\x1f\x7f` on log-forwarded strings), configure central secret redaction, and ship immutable security audit events (auth failures, MFA/role changes, `SEC-18` admin/service-role bypasses, webhook rejections) to append-only / write-once remote sinks (`SEC-11`, `SEC-18`, `SEC-34`):
   ```ts
-  // Pino structured log redaction + fail-closed global error handler (Node.js)
+  // Pino structured JSON redaction + control-char sanitizer (blocks CWE-117 log forging) + fail-closed error handler
   import pino from 'pino';
 
   export const logger = pino({
@@ -102,6 +102,12 @@
       censor: '[REDACTED]',
     },
   });
+
+  export const cleanLogValue = (v: string, maxLen = 256) => v.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, maxLen);
+
+  export function auditSecurityEvent(event: string, ctx: { requestId: string; actorId: string; tenantId: string; target?: string }) {
+    logger.info({ audit: true, event, ...ctx, target: ctx.target ? cleanLogValue(ctx.target) : undefined }, 'security_audit');
+  }
 
   export function errorHandler(err: unknown, req: Request & { id?: string }, res: Response) {
     logger.error({ err, requestId: req.id }, 'Unhandled request error');
@@ -137,5 +143,5 @@
 - [ ] Proxy-to-origin runs end-to-end HTTP/2 (or closes HTTP/1.1 connections on timeout/error), decompression streams cap `maxOutputLength`, `flushHeaders()` never precedes body validation, and runtimes meet `baselines.json` (`SEC-12`, `SEC-27`, `SEC-31`).
 - [ ] Reverse proxies match trailing slashes on `location`/`alias`, block `..;/` and inconsistent path normalization, and never substitute for backend authorization (`SEC-09`, `SEC-15`).
 - [ ] No dangling `CNAME` records exist, sensitive cookies use `__Host-` (no `Domain=.example.com`), CORS/CSP avoid `*.example.com`, and SaaS custom domains enforce DNS `TXT` ownership + SNI/`Host` tenant binding (`SEC-15`, `SEC-26`, `SEC-31`).
-- [ ] Production errors fail closed without stack traces (`request_id` only), and structured logs redact auth headers, cookies, passwords, tokens, and proxy URLs (`SEC-11`, `SEC-34`).
+- [ ] Production errors fail closed without stack traces (`request_id` only), structured JSON logs redact secrets and strip control characters against log forging (`CWE-117`), and critical security/admin events write tamper-evident audit records (`SEC-11`, `SEC-18`, `SEC-34`, ASVS V16).
 - [ ] Docker internal DB/cache ports bind strictly to `127.0.0.1`, containers run non-root with `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`, mTLS prefers `TLSv1.3`, and TLS keys/sessions rotate post-patch (`SEC-31`).

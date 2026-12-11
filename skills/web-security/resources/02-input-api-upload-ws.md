@@ -1,6 +1,6 @@
 # Input, API, SSRF, Uploads & Real-Time Security
 
-> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-01`, `SEC-03`, `SEC-04`, `SEC-08`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-16`, `SEC-17`, `SEC-22`, `SEC-27`, `SEC-30`; **OWASP ASVS 5.0 V1, V2, V4, V5**).
+> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-01`, `SEC-03`, `SEC-04`, `SEC-08`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-14`, `SEC-15`, `SEC-16`, `SEC-17`, `SEC-22`, `SEC-27`, `SEC-30`, `SEC-33`; **OWASP API Security Top 10:2023** & **OWASP ASVS 5.0 V1, V2, V4, V5**).
 
 **Activation Condition:** Load together with `SKILL.md` whenever building or auditing API handlers (REST, GraphQL, gRPC), database/search queries, outbound URL fetchers, PDF/headless renderers, transactional emails, file/archive/media uploads, CSV exports, WebSockets, or Server-Sent Events (SSE). For language-specific SSRF/ORM idioms and CVEs, pair with the matching pack in `resources/stacks/` (`baas-nextjs-payments.md`, `python.md`, `go.md`, `php.md`, `java.md`, `rust.md`).
 
@@ -11,7 +11,8 @@
 | **Injection & Email (`SEC-01`, `SEC-22`)** | V1 / V2 | Parameterized bindings, primitive NoSQL checks, allowlisted `ORDER BY`, `shell: false` + `--`, static templates, strip `\r\n` from mail headers |
 | **XML, OOXML & Deserialization (`SEC-01`, `SEC-04`)** | V1 / V5 | Disable DTD/external entities (incl. `.docx`/`.xlsx` OOXML), cap unzip size, use JSON / `yaml.safe_load` instead of `pickle`/`unserialize`/`ObjectInputStream` |
 | **SSRF & PDF/Headless (`SEC-08`)** | V1 / V4 | Unified URL parsing, connect-time IP pinning (`BlockList` + IPv4-mapped IPv6), manual redirects, no credential forwarding, isolated egress for PDF/Chromium |
-| **REST, GraphQL, gRPC & Search (`SEC-03`, `SEC-11`, `SEC-27`)** | V4 / V8 | Output DTOs, pagination `<= 100`, GraphQL depth/cost/alias/batch caps + introspection off, gRPC reflection off + auth interceptors, mandatory `tenant_id` in search filters |
+| **REST, GraphQL, gRPC & Search (`SEC-03`, `SEC-11`, `SEC-27`)** | V4 / V8 | Output DTOs, pagination `<= 100`, strict `Content-Type` (`415`), GraphQL depth/cost/alias/batch caps + introspection off, gRPC reflection off + auth interceptors, mandatory `tenant_id` in search filters |
+| **API Inventory & 3P Consumption (`SEC-04`, `SEC-08`, `SEC-14`, `SEC-33`)** | V4 / API9–10 | Sunset deprecated `/v1/` routes, gate/disable prod OpenAPI/Swagger UIs, validate all third-party API responses via strict DTOs + byte caps + manual redirects |
 | **Files, Media & Exports (`SEC-09`, `SEC-16`)** | V5 | `realpath` containment (Zip Slip), magic-byte raster allowlist, reject SVGs, FFmpeg `-protocol_whitelist`, neutralize CSV formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) |
 | **WebSockets & SSE (`SEC-17`, `SEC-27`)** | V4 / V7 | Exact `Origin` check, `HttpOnly`/ticket auth, `maxPayload <= 64kb`, per-frame auth, SSE CRLF stripping, active stream teardown on session revocation |
 
@@ -102,6 +103,37 @@
   }
   ```
 
+### Shadow/Deprecated APIs, Exposed OpenAPI Docs & Strict `Content-Type` (`SEC-14`, `SEC-15`, `SEC-27`; `API9:2023`, ASVS V4)
+
+- **Tell:** Leaving deprecated API versions (`/api/v1/`), beta/debug endpoints, or interactive docs (`/swagger`, `/docs`, `/redoc`, `/openapi.json`, GraphiQL) exposed in production without current auth or rate limits; or parsing JSON request bodies even when `Content-Type` is `text/plain` or omitted.
+- **Why:** Attackers bypass hardened `/v2/` auth, DTO validation, and rate limits by hitting unmaintained shadow/zombie endpoints (`API9:2023`); public production OpenAPI specs enumerate internal/admin routes; and permissive JSON parsing on `text/plain` requests enables simple cross-origin CSRF without CORS preflight (ASVS `V4`, `SEC-15`).
+- **Fix:** Maintain a route inventory checked against CI-generated OpenAPI/router manifests; sunset deprecated versions with `Deprecation`/`Sunset` headers and hard decommissioning dates (keeping modern auth and rate limits enforced until removal); disable or admin-gate Swagger/OpenAPI/GraphiQL in production; and require exact `Content-Type: application/json` (ignoring `; charset=utf-8` parameters) on JSON mutation endpoints, returning `415 Unsupported Media Type` on mismatch (`SEC-14`, `SEC-27`).
+
+### Unsafe Consumption of Third-Party & Partner APIs (`SEC-04`, `SEC-08`, `SEC-27`, `SEC-33`; `API10:2023`)
+
+- **Tell:** Treating JSON/XML/redirect responses from payment, shipping, enrichment, OAuth, or partner SaaS APIs as trusted internal data — interpolating upstream fields straight into SQL, HTML, or redirects, buffering unbounded response bodies, or following arbitrary `3xx` redirects with credentials.
+- **Why:** If a third-party provider is compromised, misconfigured, or MITM'd, attacker-controlled upstream responses inject stored XSS, SQLi, SSRF via redirect, or OOM DoS directly into your application (`API10:2023`).
+- **Fix:** Enforce TLS (`SEC-08`), explicit timeouts (`SEC-33`), `redirect: 'manual'`, strict response byte caps (`<= 1–5 MiB`), and parse **every third-party API response** through the same strict allowlist DTO schema (`Zod`/`Pydantic`) and output-encoding rules applied to direct end-user input (`SEC-04`, `SEC-27`):
+  ```ts
+  // Bounded, schema-validated consumption of a third-party partner API (API10:2023)
+  import { z } from 'zod';
+
+  const PartnerAddressSchema = z.object({
+    city: z.string().max(100),
+    countryCode: z.string().regex(/^[A-Z]{2}$/),
+  }).strict();
+
+  export async function fetchPartnerAddress(url: string, maxBytes = 65_536) {
+    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5_000) });
+    if (res.status !== 200 || !res.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+      throw new Error(`Unexpected upstream response (${res.status})`);
+    }
+    const raw = Buffer.from(await res.arrayBuffer());
+    if (raw.byteLength > maxBytes) throw new Error('Upstream response exceeded byte cap');
+    return PartnerAddressSchema.parse(JSON.parse(raw.toString('utf8'))); // untrusted until parsed
+  }
+  ```
+
 ### Prototype Pollution in Deep Merges & Dynamic Key Assignment (`SEC-04`)
 
 - **Tell:** Recursively merging untrusted JSON into plain JS objects (`merge(target, req.body)`) or performing `obj[userKey][subKey] = val` without blocking prototype keys.
@@ -159,7 +191,8 @@
 - [ ] XML and OOXML (`.docx`/`.xlsx`) parsers disable DTD/external entities and cap archive expansion; untrusted payloads never touch `pickle`, `yaml.load`, `unserialize`, or `ObjectInputStream` (`SEC-01`, `SEC-04`, `SEC-27`).
 - [ ] Outbound URL fetchers reject control bytes and non-`https:`, enforce connect-time IP pinning (`BlockList` / `Dialer.Control` / `CURLOPT_RESOLVE` blocking private/CGNAT/metadata/IPv4-mapped IPv6), disable auto-redirects, and never forward stored secrets to caller-supplied URLs (`SEC-08`).
 - [ ] Headless browsers and PDF renderers sanitize input HTML, disable `file://` and non-allowlisted requests, and run in egress-isolated workers without routes to RFC 1918 or `169.254.169.254` (`SEC-08`, `SEC-09`, `SEC-31`).
-- [ ] REST uses output DTOs and pagination `<= 100`; GraphQL disables prod introspection and enforces depth, cost, alias, batch, and per-resolver BOLA guards; gRPC disables reflection with auth interceptors; shared search indices inject immutable `tenant_id` filters (`SEC-03`, `SEC-11`, `SEC-27`).
+- [ ] REST uses output DTOs, pagination `<= 100`, and strict `Content-Type: application/json` (`415` on mismatch); GraphQL disables prod introspection and enforces depth, cost, alias, batch, and per-resolver BOLA guards; gRPC disables reflection with auth interceptors; shared search indices inject immutable `tenant_id` filters (`SEC-03`, `SEC-11`, `SEC-27`, ASVS V4).
+- [ ] Deprecated/shadow API routes are inventoried and sunset with active auth/rate limits, production Swagger/OpenAPI/GraphiQL docs are disabled or admin-gated (`API9:2023`), and all third-party API responses enforce TLS, timeouts, `redirect: 'manual'`, byte caps, and strict DTO validation (`API10:2023`, `SEC-04`, `SEC-08`, `SEC-33`).
 - [ ] Deep merges and dynamic maps block `__proto__`, `constructor`, and `prototype` (`SEC-04`).
 - [ ] File downloads and archive extractions enforce canonical `realpath` containment and reject symlinks (blocking path traversal and Zip Slip) (`SEC-09`).
 - [ ] Uploads verify raster magic bytes, reject SVGs, use UUID keys outside web root, restrict FFmpeg with `-protocol_whitelist`, and CSV exports neutralize formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) (`SEC-09`, `SEC-16`, `SEC-01`).

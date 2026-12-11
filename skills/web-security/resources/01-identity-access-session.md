@@ -15,6 +15,7 @@
 | **SAML 2.0 SSO (`SEC-06`, `SEC-01`)** | V6.8 | Single XML parser for signature + extraction, DTD/entity ban, strict assertion/XPath binding, reject multiple `SignedInfo`/duplicate assertions |
 | **Authorization & Multi-Tenancy (`SEC-03`, `SEC-04`)** | V8 | DAL ownership/tenant predicates (BOLA), per-action role/policy gates (BFLA), strict DTO allowlists (BOPLA), transaction-local DB tenant scoping (`set_config(..., true)`) |
 | **Sessions, Magic Links & Recovery (`SEC-14`, `SEC-15`, `SEC-26`)** | V6.4 / V7 | `__Host-` + `HttpOnly; Secure; SameSite=Lax/Strict`, rotate ID on login/privesc, `POST`-only magic-link consumption, canonical email normalization, pinned `APP_BASE_URL` |
+| **AEAD Crypto & Key Lifecycle (`SEC-07`, `SEC-21`)** | V11 / V14 | Constant-time comparisons, AEAD (`AES-256-GCM`/`ChaCha20-Poly1305`), versioned `key_id` rotation, KMS DEK/KEK envelope encryption, per-record AAD binding |
 
 ## Patterns
 
@@ -112,11 +113,33 @@
   COMMIT;
   ```
 
-### Session Fixation, Cookie Hardening, Constant-Time Equality & AEAD Crypto (`SEC-07`, `SEC-21`, `SEC-26`)
+### Session Fixation, Cookie Hardening, Constant-Time Equality & AEAD Key Lifecycle (`SEC-07`, `SEC-21`, `SEC-26`; ASVS V7, V11, V14)
 
-- **Tell:** Setting session cookies without `HttpOnly`, `Secure`, `SameSite`, or `__Host-` prefix; keeping the same session ID across login/privilege escalation; leaving existing sessions active after password reset or MFA change; comparing API keys/HMACs with `===`/`==`; or encrypting data at rest with `AES-ECB`, unauthenticated `AES-CBC`, or static IVs/nonces.
-- **Why:** Weak cookie flags expose sessions to XSS, CSRF, and subdomain cookie tossing (`Domain=.example.com`); static IDs enable session fixation; non-constant-time equality leaks timing side channels; unauthenticated ciphers allow ciphertext tampering and padding oracles (`SEC-07`, `SEC-21`, `SEC-26`, ASVS V7 / V11).
-- **Fix:** Name session cookies with `__Host-` (forces `Secure`, `Path=/`, and omits `Domain`) alongside `HttpOnly; SameSite=Lax` (or `Strict`) and bounded idle + absolute TTLs; regenerate session IDs on login/privilege change and revoke active sessions/refresh families on password or MFA changes (`SEC-26`). Compare all secrets/HMACs in constant time (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`, `subtle::ConstantTimeEq`) (`SEC-07`), and encrypt sensitive fields using **AEAD** (`AES-256-GCM` or `ChaCha20-Poly1305`) with a fresh 12-byte CSPRNG nonce per operation (`SEC-21`).
+- **Tell:** Setting session cookies without `HttpOnly`, `Secure`, `SameSite`, or `__Host-` prefix; keeping the same session ID across login/privilege escalation; leaving existing sessions active after password reset or MFA change; comparing API keys/HMACs with `===`/`==`; encrypting data at rest with `AES-ECB`, unauthenticated `AES-CBC`, static IVs/nonces, or a single unversioned master key without KMS envelope wrapping or AAD binding.
+- **Why:** Weak cookie flags expose sessions to XSS, CSRF, and subdomain cookie tossing (`Domain=.example.com`); static IDs enable session fixation; non-constant-time equality leaks timing side channels; unauthenticated ciphers allow ciphertext tampering and padding oracles; unversioned keys block emergency rotation, missing AAD allows cross-row ciphertext swapping between records/tenants, and reusing or exceeding `2^32` random 96-bit `AES-256-GCM` nonces under one key breaks GCM authenticity (`SEC-07`, `SEC-21`, `SEC-26`, ASVS V7 / V11 / V14).
+- **Fix:** Name session cookies with `__Host-` (forces `Secure`, `Path=/`, and omits `Domain`) alongside `HttpOnly; SameSite=Lax` (or `Strict`) and bounded idle + absolute TTLs; regenerate session IDs on login/privilege change and revoke active sessions/refresh families on password or MFA changes (`SEC-26`). Compare all secrets/HMACs in constant time (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`, `subtle::ConstantTimeEq`) (`SEC-07`). For application encryption (`SEC-21`), use **AEAD** (`AES-256-GCM` or `ChaCha20-Poly1305`) with a fresh 12-byte CSPRNG nonce per write, prefix every ciphertext with a **versioned `key_id`** for zero-downtime key rotation (decrypt with prior keys, encrypt with active key), use **KMS envelope encryption** (per-record/per-tenant DEK wrapped by a KMS/HSM KEK) so KEK rotation avoids bulk re-encryption, bind record context (`tenant_id|record_id|column`) as **AAD**, and rotate random-nonce `AES-256-GCM` keys well before `2^32` encryptions (or use `XChaCha20-Poly1305` / `AES-GCM-SIV` for high-volume random nonces):
+  ```ts
+  // Versioned AEAD field encryption with AAD binding (supports zero-downtime key rotation, ASVS V11)
+  import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+
+  export function encryptField(plaintext: string, keyId: string, dek: Buffer, aadContext: string): string {
+    const iv = randomBytes(12); // rotate DEK well before 2^32 random AES-GCM writes (or use KMS DEK per record)
+    const cipher = createCipheriv('aes-256-gcm', dek, iv);
+    cipher.setAAD(Buffer.from(aadContext, 'utf8')); // e.g. `${tenantId}|${recordId}|ssn` prevents cross-row swap
+    const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    return `v2:${keyId}:${iv.toString('base64url')}:${ct.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}`;
+  }
+
+  export function decryptField(envelope: string, keyring: Map<string, Buffer>, aadContext: string): string {
+    const [ver, keyId, ivB64, ctB64, tagB64] = envelope.split(':');
+    const dek = ver === 'v2' ? keyring.get(keyId) : undefined;
+    if (!dek || !ivB64 || !ctB64 || !tagB64) throw new Error('Invalid ciphertext envelope or retired key');
+    const decipher = createDecipheriv('aes-256-gcm', dek, Buffer.from(ivB64, 'base64url'));
+    decipher.setAAD(Buffer.from(aadContext, 'utf8'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64url')), decipher.final()]).toString('utf8');
+  }
+  ```
 
 ### Account Enumeration, OTP/SMS Bombing, Magic-Link `GET` Pre-Consumption & Unicode ATO (`SEC-14`, `SEC-15`, `SEC-27`)
 
@@ -136,5 +159,5 @@
 - [ ] WebAuthn/Passkey verification checks exact `origin`, `type`, `rpIdHash`, server-side `UP` + `UV` flags, atomic single-use `60–120s` challenges, and device-bound `signCount` regression (`SEC-06`, `SEC-28`).
 - [ ] SAML SSO uses a single patched XML parser with DTD disabled, extracts claims only from the verified signed node, and blocks assertion replay (`SEC-06`, `SEC-01`).
 - [ ] Every DAL query enforces `user_id`/`tenant_id` (BOLA), every privileged action enforces role/policy checks (BFLA), DTOs strip/forbid unknown fields (BOPLA), and pooled multi-tenant DB sessions use transaction-local `set_config(..., true)` + fail-closed `current_setting(..., false)` (`SEC-03`, `SEC-04`, `SEC-13`, `SEC-34`).
-- [ ] Session cookies use `__Host-`, `HttpOnly`, `Secure`, `SameSite`, rotate on login/privesc, and revoke on password/MFA change; secret comparisons are constant-time and at-rest encryption uses AEAD with unique nonces (`SEC-07`, `SEC-21`, `SEC-26`).
+- [ ] Session cookies use `__Host-`, `HttpOnly`, `Secure`, `SameSite`, rotate on login/privesc, and revoke on password/MFA change; secret comparisons are constant-time and at-rest encryption uses AEAD with unique nonces, versioned `key_id` rotation, KMS DEK/KEK wrapping, and per-record AAD binding (`SEC-07`, `SEC-21`, `SEC-26`, ASVS V11).
 - [ ] Auth/OTP/invite endpoints enforce uniform errors, per-IP + per-account rate/bombing limits, `POST`-only magic-link consumption, canonical Unicode identifier normalization, pinned `APP_BASE_URL`, and exact trusted-proxy CIDRs (`SEC-14`, `SEC-15`, `SEC-27`).
