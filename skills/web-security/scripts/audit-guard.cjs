@@ -103,6 +103,10 @@ const ENTRY_POINT_PATTERNS = [
     type: 'crypto_or_rng',
     regex: /(?:\bhashlib\.(?:md5|sha1)\s*\(|\bcreateHash\s*\(\s*['"](?:md5|sha1)['"]\s*\)|['"]crypto\/(?:md5|sha1)['"]|['"]math\/rand(?:\/v2)?['"])/,
   },
+  {
+    type: 'frontend_secret_or_storage',
+    regex: /(?:\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD)\b|\b(?:localStorage|sessionStorage)\.setItem\s*\(\s*['"][^'"]*(?:token|jwt|auth|refresh|session)[^'"]*['"])/i,
+  },
 ];
 
 const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
@@ -785,7 +789,7 @@ function safeReadText(filePath) {
   }
 }
 
-function detectStacks(files, fileCache) {
+function detectStacks(files, fileCache, rootDir = '') {
   const stacks = new Set();
   const baseNames = new Set(files.map((f) => path.basename(f)));
   const posixPaths = files.map((f) => toPosixPath(f));
@@ -803,7 +807,18 @@ function detectStacks(files, fileCache) {
         if (allDeps.next) stacks.add('nextjs');
         if (Object.keys(allDeps).some((k) => k.startsWith('@supabase/'))) stacks.add('supabase');
         if (allDeps.firebase || allDeps['firebase-admin']) stacks.add('firebase');
-        if (allDeps.react || allDeps.vue || allDeps.svelte) stacks.add('frontend_web');
+        if (
+          allDeps.react ||
+          allDeps.vue ||
+          allDeps.svelte ||
+          allDeps['@angular/core'] ||
+          allDeps.astro ||
+          allDeps['solid-js'] ||
+          allDeps.preact ||
+          allDeps.nuxt
+        ) {
+          stacks.add('frontend_web');
+        }
         if (allDeps.stripe || allDeps['midtrans-client'] || allDeps['xendit-node']) stacks.add('payments');
       } catch {
         // Ignore malformed package.json during static scan
@@ -814,7 +829,15 @@ function detectStacks(files, fileCache) {
   if ([...baseNames].some((n) => n.startsWith('next.config.'))) {
     stacks.add('nextjs');
   }
-  if (files.some((f) => f.endsWith('.vue') || f.endsWith('.svelte'))) {
+  if (
+    files.some((f) => {
+      const ext = path.extname(f).toLowerCase();
+      if (ext !== '.vue' && ext !== '.svelte' && ext !== '.astro' && ext !== '.html') return false;
+      const base = path.basename(f);
+      const relPosix = rootDir ? toPosixPath(path.relative(rootDir, f)) : toPosixPath(f);
+      return !isTestOrFixturePath(relPosix, base);
+    })
+  ) {
     stacks.add('frontend_web');
   }
 
@@ -897,6 +920,7 @@ const HIGH_PRIORITY_ENTRY_CATEGORIES = new Set([
   'injection_or_deserialization_sink',
   'firebase_rules',
   'ai_or_mcp_tool',
+  'frontend_secret_or_storage',
 ]);
 
 function getEntryPriority(ep) {
@@ -943,7 +967,7 @@ function buildInventory(targetDir = '.', options = {}) {
   const resolvedRoot = path.resolve(targetDir || '.');
   const allFiles = walkFiles(resolvedRoot);
   const fileCache = new Map();
-  const stacks = detectStacks(allFiles, fileCache);
+  const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
@@ -1656,6 +1680,37 @@ function runSelfTest() {
     }
   } finally {
     fs.rmSync(tmpCap, { recursive: true, force: true });
+  }
+
+  const tmpWebDetect = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-guard-web-'));
+  try {
+    const ngDir = path.join(tmpWebDetect, 'angular-app');
+    fs.mkdirSync(ngDir, { recursive: true });
+    fs.writeFileSync(path.join(ngDir, 'package.json'), JSON.stringify({ dependencies: { '@angular/core': '^19.0.0' } }));
+    const ngInv = buildInventory(ngDir);
+    assert(ngInv.web_pack_active === true && ngInv.detected_stacks.includes('frontend_web'), 'detects Angular for frontend_web');
+
+    const htmlDir = path.join(tmpWebDetect, 'vanilla-html');
+    fs.mkdirSync(htmlDir, { recursive: true });
+    fs.writeFileSync(path.join(htmlDir, 'index.html'), '<!doctype html><html><body>Hi</body></html>\n');
+    fs.writeFileSync(
+      path.join(htmlDir, 'app.js'),
+      "const k = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;\nlocalStorage.setItem('auth_token', jwt);\n"
+    );
+    const htmlInv = buildInventory(htmlDir);
+    assert(htmlInv.web_pack_active === true && htmlInv.detected_stacks.includes('frontend_web'), 'detects non-test vanilla HTML for frontend_web');
+    assert(
+      htmlInv.entry_points.some((ep) => ep.categories.includes('frontend_secret_or_storage')),
+      'surfaces SEC-35 public env secret and WEB-02 localStorage auth token in entry_points'
+    );
+
+    const testHtmlDir = path.join(tmpWebDetect, 'only-test-html');
+    fs.mkdirSync(path.join(testHtmlDir, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(testHtmlDir, 'tests', 'report.html'), '<html></html>\n');
+    const testHtmlInv = buildInventory(testHtmlDir);
+    assert(testHtmlInv.web_pack_active === false, 'ignores test-directory HTML when detecting frontend_web');
+  } finally {
+    fs.rmSync(tmpWebDetect, { recursive: true, force: true });
   }
 
   console.log(JSON.stringify({ status: 'ok', tests_passed: assertions.length }, null, 2));

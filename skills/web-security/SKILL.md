@@ -90,7 +90,7 @@ Full remediation patterns live in `resources/01` through `resources/05`.
 - **SEC-26 (Hardened Session Cookies):** Set `HttpOnly`, `Secure`, `SameSite=Lax` (or `Strict`), bounded TTLs, and rotate session IDs on login or privilege change.
 - **SEC-27 (Resource, Streaming & Parser Caps):** Enforce layered rate limits, body caps (`100kb` JSON, `1mb` forms), pagination caps (`<= 100`), decompression `maxOutputLength`, and safe HTTP/2 flushing.
 - **SEC-28 (CSPRNG Requirement):** Use OS-backed CSPRNGs (`crypto.randomBytes`, `secrets`, `crypto/rand`, `random_bytes`) for tokens, OTPs, and nonces, never `Math.random()`.
-- **SEC-29 (Transport & Content-Type Headers):** Set `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy` (browser CSP and framing live in `WEB-03`).
+- **SEC-29 (Transport & Content-Type Headers):** Set `Strict-Transport-Security` (do not add `includeSubDomains; preload` until every internal/staging subdomain serves valid HTTPS), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy` (browser CSP and framing live in `WEB-03`).
 - **SEC-30 (ReDoS Prevention):** Avoid catastrophic backtracking in regexes and bound input length before evaluation.
 - **SEC-31 (Container, Network & TLS Hardening):** Run containers non-root with `cap_drop: [ALL]`, bind internal Docker ports to `127.0.0.1`, enforce `TLSv1.3` on mTLS servers, and rotate exposed TLS keys/sessions post-patch.
 - **SEC-32 (Deterministic CI/CD & 3-Gate Rollout):** Install from lockfiles with scripts disabled where supported, pin GitHub Actions to 40-char SHAs, avoid untrusted PR checkout on `pull_request_target`, and verify patched runtimes across Delivery, Activation, and Compatibility gates.
@@ -117,6 +117,7 @@ Full remediation patterns live in `resources/01` through `resources/05`.
 
 ## Adaptive Delivery Gate
 
+- **Evidence Rule:** Any `PASS` verdict on verifiable controls (guard red flags, lockfile audits, negative tests) must cite actual command/test output; if a check was not executed, report `UNVERIFIED` instead of `PASS`.
 - **Compact Gate** (small single-file `during` edits with `EXPOSURE <= 3`, `PRIVILEGE <= 3`, and no auth/payment/AI/BaaS changes): 3 lines: (1) `Mode & Stack` + dials (`EXPOSURE X / PRIVILEGE X`), (2) `Hard Gate: PASS/FAIL` + triggered Tier 2 rules (or `None`), (3) `SECURITY DELIVERY GATE: PASS/FAIL` + 1-sentence summary of attacks blocked.
 - **Full 5-Block Gate** (multi-file builds, `EXPOSURE >= 4` or `PRIVILEGE >= 4`, auth/payment/AI/BaaS surfaces, or post-approval `after` fixes):
   1. **Mode, Stack & Surface:** Active mode, detected stacks, dials (`EXPOSURE X / PRIVILEGE X`).
