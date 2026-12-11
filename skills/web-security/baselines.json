@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-10",
+  "last_updated": "2026-12-12",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -27,10 +27,12 @@
       "packages": {
         "next_16": "16.4.5",
         "next_15": "15.5.29",
+        "react_server_dom_webpack": "19.3.1",
+        "mcp_sdk": "1.32.2",
         "sharp": "0.35.5",
         "librsvg": "2.63.2",
         "netlify_plugin_nextjs": "5.16.6",
-        "supabase_realtime": "2.111.2",
+        "supabase_realtime": "2.146.0",
         "supabase_auth_gotrue": "2.185.0"
       },
       "manual_review_metadata": {
@@ -39,7 +41,7 @@
           "scope": "native SVG parser bundled via sharp prebuilds or OS packages"
         },
         "supabase_realtime": {
-          "last_reviewed": "2026-12-01",
+          "last_reviewed": "2026-12-11",
           "scope": "self-hosted (managed Supabase Cloud is patched by Supabase)"
         },
         "supabase_auth_gotrue": {
@@ -50,6 +52,11 @@
       "lockfile_install": "npm ci --ignore-scripts",
       "audit_command": "npm audit --json",
       "advisories": [
+        {
+          "as_of": "2026-12-11",
+          "component": "react_rsc_supabase_and_mcp",
+          "summary": "react-server-dom-webpack/parcel/turbopack 19.3.1 fixes unauthenticated React Server Components RCE (CVE-2026-126187 / GHSA-xqc2-xf4c-x3h3) and Server Functions DoS (CVE-2026-130165) on top of prior React2Shell (CVE-2025-55182); @modelcontextprotocol/sdk 1.32.2 fixes OAuth credential leakage to server-chosen authorization servers (CVE-2026-104850), shared-transport cross-client leaks (CVE-2026-25536/111770), cross-service bearer acceptance (CVE-2026-111771), cross-origin redirect header/body leaks (CVE-2026-111769), and task/validation flaws (CVE-2026-111767/111768); self-hosted supabase/realtime 2.146.0 fixes cross-tenant private channel delimiter injection (GHSA-2rcv-vpjw-5g6c) and unvalidated JSON frame splicing enabling postgres_changes event forgery (GHSA-9vjf-j9f7-j42c)."
+        },
         {
           "as_of": "2026-12-09",
           "component": "node",
@@ -91,22 +98,23 @@
         "3_11_min": "3.11.18",
         "3_12_min": "3.12.16",
         "3_13_min": "3.13.18",
-        "3_14_min": "3.14.10",
-        "3_15_min": "3.15.2"
+        "3_14_min": "3.14.11",
+        "3_15_min": "3.15.3"
       },
       "manual_review_metadata": {
         "cpython_runtimes": {
-          "last_reviewed": "2026-12-07",
+          "last_reviewed": "2026-12-11",
           "scope": "CPython 3.11-3.15 active/security branches (3.10 reached EOL Oct 2026)"
         }
       },
       "packages": {
         "django_6_1": "6.1.4",
         "django_5_2_lts": "5.2.20",
+        "fastapi": "0.163.2",
         "starlette": "1.3.1",
         "werkzeug": "3.1.9",
         "pillow": "13.0.0",
-        "authlib": "1.9.8",
+        "authlib": "1.9.11",
         "urllib3": "2.8.0",
         "python_multipart": "0.0.31",
         "jinja2": "3.1.6"
@@ -114,6 +122,11 @@
       "lockfile_install": "uv sync --locked --no-dev || pip install --require-hashes -r requirements.txt",
       "audit_command": "pip-audit --format json",
       "advisories": [
+        {
+          "as_of": "2026-12-11",
+          "component": "cpython_fastapi_and_authlib",
+          "summary": "CPython 3.15.3 & 3.14.11 (2026-12-08) fix http.cookies semicolon injection (CVE-2026-16052), gzip/tarfile/zipfile CLI sys.path[0] shadowing (CVE-2026-115791), and bundled libexpat 2.11.0 (CVE-2026-124317/128241/134703) and zstd 1.6.0 (CVE-2026-124851); FastAPI 0.163.2 fixes quadratic request-parameter DoS (GHSA-f56c-v883-vx8r); Authlib 1.9.11 fixes javascript: URIs in dynamic client registration (GHSA-vg67-6p2g-mfhc), dropped custom ID-token claim validators (GHSA-j9px-qhmf-w8c3), and OAuth2Client.fetch_token() login CSRF fallback (GHSA-2c3j-qwxw-7hg9)."
+        },
         {
           "as_of": "2026-11-30",
           "component": "cpython_and_web",
@@ -132,23 +145,28 @@
     "go": {
       "runtime_baselines": {
         "supported_min": "1.26",
-        "1_27_min": "1.27.4",
-        "1_26_min": "1.26.11"
+        "1_27_min": "1.27.5",
+        "1_26_min": "1.26.12"
       },
       "packages": {
         "x_crypto": "0.59.0",
-        "x_net": "0.62.0",
+        "x_net": "0.64.0",
         "x_oauth2": "0.27.0",
         "fiber_v2": "2.52.14",
-        "fiber_v3": "3.4.0",
+        "fiber_v3": "3.7.0",
         "gin": "1.9.1",
-        "echo_v4": "4.16.3",
-        "chi_v5": "5.4.0",
+        "echo_v4": "4.16.6",
+        "chi_v5": "5.5.0",
         "golang_jwt_v5": "5.2.2"
       },
       "lockfile_install": "go mod verify && go build -mod=readonly ./...",
       "audit_command": "govulncheck -json ./...",
       "advisories": [
+        {
+          "as_of": "2026-12-11",
+          "component": "stdlib_x_net_chi_fiber_echo",
+          "summary": "Go 1.27.5/1.26.12 & x/net 0.64.0 fix media-type & mime/multipart header memory pinning (CVE-2026-97048/97049, GO-2026-7037/7039), encoding/json unused-error memory DoS (CVE-2026-97050 / GO-2026-7038), HTTPS proxy HTTP/2 connection-pool authority confusion (CVE-2026-97053 / GO-2026-7049), and IDNA/ReverseProxy trailer CPU DoS (CVE-2026-97044/97047, GO-2026-7051/7052); chi/v5 fixes SupressNotFound middleware route-context mutation (CVE-2026-118681 / GO-2026-6824); Fiber v3 3.7.0 fixes static path decoding bypassing protected route middleware (GHSA-hm6m-gjf5-ccj6); Echo v4 4.16.6 fixes static prefix sibling matching and proxy Rewrite dot-segment auth bypasses (GHSA-76qj-xf66-r429, GHSA-w5j2-g3fc-pwr6)."
+        },
         {
           "as_of": "2026-11-30",
           "component": "stdlib_and_x",
@@ -179,24 +197,29 @@
         }
       },
       "packages": {
-        "laravel_13": "13.44.1",
-        "laravel_12": "12.74.0",
-        "symfony_http_foundation_8": "8.1.7",
-        "symfony_http_foundation_7": "7.4.19",
-        "symfony_http_foundation_6_4": "6.4.46",
-        "symfony_security_http_8": "8.1.11",
-        "symfony_security_http_7": "7.4.23",
-        "symfony_http_kernel_8": "8.1.11",
-        "symfony_http_kernel_7": "7.4.23",
-        "twig": "3.27.0",
-        "livewire_4": "4.4.8",
-        "livewire_3": "3.8.3",
-        "guzzle_8": "8.0.1",
-        "guzzle_7": "7.15.2"
+        "laravel_13": "13.46.0",
+        "laravel_12": "12.77.0",
+        "symfony_http_foundation_8": "8.1.11",
+        "symfony_http_foundation_7": "7.4.23",
+        "symfony_http_foundation_6_4": "6.4.50",
+        "symfony_security_http_8": "8.1.12",
+        "symfony_security_http_7": "7.4.24",
+        "symfony_http_kernel_8": "8.1.12",
+        "symfony_http_kernel_7": "7.4.24",
+        "twig": "3.31.1",
+        "livewire_4": "4.4.9",
+        "livewire_3": "3.8.12",
+        "guzzle_8": "8.6.4",
+        "guzzle_7": "7.17.4"
       },
       "lockfile_install": "composer install --no-dev --no-interaction --prefer-dist",
       "audit_command": "composer audit --format=json",
       "advisories": [
+        {
+          "as_of": "2026-12-11",
+          "component": "laravel_symfony_twig_guzzle_livewire",
+          "summary": "Laravel 13.46.0/12.77.0 fix whereRelation()/wherePivot()/whereNot() operator injection (GHSA-4829-mfp9-g3rr), X-Forwarded-Prefix host/URL/HTML injection into password-reset mail and Vite asset tags (GHSA-mgcq-m6gm-6rf9, GHSA-584h-q53v-xhgf, GHSA-ghf7-h74p-xxrm), validation wildcard memory exhaustion (GHSA-95r9-r7qm-3h5q), RedirectResponse backslash open redirect, and distinct rule bypass/DoS; Symfony HttpFoundation 8.1.11/7.4.23/6.4.50 fix private_ranges & NoPrivateNetworkHttpClient IPv4-mapped/transition bypasses, client-controlled host URL generation, script-name path bypass, and HEAD access_control bypass (CVE-2026-121619/133748/135801/135802/118514); Symfony SecurityHttp/HttpKernel 8.1.12/7.4.24 fix login redirect host bypass (CVE-2026-134790) and Inline Fragment Forwarded asset URL spoofing (CVE-2026-133743); Twig 3.31.1 fixes 9 sandbox bypass and autoescaping flaws (CVE-2026-133763 through CVE-2026-133772); Livewire 4.4.9/3.8.12 fix Host-header persistent middleware bypass (GHSA-vw9g-2c4c-g767); Guzzle 8.6.4/7.17.4 fix response header splitting, proxy credential disclosure to tunneled origins, and URI/bracketed-host check bypasses."
+        },
         {
           "as_of": "2026-11-30",
           "component": "laravel_and_livewire",

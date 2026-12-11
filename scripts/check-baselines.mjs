@@ -86,6 +86,9 @@ async function checkOsvPackage(pkgName, currentVersion, majorPin, ecosystem = "n
   for (const v of vulns) {
     if (v.id) ids.push(v.id);
     for (const aff of v.affected || []) {
+      if (aff.package?.name && aff.package.name.toLowerCase() !== pkgName.toLowerCase()) {
+        continue;
+      }
       for (const range of aff.ranges || []) {
         for (const ev of range.events || []) {
           if (!ev.fixed) continue;
@@ -114,6 +117,8 @@ async function checkNpmPackages(baselines, changes) {
   const tracked = [
     { key: "next_16", pkg: "next", majorPin: 16 },
     { key: "next_15", pkg: "next", majorPin: 15 },
+    { key: "react_server_dom_webpack", pkg: "react-server-dom-webpack", majorPin: 19 },
+    { key: "mcp_sdk", pkg: "@modelcontextprotocol/sdk", majorPin: 1 },
     { key: "sharp", pkg: "sharp", majorPin: null },
     { key: "netlify_plugin_nextjs", pkg: "@netlify/plugin-nextjs", majorPin: null },
   ];
@@ -208,6 +213,7 @@ async function checkPypiPackages(baselines, changes) {
   const tracked = [
     { key: "django_6_1", pkg: "Django", majorPin: 6, minorPin: 1 },
     { key: "django_5_2_lts", pkg: "Django", majorPin: 5, minorPin: 2 },
+    { key: "fastapi", pkg: "fastapi", majorPin: 0, minorPin: null },
     { key: "starlette", pkg: "starlette", majorPin: 1, minorPin: null },
     { key: "werkzeug", pkg: "Werkzeug", majorPin: 3, minorPin: 1 },
     { key: "pillow", pkg: "pillow", majorPin: 13, minorPin: null },
@@ -288,6 +294,51 @@ async function checkGoModules(baselines, changes) {
   }
 }
 
+function evalPackagistAdvisories(advisories, currentVersion, majorPin, minorPin) {
+  let highestFix = currentVersion;
+  const ids = [];
+
+  for (const adv of advisories || []) {
+    const branches = String(adv.affectedVersions || "").split("|");
+    for (const rawBranch of branches) {
+      const tokens = rawBranch.split(",").map((s) => s.trim()).filter(Boolean);
+      if (tokens.length === 0) continue;
+
+      let matches = true;
+      let upperExclusive = null;
+      for (const tok of tokens) {
+        const m = tok.match(/^(>=|<=|>|<|==?)v?(\d+\.\d+\.\d+)$/);
+        if (!m) {
+          matches = false;
+          break;
+        }
+        const [, op, ver] = m;
+        const cmp = cmpSemver(currentVersion, ver);
+        if (op === ">=" && cmp < 0) matches = false;
+        else if (op === ">" && cmp <= 0) matches = false;
+        else if (op === "<=" && cmp > 0) matches = false;
+        else if (op === "<" && cmp >= 0) matches = false;
+        else if ((op === "=" || op === "==") && cmp !== 0) matches = false;
+        if (op === "<") upperExclusive = ver;
+      }
+
+      if (!matches || !upperExclusive) continue;
+      const parsed = parseSemver(upperExclusive);
+      if (!parsed) continue;
+      if (majorPin != null && parsed[0] !== majorPin) continue;
+      if (minorPin != null && parsed[1] !== minorPin) continue;
+      if (cmpSemver(upperExclusive, highestFix) > 0) {
+        highestFix = upperExclusive;
+        if (adv.cve || adv.advisoryId) ids.push(adv.cve || adv.advisoryId);
+      }
+    }
+  }
+
+  return cmpSemver(highestFix, currentVersion) > 0
+    ? { fixed: highestFix, ids: [...new Set(ids)].slice(0, 4) }
+    : null;
+}
+
 async function checkPackagistPackages(baselines, changes) {
   const tracked = [
     { key: "laravel_13", pkg: "laravel/framework", majorPin: 13, minorPin: null },
@@ -308,18 +359,48 @@ async function checkPackagistPackages(baselines, changes) {
 
   const pkgs = baselines?.ecosystems?.php?.packages;
   if (!pkgs) return;
+
+  // Query Packagist's authoritative security-advisories API (used by `composer audit`)
+  // alongside OSV.dev because OSV can lag behind newly published PHP/Symfony/Laravel advisories.
+  let packagistMap = {};
+  try {
+    const uniquePkgs = [...new Set(tracked.map((t) => t.pkg))];
+    const qs = uniquePkgs.map((p) => `packages[]=${encodeURIComponent(p)}`).join("&");
+    const data = await fetchJson(`https://packagist.org/api/security-advisories/?${qs}`);
+    if (data && typeof data.advisories === "object") {
+      packagistMap = data.advisories;
+    }
+  } catch (err) {
+    console.warn(`Warning: skipped Packagist security-advisories check: ${err.message}`);
+  }
+
   for (const item of tracked) {
     const current = pkgs[item.key];
     if (!current) continue;
+    let bestFix = current;
+    const ids = [];
+
+    const packagistRes = evalPackagistAdvisories(packagistMap[item.pkg], current, item.majorPin, item.minorPin);
+    if (packagistRes && cmpSemver(packagistRes.fixed, bestFix) > 0) {
+      bestFix = packagistRes.fixed;
+      ids.push(...packagistRes.ids);
+    }
+
     try {
-      const result = await checkOsvPackage(item.pkg, current, item.majorPin, "Packagist", item.minorPin);
-      if (result) {
-        pkgs[item.key] = result.fixed;
-        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
-        changes.push(`- \`${item.pkg}\` (\`php.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      const osvRes = await checkOsvPackage(item.pkg, current, item.majorPin, "Packagist", item.minorPin);
+      if (osvRes && cmpSemver(osvRes.fixed, bestFix) > 0) {
+        bestFix = osvRes.fixed;
+        ids.push(...osvRes.ids);
       }
     } catch (err) {
       console.warn(`Warning: skipped OSV check for Packagist/${item.pkg}: ${err.message}`);
+    }
+
+    if (cmpSemver(bestFix, current) > 0) {
+      pkgs[item.key] = bestFix;
+      const uniqueIds = [...new Set(ids)].slice(0, 4);
+      const ref = uniqueIds.length > 0 ? ` (${uniqueIds.join(", ")})` : "";
+      changes.push(`- \`${item.pkg}\` (\`php.${item.key}\`): \`${current}\` -> \`${bestFix}\`${ref}`);
     }
   }
 }
