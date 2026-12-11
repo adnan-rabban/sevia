@@ -3,7 +3,7 @@
  * Multi-stack evaluation corpus scorer for audit-guard.cjs (web-security).
  *
  * Computes TPR, FPR, precision, F1, Youden's J, and entry-point coverage
- * across Node, Python, and Go fixtures while tracking known gaps without failing CI.
+ * across all 6 backend stacks (Node, Python, Go, Rust, PHP, and Java) while tracking known gaps without failing CI.
  *
  * Usage:
  *   node tests/score_corpus.mjs [--corpus <dir>] [--json]

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "corpus_name": "sevia-multi-stack-corpus-v1",
   "license": "MIT",
-  "provenance": "Balanced multi-stack evaluation corpus (20 vulnerable cases and 20 safe counterparts across Node, Python, and Go).",
+  "provenance": "Balanced multi-stack evaluation corpus (38 vulnerable cases and 38 safe counterparts across all 6 backend stacks: Node, Python, Go, Rust, PHP, and Java).",
   "cases": [
     {
       "id": "node-tls-reject-false",
@@ -417,6 +417,382 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "Computes total from server-side catalog lookup by SKU"
+    },
+    {
+      "id": "rust-tls-danger-invalid",
+      "stack": "rust",
+      "file": "rust/tls_vuln.rs",
+      "line": 4,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tls_rust_danger_accept_invalid",
+      "notes": "Disables TLS certificate verification in reqwest::ClientBuilder"
+    },
+    {
+      "id": "rust-command-shell",
+      "stack": "rust",
+      "file": "rust/command_shell_vuln.rs",
+      "line": 5,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_command_shell_invocation",
+      "notes": "Invokes sh -c via std::process::Command::new()"
+    },
+    {
+      "id": "rust-rustls-ring",
+      "stack": "rust",
+      "file": "rust/rustls_ring_vuln.rs",
+      "line": 3,
+      "rule": "SEC-31",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_rustls_deprecated_ring",
+      "notes": "Selects deprecated rustls::crypto::ring::default_provider() without PQC"
+    },
+    {
+      "id": "rust-sqlx-raw-sql",
+      "stack": "rust",
+      "file": "rust/raw_sql_vuln.rs",
+      "line": 4,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Passes format!-interpolated SQL into sqlx::raw_sql()"
+    },
+    {
+      "id": "rust-rkyv-unchecked",
+      "stack": "rust",
+      "file": "rust/rkyv_unchecked_vuln.rs",
+      "line": 3,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Calls unsafe rkyv::from_bytes_unchecked() on untrusted bytes"
+    },
+    {
+      "id": "rust-bola-order",
+      "stack": "rust",
+      "file": "rust/bola_order_vuln.rs",
+      "line": 4,
+      "rule": "SEC-03",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "BOLA: fetches order by primary key without owner or tenant_id predicate"
+    },
+    {
+      "id": "rust-safe-tls",
+      "stack": "rust",
+      "file": "rust/app_safe.rs",
+      "line": 6,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Explicitly sets danger_accept_invalid_certs(false) and Policy::none()"
+    },
+    {
+      "id": "rust-safe-command",
+      "stack": "rust",
+      "file": "rust/app_safe.rs",
+      "line": 12,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Calls Command::new(\"exiftool\") directly with -- delimiter and no shell"
+    },
+    {
+      "id": "rust-safe-rustls-aws-lc",
+      "stack": "rust",
+      "file": "rust/app_safe.rs",
+      "line": 19,
+      "rule": "SEC-31",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Installs PQC-capable rustls::crypto::aws_lc_rs::default_provider()"
+    },
+    {
+      "id": "rust-safe-sqlx-param",
+      "stack": "rust",
+      "file": "rust/app_safe.rs",
+      "line": 23,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses parameterized sqlx::query() with $1 .bind()"
+    },
+    {
+      "id": "rust-safe-rkyv-checked",
+      "stack": "rust",
+      "file": "rust/app_safe.rs",
+      "line": 27,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses validated rkyv::from_bytes() with bytecheck instead of *_unchecked"
+    },
+    {
+      "id": "rust-safe-bola-scoped",
+      "stack": "rust",
+      "file": "rust/app_safe.rs",
+      "line": 31,
+      "rule": "SEC-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Scopes order lookup by authenticated tenant_id"
+    },
+    {
+      "id": "php-tls-without-verifying",
+      "stack": "php",
+      "file": "php/tls_vuln.php",
+      "line": 5,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tls_php_verify_disabled",
+      "notes": "Disables TLS verification via Laravel Http::withoutVerifying()"
+    },
+    {
+      "id": "php-unsafe-unserialize",
+      "stack": "php",
+      "file": "php/unserialize_vuln.php",
+      "line": 5,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "php_unsafe_unserialize",
+      "notes": "Calls unserialize() without allowed_classes => false"
+    },
+    {
+      "id": "php-symfony-shell",
+      "stack": "php",
+      "file": "php/shell_process_vuln.php",
+      "line": 6,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "php_symfony_shell_commandline",
+      "notes": "Invokes shell via Symfony Process::fromShellCommandline()"
+    },
+    {
+      "id": "php-laravel-unguarded",
+      "stack": "php",
+      "file": "php/unguarded_model_vuln.php",
+      "line": 5,
+      "rule": "SEC-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "laravel_unguarded_model",
+      "notes": "Disables Eloquent mass-assignment guard with $guarded = []"
+    },
+    {
+      "id": "php-trust-proxies-wildcard",
+      "stack": "php",
+      "file": "php/trust_proxies_vuln.php",
+      "line": 5,
+      "rule": "SEC-15",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "laravel_wildcard_trust_proxies",
+      "notes": "Trusts all proxy headers via trustProxies(at: '*')"
+    },
+    {
+      "id": "php-sqli-db-raw",
+      "stack": "php",
+      "file": "php/sqli_raw_vuln.php",
+      "line": 5,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Concatenates user email inside DB::raw() SQL query"
+    },
+    {
+      "id": "php-safe-tls",
+      "stack": "php",
+      "file": "php/app_safe.php",
+      "line": 6,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Explicitly sets ['verify' => true] against fixed HTTPS origin"
+    },
+    {
+      "id": "php-safe-unserialize",
+      "stack": "php",
+      "file": "php/app_safe.php",
+      "line": 10,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Calls unserialize() with ['allowed_classes' => false]"
+    },
+    {
+      "id": "php-safe-process",
+      "stack": "php",
+      "file": "php/app_safe.php",
+      "line": 14,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Invokes Process with explicit binary array and -- delimiter"
+    },
+    {
+      "id": "php-safe-fillable",
+      "stack": "php",
+      "file": "php/app_safe.php",
+      "line": 18,
+      "rule": "SEC-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Restricts mass-assignment via explicit $fillable allowlist"
+    },
+    {
+      "id": "php-safe-trust-proxies",
+      "stack": "php",
+      "file": "php/app_safe.php",
+      "line": 22,
+      "rule": "SEC-15",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Pins exact trusted reverse-proxy IP instead of wildcard '*'"
+    },
+    {
+      "id": "php-safe-sqli-param",
+      "stack": "php",
+      "file": "php/app_safe.php",
+      "line": 26,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses parameterized DB::select() with positional placeholder"
+    },
+    {
+      "id": "java-jackson-default-typing",
+      "stack": "java",
+      "file": "java/jackson_typing_vuln.java",
+      "line": 5,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "java_jackson_default_typing",
+      "notes": "Enables unsafe Jackson polymorphic deserialization via enableDefaultTyping()"
+    },
+    {
+      "id": "java-object-input-stream",
+      "stack": "java",
+      "file": "java/object_stream_vuln.java",
+      "line": 7,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "java_object_input_stream",
+      "notes": "Deserializes untrusted InputStream via raw ObjectInputStream"
+    },
+    {
+      "id": "java-spel-parser",
+      "stack": "java",
+      "file": "java/spel_eval_vuln.java",
+      "line": 4,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Evaluates untrusted SpEL expression via SpelExpressionParser"
+    },
+    {
+      "id": "java-jpa-sort-unsafe",
+      "stack": "java",
+      "file": "java/jpa_sort_vuln.java",
+      "line": 4,
+      "rule": "SEC-22",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Passes caller sortParam directly into JpaSort.unsafe()"
+    },
+    {
+      "id": "java-runtime-exec",
+      "stack": "java",
+      "file": "java/runtime_exec_vuln.java",
+      "line": 4,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Spawns sh -c with interpolated filename via Runtime.getRuntime().exec()"
+    },
+    {
+      "id": "java-bola-invoice",
+      "stack": "java",
+      "file": "java/bola_invoice_vuln.java",
+      "line": 5,
+      "rule": "SEC-03",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "BOLA: fetches invoice by primary key without tenant scoping"
+    },
+    {
+      "id": "java-safe-jackson",
+      "stack": "java",
+      "file": "java/AppSafe.java",
+      "line": 9,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Deserializes JSON into a concrete typed DTO without default typing"
+    },
+    {
+      "id": "java-safe-json-dto",
+      "stack": "java",
+      "file": "java/AppSafe.java",
+      "line": 13,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Configures ObjectMapper with FAIL_ON_UNKNOWN_PROPERTIES"
+    },
+    {
+      "id": "java-safe-spel-simple",
+      "stack": "java",
+      "file": "java/AppSafe.java",
+      "line": 17,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses read-only SimpleEvaluationContext instead of unrestricted SpEL"
+    },
+    {
+      "id": "java-safe-sort-allowlist",
+      "stack": "java",
+      "file": "java/AppSafe.java",
+      "line": 21,
+      "rule": "SEC-22",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Maps sortParam through an explicit immutable ALLOWED_SORTS map"
+    },
+    {
+      "id": "java-safe-process-builder",
+      "stack": "java",
+      "file": "java/AppSafe.java",
+      "line": 25,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Executes pdfinfo directly via ProcessBuilder with -- delimiter and no shell"
+    },
+    {
+      "id": "java-safe-bola-scoped",
+      "stack": "java",
+      "file": "java/AppSafe.java",
+      "line": 29,
+      "rule": "SEC-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Scopes invoice lookup by authenticated tenantId"
     }
   ]
 }

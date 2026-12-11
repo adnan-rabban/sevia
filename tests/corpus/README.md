@@ -9,7 +9,7 @@
 | Suite | Role | What it measures |
 | :--- | :--- | :--- |
 | `tests/benchmark_guard.mjs` | Per-rule contract benchmark | Every signature rule fires on its authored positive fixture (`100%`) and stays clean on authored safe fixtures (`0%` FP). |
-| `tests/corpus/` + `tests/score_corpus.mjs` | Multi-stack evaluation corpus | Balanced precision, recall (`TPR`), `FPR`, Youden's J (`TPR - FPR`), and locator coverage (`red_flags` plus `entry_points`) across Node, Python, and Go, while tracking known gaps transparently. |
+| `tests/corpus/` + `tests/score_corpus.mjs` | Multi-stack evaluation corpus | Balanced precision, recall (`TPR`), `FPR`, Youden's J (`TPR - FPR`), and locator coverage (`red_flags` plus `entry_points`) across all 6 backend stacks (Node, Python, Go, Rust, PHP, and Java), while tracking known gaps transparently. |
 
 ## Running the Scorer
 
