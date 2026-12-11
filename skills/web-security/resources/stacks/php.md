@@ -79,21 +79,30 @@
 
 - **Tell:** Fetching caller-supplied URLs via `file_get_contents($url)`, `Http::withoutVerifying()`, or Guzzle `'verify' => false` / `'allow_redirects' => true`, relying solely on `FILTER_FLAG_NO_PRIV_RANGE` (which misses CGNAT `100.64.0.0/10` and `::ffff:` IPv4-mapped IPv6), forwarding stored secrets to caller-supplied `base_url`s, or running `guzzlehttp/guzzle` below `baselines.json`.
 - **Why:** DNS rebinding, CGNAT/IPv6-mapped addresses, and 3xx redirects reach internal services and `169.254.169.254`, while unpatched Guzzle permits silent HTTPS-proxy downgrade to cleartext (`CVE-2026-55568`) and host-only cookie leakage (`CVE-2026-67355`) (`SEC-08`, `SEC-12`).
-- **Fix:** Resolve DNS, unwrap IPv4-mapped IPv6 (`::ffff:`), reject private/reserved/CGNAT IPs, pin the resolved IP via `CURLOPT_RESOLVE` with `CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS`, `CURLOPT_FOLLOWLOCATION => false`, explicit `CURLOPT_TIMEOUT`, verified TLS, and keep `guzzlehttp/guzzle` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
+- **Fix:** Validate literal IP hosts directly or resolve DNS, unwrap IPv4-mapped IPv6 (`::ffff:`), reject private/reserved/CGNAT/NAT64 IPs, pin the resolved IP via `CURLOPT_RESOLVE` with `CURLOPT_PROTOCOLS_STR => 'https'` (libcurl `>= 7.85`; never cleartext `HTTP`), `CURLOPT_FOLLOWLOCATION => false`, explicit `CURLOPT_TIMEOUT`, verified TLS, and keep `guzzlehttp/guzzle` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
   ```php
   function resolvePublicIp(string $host): string
   {
-      $ips = array_merge(
-          array_column(dns_get_record($host, DNS_A) ?: [], 'ip'),
-          array_column(dns_get_record($host, DNS_AAAA) ?: [], 'ipv6')
-      );
+      $trimmed = trim($host, '[]');
+      $ips = filter_var($trimmed, FILTER_VALIDATE_IP) !== false
+          ? [$trimmed]
+          : array_merge(
+              array_column(dns_get_record($host, DNS_A) ?: [], 'ip'),
+              array_column(dns_get_record($host, DNS_AAAA) ?: [], 'ipv6')
+          );
       foreach ($ips as $ip) {
           $packed = @inet_pton($ip);
           if ($packed === false) {
               continue;
           }
-          if (strlen($packed) === 16 && substr($packed, 0, 12) === "\0\0\0\0\0\0\0\0\0\0\xff\xff") {
-              $ip = inet_ntop(substr($packed, 12)); // unwrap ::ffff:127.0.0.1
+          if (strlen($packed) === 16) {
+              if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
+                  || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01") {
+                  throw new \RuntimeException("Blocked NAT64 address: {$ip}");
+              }
+              if (substr($packed, 0, 12) === "\0\0\0\0\0\0\0\0\0\0\xff\xff") {
+                  $ip = inet_ntop(substr($packed, 12)); // unwrap ::ffff:127.0.0.1
+              }
           }
           $isPublic = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
           $isCgnat = str_contains($ip, '.') && (ip2long($ip) & 0xFFC00000) === 0x64400000;
@@ -107,7 +116,7 @@
       return $ips[0];
   }
   ```
-  Pass `["{$host}:443:{$pinnedIp}"]` to `CURLOPT_RESOLVE`, set `CURLOPT_FOLLOWLOCATION => false`, `CURLOPT_SSL_VERIFYPEER => true`, `CURLOPT_SSL_VERIFYHOST => 2`, and `CURLOPT_TIMEOUT => 10`.
+  Pass `["{$host}:443:{$pinnedIp}"]` to `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS_STR => 'https'`, `CURLOPT_FOLLOWLOCATION => false`, `CURLOPT_SSL_VERIFYPEER => true`, `CURLOPT_SSL_VERIFYHOST => 2`, and `CURLOPT_TIMEOUT => 10`.
 
 ### PHP Production Hardening, Upload Execution & Composer Supply Chain (`SEC-09`, `SEC-11`, `SEC-12`, `SEC-32`)
 

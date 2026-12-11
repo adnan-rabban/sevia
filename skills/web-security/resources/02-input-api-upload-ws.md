@@ -18,14 +18,14 @@
 
 ## Patterns
 
-### SQL, NoSQL, OS Command, SSTI & Email CRLF Injection (`SEC-01`, `SEC-22`, `SEC-30`)
+### SQL, NoSQL, ORM Relational Filter Leak, OS Command, SSTI & Email CRLF Injection (`SEC-01`, `SEC-04`, `SEC-11`, `SEC-22`, `SEC-30`)
 
-- **Tell:** Interpolating variables into SQL (`f"SELECT ... '{q}'"`, `DB::raw`), passing raw request JSON objects into MongoDB filters (`User.find({ email: req.body.email })`) or untrusted `$regex`/`$where` operators, invoking shells (`child_process.exec`, `os.system`, `shell_exec`, `exec.Command("sh", "-c", ...)`), compiling user strings as server templates (`jinja2.Template(input)`, `ejs.render(input)`), or interpolating unstripped user input into transactional email `Subject`/`Reply-To`/`To` headers or HTML bodies.
-- **Why:** Attackers inject SQL syntax, NoSQL operators (`{"$ne": null}` or ReDoS `$regex`), shell metacharacters (`; ...`), SSTI RCE expressions (`{{7*7}}`), or email CRLF headers (`\r\nBcc: victim@corp.com`) and phishing links sent from your trusted domain (`SEC-01`, `SEC-30`).
+- **Tell:** Interpolating variables into SQL (`f"SELECT ... '{q}'"`, `DB::raw`), forwarding raw request filter objects into ORM relational lookups (Django `**request.GET` `user__password_reset_token__startswith`, Prisma/Sequelize/TypeORM nested `where` relations, or unpatched Laravel `whereRelation()`/`wherePivot()` operator injection `GHSA-4829-mfp9-g3rr`), passing raw request JSON objects into MongoDB filters (`User.find({ email: req.body.email })`) or untrusted `$regex`/`$where` operators, invoking shells (`child_process.exec`, `os.system`, `shell_exec`, `exec.Command("sh", "-c", ...)`), compiling user strings as server templates (`jinja2.Template(input)`, `ejs.render(input)`), or interpolating unstripped user input into transactional email `Subject`/`Reply-To`/`To` headers or HTML bodies.
+- **Why:** Attackers inject SQL syntax, extract sensitive columns across joined tables via **ORM Leak** boolean/ordering side-channel oracles (`SEC-04`, `SEC-22`), inject NoSQL operators (`{"$ne": null}` or ReDoS `$regex`), shell metacharacters (`; ...`), SSTI RCE expressions (`{{7*7}}`) — including **Error-Based SSTI** that leaks blind execution results through framework error messages (`AttributeError`, missing-template errors) when stack/error strings are exposed (`SEC-01`, `SEC-11`) — or email CRLF headers (`\r\nBcc: victim@corp.com`) and phishing links sent from your trusted domain (`SEC-01`, `SEC-30`).
 - **Fix:**
-  - Use parameterized query bindings (`$1`, `?`, `:param`), enforce primitive schemas (`z.string()`) on NoSQL inputs (rejecting `$` operator keys and `$where`), and map dynamic `ORDER BY`/`GROUP BY` columns against a hardcoded server-side enum (`SEC-22`).
+  - Use parameterized query bindings (`$1`, `?`, `:param`), enforce primitive schemas (`z.string()`) on NoSQL inputs (rejecting `$` operator keys and `$where`), map dynamic `ORDER BY`/`GROUP BY`/filter fields and operators against a **flat per-endpoint server allowlist** (rejecting nested ORM relation lookups from client input, `SEC-04`, `SEC-22`).
   - Run subprocesses via argument arrays with `shell: false`, separate positional inputs with `--` (blocking `-flag` injection), and escape tool DSL metacharacters (e.g., FFmpeg `libavfilter` `:`, `;`, `,`, `[`, `]`, `'`).
-  - Load server and email templates strictly from static files with autoescaping enabled, and strip `\r`/`\n` (plus control bytes) from all email header fields (`SEC-01`).
+  - Load server and email templates strictly from static files with autoescaping enabled, suppress raw template/runtime errors in production responses (`SEC-11`), and strip `\r`/`\n` (plus control bytes) from all email header fields (`SEC-01`).
 
 ### XXE, OOXML Office Documents & Unsafe Deserialization (`SEC-01`, `SEC-04`, `SEC-27`)
 
@@ -49,12 +49,12 @@
     ['169.254.0.0',16],['172.16.0.0',12],['192.168.0.0',16],['224.0.0.0',4],['240.0.0.0',4]] as const) {
     BLOCKED.addSubnet(net, pfx, 'ipv4');
   }
-  for (const [net, pfx] of [['::',128],['::1',128],['fc00::',7],['fe80::',10],['ff00::',8]] as const) {
+  for (const [net, pfx] of [['::',128],['::1',128],['64:ff9b::',96],['64:ff9b:1::',48],['fc00::',7],['fe80::',10],['ff00::',8]] as const) {
     BLOCKED.addSubnet(net, pfx, 'ipv6');
   }
   const isBlocked = (ip: string) => {
     const f = isIP(ip);
-    return f === 0 || BLOCKED.check(ip, f === 4 ? 'ipv4' : 'ipv6'); // catches ::ffff:7f00:1 too
+    return f === 0 || BLOCKED.check(ip, f === 4 ? 'ipv4' : 'ipv6'); // catches ::ffff:7f00:1 and NAT64 too
   };
 
   const ssrfAgent = new Agent({
@@ -63,6 +63,7 @@
         lookup(host, { ...opts, all: true }, (err, addrs) => {
           if (err || !addrs.length) return cb(err ?? new Error('DNS failed'), '', 4);
           if (addrs.some((a) => isBlocked(a.address))) return cb(new Error('Blocked SSRF IP'), '', 4);
+          if (opts?.all) return (cb as (e: null, a: typeof addrs) => void)(null, addrs); // Node 20+ autoSelectFamily
           cb(null, addrs[0].address, addrs[0].family);
         });
       },
@@ -167,7 +168,7 @@
 ### Unsafe Uploads, SVG/FFmpeg Media Pipelines & CSV Formula Injection (`SEC-09`, `SEC-12`, `SEC-16`, `SEC-01`)
 
 - **Tell:** Saving uploads under client filenames, trusting request `Content-Type`, feeding untrusted SVGs into `sharp`/`librsvg` or `ImageMagick`, invoking `ffmpeg` on untrusted uploads/playlists without restricting protocols, or exporting raw user-entered fields straight into CSV/Excel downloads.
-- **Why:** Unchecked uploads enable stored HTML/SVG XSS and native image-parser RCE (`CVE-2026-119347`, `CVE-2026-96889`); unrestricted FFmpeg processes `.m3u8`/HLS playlists to execute SSRF or read local files; raw CSV cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` execute spreadsheet formulas (**CSV Formula Injection**) when opened by admins/finance teams (`SEC-09`, `SEC-01`).
+- **Why:** Unchecked uploads enable stored HTML/SVG XSS, SVG-as-AVIF validation bypasses (`CVE-2026-119347`), and native image-parser RCE (`CVE-2026-96889`); unrestricted FFmpeg processes `.m3u8`/HLS playlists to execute SSRF or read local files; raw CSV cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` execute spreadsheet formulas (**CSV Formula Injection**) when opened by admins/finance teams (`SEC-09`, `SEC-01`).
 - **Fix:** Verify file magic bytes (`file-type`, `filetype`, `http.DetectContentType`, `finfo_file`) against a strict raster allowlist (`image/jpeg`, `image/png`, `image/webp`), reject SVGs by default, store under random UUID keys outside the web root, serve with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` (`SEC-09`, `SEC-16`). Lock FFmpeg transcoding with `-protocol_whitelist file,pipe` (never `http,https,tcp,concat` on uploaded files) inside a sandboxed worker. On CSV exports, prefix any cell whose trimmed value starts with `=`, `+`, `-`, `@`, `\t`, or `\r` with a single quote (`'`) before RFC 4180 quoting (`SEC-01`).
 
 ### WebSockets (CSWSH) & Server-Sent Events (SSE) Stream Security (`SEC-17`, `SEC-03`, `SEC-27`)

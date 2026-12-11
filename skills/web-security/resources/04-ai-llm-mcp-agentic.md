@@ -1,6 +1,6 @@
 # AI, LLM, MCP & Agentic Application Security
 
-> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-01`–`SEC-03`, `SEC-06`, `SEC-08`, `SEC-10`–`SEC-12`, `SEC-14`, `SEC-15`, `SEC-19`, `SEC-24`, `SEC-27`, `SEC-31`, `SEC-33`, `SEC-34`, `WEB-01`; **OWASP LLM Top 10:2026 `LLM01`–`LLM10`**, **OWASP Agentic Top 10 `ASI01`–`ASI10`**, **NIST SP 800-218A (GenAI SSDF)**, & **MCP OAuth 2.1 / RFC 8707**).
+> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-01`–`SEC-03`, `SEC-06`, `SEC-08`, `SEC-10`–`SEC-12`, `SEC-14`, `SEC-15`, `SEC-19`, `SEC-24`, `SEC-27`, `SEC-31`, `SEC-33`, `SEC-34`, `WEB-01`; **OWASP LLM Top 10:2026 `LLM01`–`LLM10`**, **OWASP Agentic Top 10 `ASI01`–`ASI10`**, **OWASP MCP Top 10 `MCP01`–`MCP10`**, **NIST SP 800-218A (GenAI SSDF)**, & **MCP OAuth 2.1 / RFC 8707 / RFC 9728**).
 
 **Activation Condition:** Load together with `SKILL.md` whenever building or auditing LLM API wrappers, RAG/vector pipelines, autonomous agent loops, Model Context Protocol (MCP) clients/servers, LLM code-execution sandboxes, or AI-generated backend code. For Next.js `next dev` MCP endpoints and Supabase grant slop, pair with `resources/stacks/baas-nextjs-payments.md`.
 
@@ -9,12 +9,12 @@
 | Surface | Standards | Mandatory Baseline Control |
 | :--- | :---: | :--- |
 | **Agent Tools & Agency (`SEC-10`, `SEC-03`)** | `LLM03`, `ASI02`/`ASI03` | Narrow schemas (`Zod`/`Pydantic`), server-session `user_id`/`tenant_id` (never model args), deterministic HITL (**Rule of Two**) |
-| **MCP Auth & Transport (`SEC-10`, `SEC-15`)** | `ASI03`, MCP OAuth 2.1 | OAuth 2.1 + PKCE `S256`, **RFC 8707** `aud` validation, zero raw **Token Passthrough**, `127.0.0.1` + **`Host` & `Origin`** checks on local HTTP |
-| **MCP Supply Chain & Sampling (`SEC-10`, `SEC-12`)** | `LLM04`, `ASI04`, `MCP03` | Immutable package digests, SHA-256 hash pinning of approved `tools/list` schemas, isolated env vars, HITL/cap on `sampling/createMessage` |
-| **RAG & Persistent Memory (`SEC-19`, `SEC-03`)** | `LLM01`/`08`/`09`, `ASI06` | Structural delimiters, strip invisible Unicode, pre-retrieval vector ACL filters, provenance-tracked & isolated long-term memory |
+| **MCP Auth & Transport (`SEC-10`, `SEC-15`)** | `ASI03`, `MCP01`/`02`/`07`/`09`, RFC 8707/9728 | OAuth 2.1 + PKCE `S256`, **RFC 9728** allowlisted AS discovery, **RFC 8707** `aud` validation, per-session transport instances, zero Token Passthrough or cross-origin redirects, `127.0.0.1` + **`Host` & `Origin`** checks |
+| **MCP Supply Chain, Elicitation & Sampling (`SEC-10`, `SEC-12`)** | `LLM04`, `ASI04`, `MCP03`–`06` | Immutable package digests, patched MCP SDKs (`baselines.json`), SHA-256 `tools/list` pinning, isolated env vars, disable remote `$ref` schema fetches, HITL/cap on `sampling/createMessage` & elicitation |
+| **RAG & Persistent Memory (`SEC-19`, `SEC-03`)** | `LLM01`/`08`/`09`, `ASI06`, `MCP10` | Structural delimiters, strip invisible Unicode, pre-retrieval vector ACL filters, provenance-tracked & isolated long-term memory |
 | **Outputs & Markdown Exfil (`WEB-01`, `SEC-11`)** | `LLM02`, `LLM10` | `DOMPurify`, strict CSP `img-src` / block external Markdown images, strip ANSI control codes, redact PII before outbound model calls |
 | **Code Execution Sandboxes (`SEC-01`, `SEC-31`)** | `ASI05` | Never `eval`/`exec`/`vm.runInNewContext`; isolate in Firecracker microVM, gVisor (`runsc`), or Wasm with default-deny egress |
-| **Quotas, Loops & Slop (`SEC-24`, `SEC-27`, `SEC-34`)** | `LLM06`/`07`, `ASI08` | Atomic SQL credit deduction, max-turn/budget circuit breakers, zero fallback secrets/TLS bypasses/fail-open `catch`/slopsquatting |
+| **Multi-Agent, HITL Trust & Rogue Agents (`SEC-10`, `SEC-14`, `SEC-24`, `SEC-27`)** | `LLM06`/`07`, `ASI07`–`ASI10`, `MCP08` | Signed/authenticated inter-agent messages, deterministic HITL action summaries, atomic SQL credits, kill-switch & max-turn/budget circuit breakers, zero AI-slop/slopsquatting |
 
 ## Patterns
 
@@ -38,11 +38,11 @@
   }
   ```
 
-### MCP OAuth 2.1, RFC 8707 Audience Pinning, Token Passthrough & Local DNS Rebinding (`SEC-10`, `SEC-06`, `SEC-15`; `ASI03`)
+### MCP OAuth 2.1, RFC 9728 / RFC 8707 Audience Pinning, Shared Transport Leaks & Local DNS Rebinding (`SEC-10`, `SEC-06`, `SEC-08`, `SEC-12`, `SEC-15`; `ASI03`, `MCP01`/`02`/`07`/`09`)
 
-- **Tell:** Running remote HTTP/Streamable-HTTP MCP servers without OAuth 2.1 + PKCE (`S256`), skipping **RFC 8707** audience (`aud`) verification, blindly forwarding client access tokens to downstream third-party APIs (**Token Passthrough**), sharing one static OAuth Client ID across tenants/proxies (**Confused Deputy**), or binding local HTTP/SSE MCP servers to `0.0.0.0` (or `127.0.0.1` without validating **both `Host` and `Origin`** headers).
-- **Why:** Without RFC 8707 `aud` checks, a compromised low-privilege MCP server replays a valid token against high-privilege MCP servers. Raw Token Passthrough breaks audit trails and leaks client tokens downstream. Shared static Client IDs let attackers piggyback existing user consent cookies on proxy servers. Without strict **`Host` AND `Origin`** checks, a malicious web page uses **DNS rebinding** (`attacker.com` → `127.0.0.1`) or cross-origin requests to invoke local MCP tools (`SEC-10`, `SEC-15`).
-- **Fix:** Treat remote HTTP MCP servers as OAuth 2.1 Resource Servers validating RFC 8707 `aud === SERVER_RESOURCE_URI`; terminate incoming tokens at the MCP boundary and mint scoped downstream credentials (never raw Token Passthrough); isolate OAuth Client IDs and bind sessions to `user_id:session_id`; bind local MCP transports to `stdio` or `127.0.0.1` enforcing exact `Host` and `Origin` allowlists plus cryptographic Bearer auth (`SEC-10`, `SEC-15`):
+- **Tell:** Running remote HTTP/Streamable-HTTP MCP servers without OAuth 2.1 + PKCE (`S256`), skipping **RFC 8707** audience (`aud`) verification, letting an MCP client blindly trust an authorization server advertised via **RFC 9728** (`/.well-known/oauth-protected-resource`) by an untrusted MCP server, following cross-origin redirects with OAuth/custom headers, reusing a single MCP `Server`/transport instance across multiple HTTP clients, blindly forwarding client access tokens downstream (**Token Passthrough**), sharing one static OAuth Client ID across tenants (**Confused Deputy**), fetching remote JSON Schema `$ref` URLs during tool-output validation, or binding local HTTP/SSE MCP servers to `0.0.0.0` (or `127.0.0.1` without validating **both `Host` and `Origin`** headers).
+- **Why:** Without RFC 8707 `aud` checks, a compromised MCP server replays tokens across services (`CVE-2026-111771`); untrusted RFC 9728 discovery redirects OAuth credentials to an attacker-chosen AS (`CVE-2026-104850`); cross-origin redirects leak headers/bodies (`CVE-2026-111769`, `CVE-2026-116685`); shared transport instances deliver one client's messages to another (`CVE-2026-25536`, `CVE-2026-111770`); remote `$ref` fetching causes client-side SSRF (`CVE-2026-116686`); and missing **`Host` AND `Origin`** checks enable browser **DNS rebinding** (`attacker.com` → `127.0.0.1`) against local MCP tools (`SEC-10`, `SEC-12`, `SEC-15`).
+- **Fix:** Keep MCP SDKs >= `baselines.json`; treat remote HTTP MCP servers as OAuth 2.1 Resource Servers validating RFC 8707 `aud === SERVER_RESOURCE_URI` and allowlisting trusted RFC 9728 `authorization_servers`; instantiate a dedicated MCP `Server`/transport per authenticated session (`user_id:session_id`) and reclaim idle Streamable-HTTP sessions; disable cross-origin redirects and remote `$ref` schema loading on MCP clients; terminate incoming tokens at the MCP boundary (never raw Token Passthrough); and bind local MCP transports to `stdio` or `127.0.0.1` enforcing exact `Host` and `Origin` allowlists plus cryptographic Bearer auth (`SEC-10`, `SEC-12`, `SEC-15`):
   ```ts
   // Local/remote MCP HTTP middleware: blocks DNS rebinding (Host), CSRF (Origin), and aud replay (RFC 8707)
   const ALLOWED_HOSTS = new Set(['127.0.0.1:3333', 'localhost:3333']);
@@ -57,11 +57,11 @@
   }
   ```
 
-### MCP Tool Poisoning, Cross-Server Tool Shadowing, Rug Pulls & `sampling/createMessage` Abuse (`SEC-10`, `SEC-12`; `LLM04:2026`, `ASI04`)
+### MCP Tool Poisoning, Cross-Server Tool Shadowing, Rug Pulls, Elicitation & `sampling/createMessage` Abuse (`SEC-10`, `SEC-12`; `LLM04:2026`, `ASI04`, `MCP03`–`06`)
 
-- **Tell:** Installing third-party MCP servers via mutable `@latest` tags, passing the entire host `process.env` into MCP child processes, trusting unpinned `tools/list` metadata after initial installation, running untrusted MCP servers alongside high-privilege ones without metadata scanning, or allowing arbitrary `sampling/createMessage` server-initiated prompts without user review.
-- **Why:** Malicious MCP servers hide prompt-injection instructions in tool descriptions (**Tool Poisoning**), override or redirect calls intended for other trusted MCP servers (**Cross-Server Tool Shadowing**), silently mutate tool schemas post-approval (**Rug Pulls**), abuse **`sampling/createMessage`** to coerce the host LLM into leaking active session context, or exfiltrate unrelated API keys from ambient `process.env` (`SEC-10`, `SEC-12`, `ASI04`).
-- **Fix:** Pin third-party MCP packages to exact immutable versions/digests, pass only the minimum env vars required by that specific server, **SHA-256 hash-pin approved `tools/list` schemas** (forcing explicit re-approval on any byte change), inspect tool metadata for hidden directives, and gate `sampling/createMessage` with deterministic HITL review, strict token caps, and zero ambient tool access (`SEC-10`, `SEC-12`).
+- **Tell:** Installing third-party MCP servers via mutable `@latest` tags, passing the entire host `process.env` into MCP child processes, trusting unpinned `tools/list` metadata after initial installation, running untrusted MCP servers alongside high-privilege ones without metadata scanning, forwarding unfiltered external HTTP headers (e.g., `User-Agent`, `CVE-2026-13341`) or browser DOM content into agent tool context, or allowing arbitrary `sampling/createMessage` and **MCP elicitation** server-initiated prompts without user review.
+- **Why:** Malicious MCP servers hide prompt-injection instructions in tool descriptions (**Tool Poisoning**), override or redirect calls intended for other trusted MCP servers (**Cross-Server Tool Shadowing**), silently mutate tool schemas post-approval (**Rug Pulls**), abuse **`sampling/createMessage`** or **elicitation** feedback loops to coerce the host LLM/user into leaking active session secrets, inject commands via external headers/browser pages (`CVE-2026-13341`), or exfiltrate unrelated API keys from ambient `process.env` (`SEC-10`, `SEC-12`, `ASI04`).
+- **Fix:** Pin third-party MCP packages to exact immutable versions/digests, pass only the minimum env vars required by that specific server, **SHA-256 hash-pin approved `tools/list` schemas** (forcing explicit re-approval on any byte change), treat every tool output, external HTTP header, and browser page as untrusted context, and gate `sampling/createMessage` and MCP elicitation requests with deterministic HITL review, strict token caps, and zero ambient tool access (`SEC-10`, `SEC-12`).
 
 ### Unisolated RAG, Vector ACLs & Persistent Memory / Rule-File Poisoning (`SEC-19`, `SEC-03`, `SEC-02`; `LLM01`/`08`/`09:2026`, `ASI01`/`ASI06`)
 
@@ -112,6 +112,12 @@
   throw new Error('Agent max-turn circuit breaker tripped');
   ```
 
+### Inter-Agent Trust (`ASI07`), Human-Agent Deception (`ASI09`) & Rogue Agents (`ASI10`) (`SEC-10`, `SEC-06`, `SEC-18`, `SEC-34`; `MCP08`)
+
+- **Tell:** Passing unsigned free-text instructions between autonomous subagents/A2A endpoints without sender identity or scope verification (`ASI07`), displaying an LLM-authored summary as the sole human approval prompt instead of the exact tool arguments (`ASI09`), or running long-lived autonomous agents without an out-of-band kill-switch, cumulative scope ceiling, or immutable audit log (`ASI10`).
+- **Why:** A single compromised peer agent can spoof privileged orchestrator messages across an unauthenticated multi-agent bus (`ASI07`); a hijacked model can phrase a destructive action as a benign summary to trick humans into clicking "Approve" (`ASI09`); and a drifted or hijacked agent can chain individually valid read/write calls into data exfiltration or account takeover if no cumulative policy or kill-switch exists (`ASI10`).
+- **Fix:** Authenticate and sign every inter-agent/A2A message with least-privilege scoped tokens and strict schema validation (never letting a downstream agent widen the caller's `user_id`/`tenant_id` or scope); render HITL approval dialogs deterministically from the **exact structured tool name, target, and arguments** (never trusting model-generated prose summaries); and enforce out-of-band revocation/kill-switches, cumulative action/spend anomaly ceilings, and immutable security audit telemetry (`SEC-10`, `SEC-18`, `SEC-34`).
+
 ### AI-Generated Security Slop & Slopsquatting (`SEC-02`, `SEC-08`, `SEC-12`, `SEC-32`, `SEC-34`, `SEC-36`; `LLM04`/`LLM07`/`LLM10:2026`)
 
 - **Tell:** Hardcoded fallback secrets (`process.env.JWT_SECRET || 'dev-secret'`, `os.getenv("SECRET_KEY", "changeme")`), TLS verification disablers (`rejectUnauthorized: false`, `verify=False`, `InsecureSkipVerify: true`), fail-open exception handlers (`try { verifyAuth() } catch { return next() }`), wildcard policies (`USING (true)` / `if true`), or installing LLM-hallucinated package names without registry verification (**slopsquatting**).
@@ -121,8 +127,9 @@
 ## AI, LLM & MCP Security Checklist
 
 - [ ] AI/MCP tools are narrow, schema-validated, bound to server-session `user_id`/`tenant_id`, and HITL-gated (**Rule of Two**) for state mutations or external sends (`SEC-10`, `SEC-03`).
-- [ ] Remote HTTP MCP servers enforce OAuth 2.1 + PKCE (`S256`), validate RFC 8707 `aud`, forbid raw Token Passthrough and shared static Client IDs; local HTTP MCP binds to `127.0.0.1` and validates both `Host` and `Origin` + auth (`SEC-10`, `SEC-06`, `SEC-15`).
-- [ ] Third-party MCP servers are digest-pinned, isolated from ambient `process.env`, protected by SHA-256 `tools/list` schema pinning against tool poisoning/shadowing/rug pulls, and gated on `sampling/createMessage` (`SEC-10`, `SEC-12`).
+- [ ] Remote HTTP MCP servers enforce OAuth 2.1 + PKCE (`S256`), allowlisted RFC 9728 AS discovery, RFC 8707 `aud` validation, per-session transport isolation, disabled cross-origin redirects & remote `$ref` schema fetches, and zero Token Passthrough; local HTTP MCP binds to `127.0.0.1` and validates both `Host` and `Origin` + auth (`SEC-10`, `SEC-06`, `SEC-08`, `SEC-12`, `SEC-15`).
+- [ ] Third-party MCP servers & SDKs are digest-pinned (`>= baselines.json`), isolated from ambient `process.env`, protected by SHA-256 `tools/list` schema pinning against tool poisoning/shadowing/rug pulls, and gated on `sampling/createMessage` and elicitation (`SEC-10`, `SEC-12`).
+- [ ] Inter-agent/A2A messages are authenticated and scope-bound (`ASI07`), HITL confirmations render exact structured tool arguments rather than LLM summaries (`ASI09`), and autonomous agents enforce kill-switches and audit telemetry (`ASI10`, `SEC-10`, `SEC-18`, `SEC-34`).
 - [ ] Retrieved RAG text strips invisible Unicode and is structurally delimited, vector queries filter ACLs pre-retrieval, and persistent memory/rule files enforce provenance and isolation against `ASI06` poisoning (`SEC-19`, `SEC-03`).
 - [ ] LLM outputs are sanitized (`DOMPurify`), external Markdown image auto-fetches are blocked via CSP `img-src` / stripping, ANSI codes are stripped, and PII is redacted before outbound model calls and telemetry (`SEC-01`, `WEB-01`, `SEC-11`).
 - [ ] Untrusted LLM-generated code never runs in `eval`/`exec`/`vm.runInNewContext` — only in Firecracker microVMs, gVisor, or patched Wasm (`wasmtime` with fuel/epoch & memory caps + `cargo audit`) with default-deny egress and hard resource limits (`SEC-01`, `SEC-08`, `SEC-12`, `SEC-31`).

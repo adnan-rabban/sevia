@@ -51,6 +51,8 @@
   ```python
   import ipaddress, socket, httpx
 
+  NAT64_NETS = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
   def resolve_public_ips(host: str, port: int) -> list[str]:
       infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
       safe: list[str] = []
@@ -58,7 +60,8 @@
           ip = ipaddress.ip_address(sockaddr[0])
           if getattr(ip, "ipv4_mapped", None):  # ::ffff:127.0.0.1 -> 127.0.0.1
               ip = ip.ipv4_mapped
-          if (not ip.is_global) or ip.is_multicast:
+          is_nat64 = ip.version == 6 and any(ip in net for net in NAT64_NETS)
+          if (not ip.is_global) or ip.is_multicast or is_nat64:
               raise ValueError(f"blocked non-public address: {ip}")
           safe.append(str(ip))
       if not safe:

@@ -30,13 +30,21 @@
 - **Why:** Check-then-fetch is bypassed by DNS rebinding and 3xx redirects to `169.254.169.254` / `127.0.0.1`, default `http.Client` hangs indefinitely on stalled peers (`SEC-33`), and `InsecureSkipVerify: true` disables certificate validation for MITM (`SEC-08`).
 - **Fix:** Use a dedicated `http.Client` with an explicit `Timeout`, `CheckRedirect` returning `http.ErrUseLastResponse` (or re-validating targets while stripping `Authorization`/`Cookie` headers on cross-origin hops), verified TLS (`MinVersion: tls.VersionTLS13` where compatible), and a `net.Dialer.Control` hook that unmaps IPv4-mapped IPv6 (`addr.Unmap()`) and rejects all non-public CIDRs (loopback, private, link-local, multicast, unspecified, and CGNAT `100.64.0.0/10`) (`SEC-08`, `SEC-33`):
   ```go
-  var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+  var (
+      zeroPrefix     = netip.MustParsePrefix("0.0.0.0/8")
+      cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
+      reservedPrefix = netip.MustParsePrefix("240.0.0.0/4")
+      nat64WellKnown = netip.MustParsePrefix("64:ff9b::/96")
+      nat64Local     = netip.MustParsePrefix("64:ff9b:1::/48")
+  )
 
   func isBlockedAddr(addr netip.Addr) bool {
       a := addr.Unmap()
       return !a.IsValid() || a.IsLoopback() || a.IsPrivate() ||
           a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
-          a.IsMulticast() || a.IsUnspecified() || cgnatPrefix.Contains(a)
+          a.IsMulticast() || a.IsUnspecified() ||
+          zeroPrefix.Contains(a) || cgnatPrefix.Contains(a) || reservedPrefix.Contains(a) ||
+          nat64WellKnown.Contains(a) || nat64Local.Contains(a)
   }
 
   func ssrfSafeClient() *http.Client {
