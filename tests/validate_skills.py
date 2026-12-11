@@ -345,6 +345,60 @@ def check_budgets_and_stoplines() -> None:
                 err(f"{guard_rel}: RED_FLAG_RULES count {rule_count} outside stop-line bounds (1..40)")
 
 
+def check_standards_coverage() -> None:
+    res05 = "skills/web-security/resources/05-supply-chain-cve-tdd-owasp2025.md"
+    txt05 = read_text(res05)
+    if txt05:
+        cwe_top25 = [
+            79, 89, 352, 862, 787, 22, 416, 125, 78, 94, 120, 434, 476,
+            121, 502, 122, 863, 20, 284, 200, 306, 918, 77, 639, 770,
+        ]
+        missing_cwe = [f"CWE-{cid}" for cid in cwe_top25 if not re.search(rf"\bCWE-{cid}\b", txt05)]
+        if missing_cwe:
+            err(f"{res05}: missing 2025 CWE Top 25 entries: {', '.join(missing_cwe)}")
+
+        missing_api = [f"API{n}:2023" for n in range(1, 11) if not re.search(rf"\bAPI{n}:2023\b", txt05)]
+        if missing_api:
+            err(f"{res05}: missing OWASP API Top 10:2023 entries: {', '.join(missing_api)}")
+
+        required_markers = [
+            "SLSA v1.2",
+            "Source Track",
+            "CycloneDX",
+            "SPDX",
+            "OpenVEX",
+            "gh attestation verify",
+            "cosign verify-attestation",
+            "SP 800-218",
+            "SP 800-218A",
+            "PS.1",
+            "PW.4",
+            "RV.1",
+            "`L1`",
+            "`L2`",
+            "`L3`",
+            "EXPOSURE",
+            "PRIVILEGE",
+        ]
+        missing_markers = [m for m in required_markers if m not in txt05]
+        if missing_markers:
+            err(f"{res05}: missing required standards markers: {', '.join(missing_markers)}")
+
+    surface_checks = {
+        "skills/web-security/resources/01-identity-access-session.md": ["KMS", "key_id", "AAD", "V11"],
+        "skills/web-security/resources/02-input-api-upload-ws.md": ["API9:2023", "API10:2023", "415 Unsupported Media Type"],
+        "skills/web-security/resources/03-logic-concurrency-dos-infra.md": ["CWE-117", "V16"],
+        "skills/web-security/resources/04-ai-llm-mcp-agentic.md": ["SP 800-218A"],
+    }
+    for rel, markers in surface_checks.items():
+        txt = read_text(rel)
+        if not txt:
+            continue
+        missing = [m for m in markers if m not in txt]
+        if missing:
+            err(f"{rel}: missing required standards markers: {', '.join(missing)}")
+
+
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
     mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
@@ -357,6 +411,7 @@ def main() -> int:
 
     check_resources_and_baselines()
     check_resource_structure()
+    check_standards_coverage()
     check_no_hardcoded_versions()
     check_budgets_and_stoplines()
     check_version_sync()
@@ -369,7 +424,8 @@ def main() -> int:
 
     print(
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16), 23 deep-dive resources, baselines.json, and 12 plugin manifests validated."
+        "desktop: DSK-01..16), 23 deep-dive resources, 5 web standards (API1-10, ASVS L1-L3, "
+        "25/25 CWE Top 25, SLSA v1.2/SBOM/VEX, NIST SSDF), baselines.json, and 12 plugin manifests validated."
     )
     return 0
 
