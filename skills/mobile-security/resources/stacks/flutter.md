@@ -1,6 +1,6 @@
 # Flutter & Dart Security Delta Pack
 
-> Conditional framework resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASTG v2**).
+> Conditional framework resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
 
 **Activation Condition:** Load this module **only** when `pubspec.yaml` (`flutter`) or `.dart` files exist. Pair with [`../01-android-platform.md`](../01-android-platform.md) and/or [`../02-ios-platform.md`](../02-ios-platform.md) **only for the OS(es) actually targeted**—this file covers Flutter/Dart-specific deltas with zero OS duplication.
 
@@ -42,11 +42,11 @@
   }
   ```
 
-### `MethodChannel` Native Input Validation & Screen-Capture Protection (`MOB-07`, `MOB-09`)
+### `MethodChannel` Validation, `pub` Zip-Slip (`CVE-2026-27704`), `file_picker` Traversal (`CVE-2026-38093`) & Capture Protection (`MOB-07`, `MOB-09`, `MOB-12`)
 
-- **Tell:** Forwarding unvalidated Dart strings, file paths, or URLs across `MethodChannel` / `EventChannel` straight into Kotlin/Swift OS APIs; relying on client-only `MethodChannel` `isRooted()` checks instead of server-verified attestation; or assuming Flutter automatically blocks screenshots/app-switcher previews.
-- **Why:** Native channel handlers execute with full app permissions and must validate inputs independently of Dart callers. Flutter has **no built-in widget** enabling Android `FLAG_SECURE` or iOS App Switcher privacy blur (`MOB-07`, `MOB-09`).
-- **Fix:** Validate method names, argument types, paths, and URL schemes natively inside Kotlin/Swift `MethodChannel` handlers; use Play Integrity / App Attest for abuse-sensitive APIs (see OS modules); and wire native `FLAG_SECURE` / `sceneWillResignActive` hooks (or a verified wrapper such as `screen_protector`) on PIN, balance, and recovery screens (`MOB-07`, `MOB-09`).
+- **Tell:** Forwarding unvalidated Dart strings, file paths, or URLs across `MethodChannel` / `EventChannel` straight into Kotlin/Swift OS APIs; building on unpatched Dart `< 3.11.0` / Flutter `< 3.41.0` (`CVE-2026-27704` / `GHSA-q739-79rh-vmvp` `pub` archive Zip-Slip/symlink traversal); shipping unpatched `file_picker <= 10.3.10` (`CVE-2026-38093` Android `ContentResolver` `DISPLAY_NAME` path traversal); relying on client-only `MethodChannel` `isRooted()` checks; or assuming Flutter automatically blocks screenshots/app-switcher previews.
+- **Why:** Native channel handlers execute with full app permissions and must validate inputs independently of Dart callers. Malicious pub packages on unpatched Dart toolchains can write outside extraction directories during dependency fetch, and malicious Android document providers can return `../../` in `DISPLAY_NAME` to overwrite private app files via `file_picker`. Flutter also has **no built-in widget** enabling Android `FLAG_SECURE` or iOS App Switcher privacy blur (`MOB-07`, `MOB-09`, `MOB-12`).
+- **Fix:** Validate method names, argument types, paths, and URL schemes natively inside Kotlin/Swift `MethodChannel` handlers; keep Flutter/Dart SDKs patched (`>= 3.41.0` / `>= 3.11.0`), audit `pubspec.lock` (`file_picker > 10.3.10`) and sanitize picked filenames with UUIDs + `canonicalPath` containment; use Play Integrity / App Attest for abuse-sensitive APIs (see OS modules); and wire native `FLAG_SECURE` / `sceneWillResignActive` hooks (or a verified wrapper such as `screen_protector`) on PIN, balance, and recovery screens (`MOB-07`, `MOB-09`, `MOB-12`).
 
 ### `webview_flutter` & `flutter_inappwebview` TLS Bypass & JS Channel Hardening (`MOB-05`, `MOB-16`)
 
@@ -54,8 +54,13 @@
 - **Why:** Unconditional `PROCEED` turns off TLS validation completely. Unconstrained WebView navigation or file access lets XSS or untrusted redirects invoke Dart-side JS channels or read sandbox files (`MOB-05`, `MOB-16`).
 - **Fix:** Never return `PROCEED` blindly; enforce strict HTTPS host allowlists in `NavigationDelegate.onNavigationRequest` (`webview_flutter`) or `shouldOverrideUrlLoading` (`flutter_inappwebview`, rejecting `file://`, `content://`, `javascript:`); disable `allowFileAccess*`; verify current page origin and JSON schema inside every `JavaScriptChannel` / `addJavaScriptHandler`; and clear WebView cookies/storage on logout (`MOB-05`, `MOB-16`):
   ```dart
+  bool isAllowedOrigin(String raw) {
+    final u = Uri.tryParse(raw);
+    return u != null && u.scheme == 'https' && u.host == 'app.example.com' && !u.hasPort;
+  }
+
   controller.setNavigationDelegate(NavigationDelegate(
-    onNavigationRequest: (req) => req.url.startsWith('https://app.example.com/')
+    onNavigationRequest: (req) => isAllowedOrigin(req.url)
         ? NavigationDecision.navigate
         : NavigationDecision.prevent,
   ));
@@ -72,6 +77,6 @@
 - [ ] No `badCertificateCallback => true` or unconditional `ServerTrustAuthResponseAction.PROCEED`; pinning uses `cupertino_http`/`cronet_http` + OS configs or explicit Dart `SecurityContext(withTrustedRoots: false)` (`MOB-03`, `MOB-13`).
 - [ ] Tokens and DB master keys use `flutter_secure_storage` (`>= 10` without removed `encryptedSharedPreferences: true`, respecting the v10 bridge); sensitive local stores use `HiveAesCipher`, encrypted `GetStorage`/`HydratedStorage`, or `sqlcipher_flutter_libs` (`MOB-02`).
 - [ ] Zero secrets in `--dart-define`; releases build with `--obfuscate --split-debug-info` (symbols stored privately); `avoid_print` is enabled and `debugPrint` is no-op in `kReleaseMode` (`MOB-01`, `MOB-10`, `MOB-11`).
-- [ ] `MethodChannel` handlers validate inputs natively, and sensitive screens enable native `FLAG_SECURE` / iOS privacy blur (`MOB-07`, `MOB-09`).
-- [ ] WebView navigation and JS channels enforce strict HTTPS origin allowlists, disable file access, and clear cookies/storage on logout (`MOB-05`, `MOB-16`).
+- [ ] `MethodChannel` handlers validate inputs natively; Flutter/Dart SDKs (`CVE-2026-27704`) and `pubspec.lock` plugins (`file_picker`, `CVE-2026-38093`) are patched; sensitive screens enable native `FLAG_SECURE` / iOS privacy blur (`MOB-07`, `MOB-09`, `MOB-12`).
+- [ ] WebView navigation parses `Uri.tryParse()` strictly against HTTPS host allowlists, disables file access, validates JS channel origins/schemas, and clears cookies/storage on logout (`MOB-05`, `MOB-16`).
 - [ ] `go_router` `redirect` enforces an `isInitialized` + auth guard on deep links and OAuth runs in system browser tabs via `flutter_appauth` (`MOB-04`).

@@ -1,6 +1,6 @@
 # Mobile Native FFI Security Delta Pack (Rust & C/C++ NDK / ObjC++)
 
-> Conditional native-library resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASTG v2**).
+> Conditional native-library resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
 
 **Activation Condition:** Load this module **only** when the mobile project includes Rust or C/C++ native code (`Cargo.toml`, `CMakeLists.txt`, `Android.mk`, `.rs`, `.c`, `.cpp`, `.mm`, UniFFI, `flutter_rust_bridge`, Android NDK, or Tauri Mobile). Pair with [`../01-android-platform.md`](../01-android-platform.md) and/or [`../02-ios-platform.md`](../02-ios-platform.md) **only for the OS(es) targeted**—this file covers native FFI/Rust/C++ deltas with zero OS duplication.
 
@@ -44,15 +44,15 @@
 - **Why:** Compiled native binaries are public (`strings`, Ghidra, Frida extract secrets rapidly). Optimizing C/C++ compilers **delete plain `memset` calls via Dead-Store Elimination (DSE)** before scope exit, leaving plaintext keys in RAM/crash dumps. Short-circuiting `memcmp()` leaks key bytes through timing side channels (`MOB-01`, `MOB-02`, `MOB-10`).
 - **Fix:** Keep private keys on the backend; zeroize runtime secrets with `secrecy::SecretString` / `zeroize::Zeroizing` in Rust and `explicit_bzero`, C23 `memset_explicit`, `OPENSSL_cleanse`, or `sodium_memzero` in C/C++; source randomness strictly from OS CSPRNGs (`getrandom` / `SecRandomCopyBytes`); and compare MACs/digests using constant-time `CRYPTO_memcmp`, `sodium_memcmp`, or Rust `subtle::ConstantTimeEq` (`MOB-01`, `MOB-02`, `MOB-10`, `MOB-12`).
 
-### C/C++ NDK Memory Safety, Linker Hardening, Symbol Visibility & Safe `dlopen` (`MOB-11`, `MOB-12`)
+### C/C++ NDK Memory Safety, 16 KB ELF Alignment, Apple MIE/EMTE, Linker Hardening & Safe `dlopen` (`MOB-11`, `MOB-12`)
 
-- **Tell:** Parsing untrusted media, images, or archives in C/C++ with `strcpy`/`strcat`/`sprintf`/`gets` or unchecked allocation math, exporting all internal symbols by default in `.so` libraries, stripping NDK security flags, or calling `dlopen()` on `.so` paths inside writable app/cache directories.
-- **Why:** Memory corruption in native parsers yields arbitrary code execution; default global ELF exports expose internal helpers to reverse engineering and symbol collisions; loading `.so` files from writable storage allows local code injection (`MOB-11`, `MOB-12`).
-- **Fix:** Bounds-check all buffer sizes with overflow-checked arithmetic; keep NDK builds current with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, PIE, full RELRO (`-Wl,-z,relro,-z,now`), `-z noexecstack`, and **`-fvisibility=hidden`** (tagging only intentional FFI exports with `__attribute__((visibility("default")))`); strip non-FFI debug symbols in release; and load shared libraries only from immutable APK/bundle native lib paths (`MOB-11`, `MOB-12`):
+- **Tell:** Parsing untrusted media, images, or archives in C/C++ with `strcpy`/`strcat`/`sprintf`/`gets` or unchecked allocation math; shipping NDK `.so` binaries without 16 KB ELF page-size alignment on Android 15+; ignoring Apple Silicon **Memory Integrity Enforcement (MIE / EMTE)** heap-tagging traps on iOS 26/27+; exporting all internal symbols by default in `.so` libraries; stripping NDK security flags; or calling `dlopen()` on `.so` paths inside writable app/cache directories.
+- **Why:** Memory corruption in native parsers yields arbitrary code execution (and deterministically crashes processes under Apple MIE/EMTE); unaligned 4 KB ELF `.so` libraries fail to load on Android 15–17 16 KB page-size devices (Google Play requirement); default global ELF exports expose internal helpers to reverse engineering and symbol collisions; loading `.so` files from writable storage allows local code injection (`MOB-11`, `MOB-12`).
+- **Fix:** Bounds-check all buffer sizes with overflow-checked arithmetic (testing C/C++ with ASan/UBSan in CI for MIE/EMTE compatibility); keep NDK builds current with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, PIE, full RELRO (`-Wl,-z,relro,-z,now`), `-z noexecstack`, **16 KB ELF page-size alignment (`-Wl,-z,max-page-size=16384`)**, and **`-fvisibility=hidden`** (tagging only intentional FFI exports with `__attribute__((visibility("default")))`); strip non-FFI debug symbols in release; and load shared libraries only from immutable APK/bundle native lib paths (`MOB-11`, `MOB-12`):
   ```cmake
-  # CMakeLists.txt — NDK hardening and minimal exported FFI symbol surface
+  # CMakeLists.txt — NDK hardening, 16 KB page alignment, and minimal exported FFI symbol surface
   target_compile_options(my_native PRIVATE -fvisibility=hidden -fstack-protector-strong -D_FORTIFY_SOURCE=2)
-  target_link_options(my_native PRIVATE -Wl,-z,relro,-z,now -Wl,-z,noexecstack)
+  target_link_options(my_native PRIVATE -Wl,-z,relro,-z,now -Wl,-z,noexecstack -Wl,-z,max-page-size=16384)
   ```
 
 ### JNI Pending-Exception Crashes & Local Reference Table Overflow (`MOB-11`, `MOB-12`)
@@ -65,17 +65,17 @@
   if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
   ```
 
-### Tauri Mobile v2 Capabilities & Android Origin-Confusion Hardening (`MOB-05`, `MOB-12`)
+### Tauri Mobile v2 Capabilities, Android Origin Confusion & Plugin Hardening (`MOB-05`, `MOB-07`, `MOB-12`)
 
-- **Tell:** Granting broad `core:default` / wildcard FS or remote capabilities in `src-tauri/capabilities/` on mobile targets, using legacy shell `open`, or running unpatched `tauri` v2 builds on Android.
-- **Why:** On Android, Tauri maps custom schemes to `http://<scheme>.localhost/`; unpatched versions (`CVE-2026-42184`, CVSS 8.8 High) misclassified external origins like `http://<scheme>.attacker.com` as local, allowing remote web pages to execute local-only IPC commands (`MOB-05`, `MOB-12`).
-- **Fix:** Keep `tauri` and plugins patched via `cargo audit`, scope `src-tauri/capabilities/` strictly per platform/window without wildcard FS or remote local-IPC exposure, prefer **`tauri-plugin-opener`** with explicit `https://`/`mailto:` allowlists, and validate every `#[tauri::command]` payload in Rust (`MOB-05`, `MOB-12`).
+- **Tell:** Granting broad `core:default` / wildcard FS or remote capabilities in `src-tauri/capabilities/` on mobile targets, using legacy shell `open`, upgrading `tauri-plugin-http` without opting into `scopeRedirects`, or running unpatched `tauri` core or official plugins (`CVE-2026-42184`, `GHSA-w28w-mhc8-qvjv`, `CVE-2026-95623`, `CVE-2026-95627`, `GHSA-9g54-6x48-9vpw`).
+- **Why:** On Android, Tauri maps custom schemes to `http://<scheme>.localhost/`; unpatched core builds (`CVE-2026-42184`, CVSS 8.8 High) misclassified external origins like `http://<scheme>.attacker.com` as local, allowing remote pages to invoke local-only IPC commands, and **`GHSA-w28w-mhc8-qvjv`** (High, `tauri < 2.11.6`) exposed improper Fetch IPC access control. Official plugins carried equally critical boundary flaws: **`CVE-2026-95623`** (`tauri-plugin-http < 2.7.0`) bypassed URL allowlists via automatic HTTP `3xx` redirects (and the `>= 2.7.0` fix is **opt-in** via **`scopeRedirects`**!), **`CVE-2026-95627`** (`tauri-plugin-dialog`) let XSS force recursive directory scope expansion, and **`GHSA-9g54-6x48-9vpw`** (`tauri-plugin-fs < 2.5.2`) weakened default FS permission hardening (`MOB-05`, `MOB-07`, `MOB-12`).
+- **Fix:** Keep `tauri` (`>= 2.11.6`) and all `tauri-plugin-*` crates patched via `cargo audit` (`tauri-plugin-http >= 2.7.0` with **`scopeRedirects`** explicitly enabled, `tauri-plugin-fs >= 2.5.2`, patched `tauri-plugin-dialog`), scope `src-tauri/capabilities/` strictly per platform/window without wildcard FS or remote local-IPC exposure, prefer **`tauri-plugin-opener`** with explicit `https://`/`mailto:` allowlists, and validate every `#[tauri::command]` payload in Rust (`MOB-05`, `MOB-07`, `MOB-12`).
 
 ## Native FFI (Rust / C++) Mobile Checklist
 
 - [ ] Rust networking uses current `rustls` with `aws-lc-rs` (not deprecated `ring`, audited via `cargo tree`) plus `rustls-platform-verifier` (Android Gradle + JNI `init_hosted` before first TLS request) or explicit SPKI pinning, with zero `danger_accept_invalid_certs(true)` (`MOB-03`, `MOB-13`).
 - [ ] Custom FFI entry points wrap logic in `catch_unwind` (or UniFFI / `flutter_rust_bridge`), use Edition 2024 `unsafe extern`/`#[unsafe(no_mangle)]` and unwind-safe `Drop` guards, cap recursion depth and FFI buffer sizes, migrate off unmaintained `bincode` (`RUSTSEC-2025-0141`) and avoid `rkyv` `*_unchecked` (use bounded `postcard`/`prost` or checked `rkyv`), set `[profile.release] overflow-checks = true`, keep `rustc` current, and run `--locked` builds with `cargo audit` / `cargo deny` (`MOB-11`, `MOB-12`).
 - [ ] Zero secrets hardcoded in `.so`/`.xcframework`; runtime secrets use `secrecy`/`zeroize` or `explicit_bzero`/`OPENSSL_cleanse` (never plain `memset`); comparisons use `CRYPTO_memcmp`/`ConstantTimeEq` and OS CSPRNGs (`MOB-01`, `MOB-02`, `MOB-10`).
-- [ ] C/C++ NDK builds preserve `FORTIFY_SOURCE=2`, stack protector, PIE, full RELRO, `noexecstack`, and `-fvisibility=hidden`, with bounds-checked parsers and immutable library paths (`MOB-11`, `MOB-12`).
+- [ ] C/C++ NDK builds preserve `FORTIFY_SOURCE=2`, stack protector, PIE, full RELRO, `noexecstack`, 16 KB ELF alignment (`-Wl,-z,max-page-size=16384`), and `-fvisibility=hidden`, with bounds-checked parsers (MIE/EMTE-safe) and immutable library paths (`MOB-11`, `MOB-12`).
 - [ ] JNI code checks `env->ExceptionCheck()` after fallible calls and calls `DeleteLocalRef` inside loops (`MOB-11`, `MOB-12`).
-- [ ] Tauri Mobile v2 apps pass `cargo audit` (`CVE-2026-42184` patched), scope capabilities tightly, use `tauri-plugin-opener` allowlists, and validate all IPC commands in Rust (`MOB-05`, `MOB-12`).
+- [ ] Tauri Mobile v2 apps pass `cargo audit` (`tauri >= 2.11.6` for `CVE-2026-42184`/`GHSA-w28w-mhc8-qvjv`, `tauri-plugin-http >= 2.7.0` with opt-in `scopeRedirects` enabled for `CVE-2026-95623`, patched `tauri-plugin-dialog` for `CVE-2026-95627`, and `tauri-plugin-fs >= 2.5.2` for `GHSA-9g54-6x48-9vpw`), scope capabilities tightly, use `tauri-plugin-opener` allowlists, and validate all IPC commands in Rust (`MOB-05`, `MOB-07`, `MOB-12`).
