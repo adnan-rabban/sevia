@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/adnan-rabban/sevia/main/assets/banner.png" alt="sevia: Multi-Platform Security Skills for AI Coding Agents" width="100%" />
 </p>
 
-<h3 align="center">Anti-slop preventive security guardrails and structured offline audits for AI coding agents.</h3>
+<h3 align="center">Security guardrails and offline audits for AI coding agents.</h3>
 
 <p align="center">
   <strong>76 rules</strong> across 3 platforms &nbsp;&middot;&nbsp; <strong>23</strong> CI-verified deep-dive resources &nbsp;&middot;&nbsp; Zero dependencies &nbsp;&middot;&nbsp; 100% offline audit-guard
@@ -12,7 +12,7 @@
   <a href="https://www.npmjs.com/package/sevia"><img src="https://img.shields.io/npm/v/sevia?style=flat-square&color=cb3837&label=npm" alt="npm version" /></a>
   <a href="https://github.com/adnan-rabban/sevia/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adnan-rabban/sevia/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white" alt="CI status" /></a>
   <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22+" /></a>
-  <a href="https://skills.sh/adnan-rabban/sevia"><img src="https://img.shields.io/badge/skills.sh-3%20skills-0A0A0A?style=flat-square&logo=vercel&logoColor=white" alt="skills.sh" /></a>
+  <a href="https://skills.sh/adnan-rabban/sevia"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fskills.sh%2Fapi%2Fbadge%2Fadnan-rabban%2Fsevia&style=flat-square" alt="Skills" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f4c430?style=flat-square" alt="MIT license" /></a>
   <br />
   <a href="#platform-coverage-76-rules"><img src="https://img.shields.io/badge/OWASP-2025%20%7C%20API%202023%20%7C%20LLM%202026%20%7C%20ASVS%205.0%20%7C%20MASVS%20v2.1-0369A1?style=flat-square&logo=owasp&logoColor=white" alt="OWASP 2025, API 2023, LLM 2026, ASVS 5.0, MASVS v2.1" /></a>
