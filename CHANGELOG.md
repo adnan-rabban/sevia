@@ -2,6 +2,35 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- 5 authoritative web-security standards cross-walks and controls in `skills/web-security/resources/` (`+0 B` to `SKILL.md` for standards tables, `0` new rule IDs):
+  - **OWASP API Security Top 10:2023:** explicit `API9:2023` (shadow/deprecated APIs, exposed production OpenAPI/Swagger/GraphiQL docs) and `API10:2023` (unsafe consumption of third-party/partner API responses) Tell/Why/Fix patterns in `02-input-api-upload-ws.md`, plus a full `API1`–`API10` cross-walk in `05-supply-chain-cve-tdd-owasp2025.md`.
+  - **OWASP ASVS 5.0.0 (`V1`–`V17`, cumulative `L1`–`L3`):** `L1`/`L2`/`L3` ↔ `EXPOSURE`/`PRIVILEGE` (`1`–`5`) calibration matrix (`05`), `V4` strict `Content-Type: application/json` / `415` enforcement (`02`), `V11`/`V14` versioned AEAD `key_id` + KMS DEK/KEK envelope encryption + per-record AAD + GCM nonce exhaustion limits (`01`), and `V16` log forging / CRLF neutralization (`CWE-117`) & append-only audit trails (`03`).
+  - **MITRE 2025 CWE Top 25:** full ranked mapping (`#1`–`#25`) across all 18 Web/App and 7 Memory-Safety CWEs in `05-supply-chain-cve-tdd-owasp2025.md`.
+  - **Operational SBOM (`CycloneDX 1.6+/1.7 CBOM`, `SPDX 3.0`, `OpenVEX`) & SLSA `v1.2`:** Build Track (`L0`–`L3`) + Source Track (`L1`–`L4`) + VSAs, 3-layer signed release bundles, deploy-time verification CLI (`gh attestation verify`, `cosign verify-attestation`), and Kubernetes admission enforcement (`Kyverno`/`Sigstore Policy Controller`) in `05`.
+  - **NIST SSDF (`SP 800-218 v1.1` Final, `SP 800-218A` GenAI Final, `Rev. 1 / v1.2` IPD status):** engineering-actionable `PS`/`PW`/`RV` + GenAI mapping in `04` & `05`.
+- Automated 5-standards regression gate (`check_standards_coverage`) in `tests/validate_skills.py` verifying all 25 CWE IDs, `API1`–`API10`, ASVS `L1`–`L3`, SLSA/SBOM/OpenVEX/deploy verification, NIST SSDF, and `01`–`04` anchors, plus updated standards badges and coverage table in `README.md`.
+- Expanded multi-stack evaluation corpus (`tests/corpus/` & `tests/score_corpus.mjs`) from 3 to all **6 backend stacks** by adding isolated Rust, PHP, and Java fixtures (76 cases total: 38 vulnerable / 38 `safe_decoy`, `0` false positives, `Precision = 1.00`, `17/17` high-signal red flags, `91.18%` line / `94.12%` file non-semantic locator coverage).
+- Live Packagist Security Advisories API (`packagist.org/api/security-advisories/`) integration and OSV `affected[].package.name` filtering in `scripts/check-baselines.mjs`, plus 3 new OSV-tracked 2026 baselines (`react-server-dom-webpack`, `@modelcontextprotocol/sdk`, `fastapi`).
+- Evidence-Backed Delivery Gate (`PASS` requires actual command/test output; otherwise `UNVERIFIED`) and `HSTS` `includeSubDomains; preload` rollout guard in `skills/web-security/SKILL.md` (`19,975 B <= 20,480 B`).
+
+### Changed
+- Deepened 2025–2026 web security patterns across `skills/web-security/resources/`:
+  - `01-identity-access-session.md`: breached-password screening (`NIST SP 800-63B-4` / ASVS `V6.2.4` HIBP k-anonymity), JWE `PBES2` `p2c` DoS caps & ECDH curve checks + non-Rust PQC TLS readiness (`X25519MLKEM768`), OAuth client-assertion `aud` & `RFC 8693` Token Exchange binding, Passkey enrollment re-auth (`CVE-2026-54460`/`55196`) & `UV` serialization (`CVE-2026-47841`), and re-authenticated email-change flows.
+  - `02-input-api-upload-ws.md`: ORM relational filter leak (PortSwigger Top 10 #2 2025) & Error-Based SSTI (#1 2025).
+  - `03-logic-concurrency-dos-infra.md`: HTTP/3 (`H3→H1` downgrade), QUIC/TLS `0-RTT` replay protection (`425 Too Early`), CRLF-powered HTTP stream desync, HTTP/2 `MadeYouReset` (`CVE-2025-8671`), and HTTP/2 `CONNECT` tunnel abuse.
+  - `04-ai-llm-mcp-agentic.md`: MCP `RFC 9728` allowlisted AS discovery, per-session MCP transport isolation (`CVE-2026-25536`/`111770`), cross-origin redirect & remote `$ref` schema SSRF blocks (`CVE-2026-111769`/`116686`), MCP elicitation & header indirect prompt injection (`CVE-2026-13341`), `MCP01`–`MCP10` mapping, and full `ASI07` (Inter-Agent/A2A), `ASI09` (Human-Agent Trust), and `ASI10` (Rogue Agents) coverage.
+  - `06-frontend-client-web.md`: progressive `Content-Security-Policy-Report-Only` + `Reporting-Endpoints` rollout, CSS exfiltration, full Cross-Origin Isolation (`COEP`), `CHIPS` partitioned cookies, Device Bound Session Credentials (`DBSC`), `Speculation Rules` prerender safety, ETag/redirect XS-Leaks, and Local Network Access (`LNA`).
+  - `stacks/baas-nextjs-payments.md`: React Server Components critical RCE (`CVE-2026-126187` / `GHSA-xqc2-xf4c-x3h3`), self-hosted Supabase Realtime channel/frame forgery (`GHSA-2rcv-vpjw-5g6c`/`GHSA-9vjf-j9f7-j42c`), and asymmetric JWKS `supabase.auth.getClaims()` vs `getUser()` guidance.
+- Refreshed 15 December 2026 baselines in `skills/web-security/baselines.json` across Go (`1.27.5`/`1.26.12`, `x/net`, `chi/v5`, `fiber/v3`, `echo/v4`), PHP (`laravel`, `symfony`, `twig`, `guzzle`, `livewire`), Python (`CPython 3.15.3`/`3.14.11`, `authlib`, `fastapi`), and Node/BaaS (`react-server-dom-webpack`, `@modelcontextprotocol/sdk`, `supabase_realtime`).
+
+### Fixed
+- Fixed `frontend_web` stack detection in `skills/web-security/scripts/audit-guard.cjs` to recognize Angular, Astro, SolidJS, Preact, Nuxt, and non-test `.vue`/`.svelte`/`.astro`/`.html` files (excluding test/fixture paths) and added `frontend_secret_or_storage` entry-point surfacing for `SEC-35`/`WEB-02` while preserving the `40/40` `RED_FLAG_RULES` stop-line (`+4` unit tests → `103` total).
+- Fixed Node 20+ `autoSelectFamily` (`opts.all`) callback handling in the `undici` SSRF snippet and corrected the `CVE-2026-119347` SVG-as-AVIF label in `02-input-api-upload-ws.md`.
+- Updated `stacks/php.md` SSRF snippet from deprecated `CURLOPT_PROTOCOLS` to HTTPS-only `CURLOPT_PROTOCOLS_STR` with literal IP handling, and added NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) blocking across Node, PHP, Go, and Python SSRF snippets.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

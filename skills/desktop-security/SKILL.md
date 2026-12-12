@@ -4,7 +4,7 @@ description: Cross-platform desktop application security filter and structured a
 ---
 # desktop-security
 
-> Part of **sevia** (`v1.1.0`). Desktop Application Security Module (`DSK-01` to `DSK-16`) for **Electron, Tauri, pure-Rust native GUIs, and OS-level desktop hardening (Windows, macOS, Linux)**.
+> Part of **sevia** (`v1.2.0`). Desktop Application Security Module (`DSK-01` to `DSK-16`) for **Electron, Tauri, pure-Rust native GUIs, and OS-level desktop hardening (Windows, macOS, Linux)**.
 
 Desktop applications run with the full OS user's filesystem, network, and credential privileges. A single XSS, unvalidated IPC handler, disabled Electron fuse, custom protocol injection, or unsigned auto-update turns into immediate local Remote Code Execution (RCE).
 

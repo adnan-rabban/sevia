@@ -53,6 +53,6 @@ body:
     attributes:
       label: Environment
       description: sevia version/commit, Node.js version, and OS.
-      placeholder: "sevia v1.1.0, Node 22.x, Windows 11 / Ubuntu 24.04 / macOS 15"
+      placeholder: "sevia v1.2.0, Node 22.x, Windows 11 / Ubuntu 24.04 / macOS 15"
     validations:
       required: true
