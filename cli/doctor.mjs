@@ -39,7 +39,7 @@ const RUST_WEB_BACKEND_DEPS = new Set([
   "dioxus-fullstack",
 ]);
 
-const RUST_MOBILE_FFI_DEPS = new Set(["flutter_rust_bridge"]);
+const RUST_MOBILE_FFI_DEPS = new Set(["flutter_rust_bridge", "uniffi", "jni"]);
 
 function stripTomlComment(line) {
   let quote = null;
@@ -140,12 +140,14 @@ function detectStacks(dir) {
   if (exists("go.mod")) stacks.push("Go");
   if (exists("composer.json")) stacks.push("PHP");
   let rustDesktopGui = false;
+  let rustMobileFfi = false;
   if (exists("Cargo.toml")) {
     stacks.push("Rust");
     try {
       const rootInfo = classifyCargoToml(fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8"));
       if (rootInfo.hasDesktopGui) rustDesktopGui = true;
-      if (!rustDesktopGui && rootInfo.isVirtualWorkspace) {
+      if (rootInfo.hasMobileFfi) rustMobileFfi = true;
+      if ((!rustDesktopGui || !rustMobileFfi) && rootInfo.isVirtualWorkspace) {
         for (const sub of ["crates", "apps", "packages"]) {
           const subDir = path.join(dir, sub);
           if (!fs.existsSync(subDir)) continue;
@@ -154,13 +156,12 @@ function detectStacks(dir) {
             const memberCargo = path.join(subDir, entry.name, "Cargo.toml");
             if (fs.existsSync(memberCargo)) {
               const memberInfo = classifyCargoToml(fs.readFileSync(memberCargo, "utf8"));
-              if (memberInfo.hasDesktopGui) {
-                rustDesktopGui = true;
-                break;
-              }
+              if (memberInfo.hasDesktopGui) rustDesktopGui = true;
+              if (memberInfo.hasMobileFfi) rustMobileFfi = true;
+              if (rustDesktopGui && rustMobileFfi) break;
             }
           }
-          if (rustDesktopGui) break;
+          if (rustDesktopGui && rustMobileFfi) break;
         }
       }
     } catch {
@@ -178,7 +179,56 @@ function detectStacks(dir) {
       hasMobileAppJson = false;
     }
   }
-  if (hasMobileAppJson || exists("app.config.js") || exists("app.config.ts") || exists("pubspec.yaml")) {
+  let hasExpoAppConfig = false;
+  for (const cfg of ["app.config.js", "app.config.ts", "app.config.mjs", "app.config.cjs"]) {
+    if (!exists(cfg)) continue;
+    try {
+      const rawCfg = fs.readFileSync(path.join(dir, cfg), "utf8");
+      if (/\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
+        hasExpoAppConfig = true;
+        break;
+      }
+    } catch {
+      // ignore unreadable app.config.*
+    }
+  }
+  let hasRnOrExpoPkg = false;
+  if (exists("package.json")) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+      const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+      hasRnOrExpoPkg = Boolean(deps.expo || deps["react-native"]);
+    } catch {
+      hasRnOrExpoPkg = false;
+    }
+  }
+  let hasRootXcodeProj = false;
+  try {
+    hasRootXcodeProj = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .some((e) => e.isDirectory() && (e.name.endsWith(".xcodeproj") || e.name.endsWith(".xcworkspace")));
+  } catch {
+    hasRootXcodeProj = false;
+  }
+  if (
+    hasMobileAppJson ||
+    hasExpoAppConfig ||
+    hasRnOrExpoPkg ||
+    rustMobileFfi ||
+    exists("eas.json") ||
+    exists("pubspec.yaml") ||
+    exists("android") ||
+    exists("AndroidManifest.xml") ||
+    exists("app/src/main/AndroidManifest.xml") ||
+    exists("ios") ||
+    exists("Info.plist") ||
+    exists("PrivacyInfo.xcprivacy") ||
+    exists("Podfile") ||
+    exists("Package.swift") ||
+    hasRootXcodeProj ||
+    exists("src-tauri/gen/android") ||
+    exists("src-tauri/gen/apple")
+  ) {
     stacks.push("Mobile");
   }
   if (
@@ -218,6 +268,12 @@ export function collectDoctorInfo(dir) {
     "go.sum",
     "composer.lock",
     "Cargo.lock",
+    "pubspec.lock",
+    "Podfile.lock",
+    "ios/Podfile.lock",
+    "Package.resolved",
+    "gradle.lockfile",
+    "android/gradle.lockfile",
   ].some((f) => fs.existsSync(path.join(dir, f)));
 
   const projectInstalled = [];

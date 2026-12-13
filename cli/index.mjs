@@ -385,7 +385,7 @@ function detectTargetPlatforms(targetDir) {
   const found = { web: false, mobile: false, desktop: false };
 
   function scan(dir, depth) {
-    if (depth > 4) return;
+    if (depth > 6) return;
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -396,26 +396,45 @@ function detectTargetPlatforms(targetDir) {
       if (DETECT_IGNORE_DIRS.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join("/");
+      const inMacosDir = MACOS_PATH_RE.test(rel);
       if (entry.isDirectory()) {
         if (INSTALLED_SKILLS_DIR_RE.test(rel)) continue;
         if (entry.name === "src-tauri" || entry.name === "flatpak" || entry.name === "macos") found.desktop = true;
         if (entry.name === "supabase") found.web = true;
-        if (entry.name === "android" || entry.name === "ios") found.mobile = true;
+        if (
+          entry.name === "android" ||
+          entry.name === "ios" ||
+          (entry.name === "apple" && /(?:^|\/)gen\/apple$/i.test(rel)) ||
+          (entry.name.endsWith(".xcodeproj") && !inMacosDir)
+        ) {
+          found.mobile = true;
+        }
         scan(full, depth + 1);
         continue;
       }
       const name = entry.name;
       const inIos = IOS_PATH_RE.test(rel);
-      const inMacos = MACOS_PATH_RE.test(rel);
+      const inMacos = inMacosDir;
+      const inTauriNonApple = /(?:^|\/)src-tauri\//i.test(rel) && !/(?:^|\/)gen\/apple\//i.test(rel);
       if (
         name === "AndroidManifest.xml" ||
         name === "network_security_config.xml" ||
         name === "pubspec.yaml" ||
         name === "eas.json" ||
-        (name === "PrivacyInfo.xcprivacy" && !inMacos) ||
-        /^app\.config\.(?:js|ts|mjs|cjs)$/i.test(name)
+        ((name === "PrivacyInfo.xcprivacy" || name === "Podfile" || (/(?:^|-)Info\.plist$/i.test(name) && !inTauriNonApple)) &&
+          !inMacos)
       ) {
         found.mobile = true;
+      }
+      if (/^app\.config\.(?:js|ts|mjs|cjs)$/i.test(name)) {
+        try {
+          const rawCfg = fs.readFileSync(full, "utf8");
+          if (/\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
+            found.mobile = true;
+          }
+        } catch {
+          // ignore unreadable app.config.*
+        }
       }
       if (
         name === "tauri.conf.json" ||
@@ -470,7 +489,8 @@ function detectTargetPlatforms(targetDir) {
           const pkg = JSON.parse(fs.readFileSync(full, "utf8"));
           const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
           const depKeys = Object.keys(deps);
-          if (deps.expo || deps["react-native"]) found.mobile = true;
+          const isRnOrExpo = Boolean(deps.expo || deps["react-native"]);
+          if (isRnOrExpo) found.mobile = true;
           if (deps.electron || deps["@electron/fuses"] || deps["electron-builder"] || depKeys.some((k) => k.startsWith("@tauri-apps/"))) {
             found.desktop = true;
           }
@@ -480,9 +500,15 @@ function detectTargetPlatforms(targetDir) {
             deps.fastify ||
             deps.hono ||
             deps.koa ||
-            deps.react ||
+            deps["react-dom"] ||
+            (deps.react && !isRnOrExpo) ||
             deps.vue ||
             deps.svelte ||
+            deps.astro ||
+            deps["@angular/core"] ||
+            deps["solid-js"] ||
+            deps.preact ||
+            deps.nuxt ||
             deps.stripe ||
             depKeys.some((k) => k.startsWith("@supabase/"))
           ) {
