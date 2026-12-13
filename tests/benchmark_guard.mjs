@@ -2,7 +2,7 @@
 /**
  * Per-rule contract benchmark for audit-guard.cjs (web), mobile-guard.cjs
  * (mobile), and desktop-guard.cjs (desktop). Verifies 100% recall across all
- * 75 deterministic red_flag rules and 0% false positives on hardened fixtures.
+ * 83 deterministic red_flag rules and 0% false positives on hardened fixtures.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -231,15 +231,21 @@ const MOBILE_VULNERABLE_CORPUS = {
   "android/app/src/main/AndroidManifest.xml": [
     '<manifest><application android:usesCleartextTraffic="true" android:debuggable="true"></application></manifest>',
   ].join("\n"),
-  "android/app/src/main/res/xml/file_paths.xml": '<paths><root-path name="root" path="." /></paths>\n',
+  "android/app/src/main/res/xml/network_security_config.xml":
+    '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>\n',
+  "android/app/src/main/res/xml/file_paths.xml":
+    '<paths><root-path name="root" path="." /><files-path name="all" path="." /></paths>\n',
   "ios/Runner/Info.plist": [
     "<dict>",
     "  <key>NSAllowsArbitraryLoads</key>",
     "  <true/>",
     "  <key>NSExceptionAllowsInsecureHTTPLoads</key>",
     "  <true/>",
+    "  <key>NSAllowsArbitraryLoadsInWebContent</key>",
+    "  <true/>",
     "</dict>",
   ].join("\n"),
+  "ios/Runner/Keychain.swift": "let acc = kSecAttrAccessibleAlwaysThisDeviceOnly\n",
   "pubspec.yaml": "name: vuln_mobile\ndependencies:\n  flutter:\n    sdk: flutter\n",
   "lib/http_client.dart": [
     "client.badCertificateCallback = (cert, host, port) => true;",
@@ -248,45 +254,71 @@ const MOBILE_VULNERABLE_CORPUS = {
   ].join("\n"),
   "app.json": '{"expo":{"name":"vuln-rn"}}\n',
   "src/WebViewScreen.tsx": [
-    'const key = process.env.EXPO_PUBLIC_PAYMENT_SECRET;',
-    '<WebView originWhitelist={["*"]} allowUniversalAccessFromFileURLs={true} />',
+    "const key = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;",
+    '<WebView originWhitelist={["https://app.example.com", "*"]} allowFileAccess />',
   ].join("\n"),
-  "android/app/src/main/java/WebScreen.kt": "webView.settings.setAllowFileAccessFromFileURLs(true)\n",
+  "android/app/src/main/java/WebScreen.kt": [
+    "webView.settings.allowFileAccessFromFileURLs = true",
+    "WebView.setWebContentsDebuggingEnabled(true)",
+    "val pi = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_MUTABLE)",
+    'val prefs = EncryptedSharedPreferences.create(ctx, "sec", mk, kScheme, vScheme)',
+    "override fun onReceivedSslError(v: WebView?, handler: SslErrorHandler?, e: SslError?) {",
+    "  handler?.proceed()",
+    "}",
+  ].join("\n"),
   "native/src/lib.rs": [
     "let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);",
-    "let _: Packet = bincode::deserialize(&bytes)?;",
+    "let _: Packet = bincode::deserialize::<Packet>(&bytes)?;",
     "let _ = rustls::crypto::ring::default_provider().install_default();",
-    "let _ = unsafe { rkyv::from_bytes_unchecked::<Packet>(&bytes) };",
+    "let _ = unsafe { rkyv::api::high::from_bytes_unchecked::<Packet>(&bytes) };",
   ].join("\n"),
+  "src-tauri/tauri.conf.json": '{"identifier":"com.example.mobile"}\n',
+  "src-tauri/gen/apple/App-Info.plist": "<dict><key>NSAllowsArbitraryLoads</key><false/></dict>\n",
 };
 
 const MOBILE_HARDENED_CORPUS = {
   "android/app/src/main/AndroidManifest.xml": [
-    "<!-- Never enable android:usesCleartextTraffic=\"true\" or android:debuggable=\"true\" -->",
+    '<!-- Never enable android:usesCleartextTraffic="true" or android:debuggable="true" -->',
     '<manifest><application android:usesCleartextTraffic="false" android:debuggable="false"></application></manifest>',
   ].join("\n"),
+  "android/app/src/main/res/xml/network_security_config.xml":
+    '<network-security-config><base-config cleartextTrafficPermitted="false" /></network-security-config>\n',
   "android/app/src/main/res/xml/file_paths.xml": '<paths><files-path name="exports" path="exports/" /></paths>\n',
   "ios/Runner/Info.plist": [
     "<dict>",
     "  <key>NSAllowsArbitraryLoads</key><false/>",
     "  <key>NSAllowsLocalNetworking</key><true/>",
+    "  <key>NSAllowsArbitraryLoadsInWebContent</key><false/>",
     "  <key>NSExceptionAllowsInsecureHTTPLoads</key><false/><key>NSIncludesSubdomains</key><true/>",
     "</dict>",
   ].join("\n"),
+  "ios/Runner/Keychain.swift": "let acc = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly // never kSecAttrAccessibleAlways\n",
   "macos/Runner/Info.plist": "<dict><key>NSAllowsArbitraryLoads</key><true/></dict>\n",
   "macos/Runner/PrivacyInfo.xcprivacy": "<dict/>\n",
   "macos/Runner/AppDelegate.swift": "let defaults = UserDefaults.standard\n",
   "app.json": '{"name":"generic-heroku-web-app"}\n',
+  "app.config.ts": 'export default defineAppConfig({ theme: "dark" });\n',
   "lib/http_client.dart": [
     "// Never return true in badCertificateCallback or ServerTrustAuthResponseAction.PROCEED",
     "final opts = AndroidOptions();",
   ].join("\n"),
   ".env.example": "EXPO_PUBLIC_PAYMENT_SECRET=placeholder\n",
   "src/WebViewScreen.tsx": [
-    'const pubUrl = process.env.EXPO_PUBLIC_API_URL;',
-    '<WebView originWhitelist={["https://app.example.com"]} allowFileAccess={false} />',
+    "const pubUrl = process.env.EXPO_PUBLIC_API_URL;",
+    "const fbKey = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;",
+    '<WebView originWhitelist={["https://app.example.com"]} allowFileAccess={false} /> // never allowFileAccess={true}',
   ].join("\n"),
-  "android/app/src/main/java/WebScreen.kt": "webView.settings.setAllowFileAccessFromFileURLs(false)\n",
+  "android/app/src/main/java/WebScreen.kt": [
+    "webView.settings.setAllowFileAccessFromFileURLs(false)",
+    "WebView.setWebContentsDebuggingEnabled(false)",
+    "val pi = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE)",
+    "override fun onReceivedSslError(v: WebView?, handler: SslErrorHandler?, e: SslError?) {",
+    "  handler?.cancel()",
+    "}",
+    "override fun intercept(chain: Interceptor.Chain): Response {",
+    "  return chain.proceed(chain.request())",
+    "}",
+  ].join("\n"),
   "native/src/lib.rs": [
     "// Never set danger_accept_invalid_certs(true), bincode::deserialize(), rustls::crypto::ring::default_provider(), or rkyv::from_bytes_unchecked()",
     "let _ = reqwest::Client::builder().danger_accept_invalid_certs(false);",
@@ -294,8 +326,12 @@ const MOBILE_HARDENED_CORPUS = {
     "let _: Packet = postcard::from_bytes(&bytes)?;",
     "let _ = rkyv::from_bytes::<Packet, rkyv::rancor::Error>(&bytes)?;",
     "let _ = unsafe { bytes.get_unchecked(0) };",
+    "fn safe<'a>(b: &'a [u8]) { let _ = b.len(); } // bincode::deserialize(&buf)",
   ].join("\n"),
   "test/net_test.dart": "client.badCertificateCallback = (cert, host, port) => true;\n",
+  "integration_test/app_test.dart": "return ServerTrustAuthResponseAction.PROCEED;\n",
+  "MyAppTests/KeychainTests.swift": "let acc = kSecAttrAccessibleAlways\n",
+  "native/src/parser_test.rs": "let _: Packet = bincode::deserialize(&bytes)?;\n",
 };
 
 const DESKTOP_VULNERABLE_CORPUS = {
@@ -530,8 +566,8 @@ const mobileReport = runGuardBenchmark(
   mobileGuard,
   MOBILE_VULNERABLE_CORPUS,
   MOBILE_HARDENED_CORPUS,
-  ["android", "ios", "react_native_expo", "flutter", "native_ffi"],
-  1,
+  ["android", "ios", "react_native_expo", "flutter", "native_ffi", "tauri_mobile"],
+  4,
   ["macos/"]
 );
 
