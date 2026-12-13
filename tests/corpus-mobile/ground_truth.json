@@ -1,0 +1,383 @@
+{
+  "schema_version": 1,
+  "corpus_name": "sevia-mobile-corpus-v1",
+  "platform": "mobile",
+  "license": "MIT",
+  "provenance": "Balanced multi-stack mobile evaluation corpus (18 vulnerable cases and 18 safe counterparts across all 5 mobile stacks: Android, iOS, React Native/Expo, Flutter, and Native FFI).",
+  "cases": [
+    {
+      "id": "android-webview-ssl-proceed",
+      "stack": "android",
+      "file": "android/webview_ssl_vuln.kt",
+      "line": 3,
+      "rule": "MOB-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_webview_ssl_proceed",
+      "notes": "WebViewClient.onReceivedSslError() calls handler?.proceed(), disabling TLS validation"
+    },
+    {
+      "id": "android-pending-intent-mutable",
+      "stack": "android",
+      "file": "android/pending_intent_vuln.kt",
+      "line": 4,
+      "rule": "MOB-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_pending_intent_mutable",
+      "notes": "Mutable PendingIntent wrapping an implicit Intent enables intent hijacking"
+    },
+    {
+      "id": "android-biometric-boolean-only",
+      "stack": "android",
+      "file": "android/biometric_boolean_vuln.kt",
+      "line": 7,
+      "rule": "MOB-08",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "mobile_ipc_or_biometric",
+      "notes": "BiometricPrompt.authenticate() invoked without a hardware-backed CryptoObject"
+    },
+    {
+      "id": "android-display-name-traversal",
+      "stack": "android",
+      "file": "android/display_name_traversal_vuln.kt",
+      "line": 5,
+      "rule": "MOB-07",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Untrusted ContentResolver OpenableColumns.DISPLAY_NAME joined directly into cacheDir path (CVE-2026-38093 class)"
+    },
+    {
+      "id": "android-safe-okhttp-proceed",
+      "stack": "android",
+      "file": "android/AppSafe.kt",
+      "line": 4,
+      "rule": "MOB-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "OkHttp chain.proceed(chain.request()) and WebView onReceivedSslError calling handler?.cancel() must produce 0 FP"
+    },
+    {
+      "id": "android-safe-pending-intent",
+      "stack": "android",
+      "file": "android/AppSafe.kt",
+      "line": 13,
+      "rule": "MOB-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Explicit Intent with PendingIntent.FLAG_IMMUTABLE"
+    },
+    {
+      "id": "android-safe-biometric-crypto",
+      "stack": "android",
+      "file": "android/AppSafe.kt",
+      "line": 17,
+      "rule": "MOB-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "BiometricPrompt bound to hardware Keystore CryptoObject"
+    },
+    {
+      "id": "android-safe-display-name-uuid",
+      "stack": "android",
+      "file": "android/AppSafe.kt",
+      "line": 21,
+      "rule": "MOB-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Generates UUID filename and enforces canonicalPath containment inside cacheDir"
+    },
+    {
+      "id": "ios-ats-webcontent-true",
+      "stack": "ios",
+      "file": "ios/ats_vuln/Info.plist",
+      "line": 6,
+      "rule": "MOB-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "ios_ats_webcontent_loads",
+      "notes": "Info.plist sets NSAllowsArbitraryLoadsInWebContent = true"
+    },
+    {
+      "id": "ios-keychain-accessible-always",
+      "stack": "ios",
+      "file": "ios/keychain_always_vuln.swift",
+      "line": 5,
+      "rule": "MOB-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "ios_keychain_accessible_always",
+      "notes": "Stores token with deprecated kSecAttrAccessibleAlwaysThisDeviceOnly"
+    },
+    {
+      "id": "ios-lacontext-boolean-only",
+      "stack": "ios",
+      "file": "ios/lacontext_boolean_vuln.swift",
+      "line": 3,
+      "rule": "MOB-08",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "mobile_ipc_or_biometric",
+      "notes": "LAContext.evaluatePolicy boolean callback without Secure Enclave Keychain ACL"
+    },
+    {
+      "id": "ios-pasteboard-universal",
+      "stack": "ios",
+      "file": "ios/pasteboard_universal_vuln.swift",
+      "line": 3,
+      "rule": "MOB-09",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "Writes recovery code to UIPasteboard.general without .localOnly or .expirationDate"
+    },
+    {
+      "id": "ios-safe-ats-plist",
+      "stack": "ios",
+      "file": "ios/SafeApp/Info.plist",
+      "line": 8,
+      "rule": "MOB-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Info.plist enforces NSAllowsArbitraryLoads=false and NSAllowsArbitraryLoadsInWebContent=false"
+    },
+    {
+      "id": "ios-safe-keychain",
+      "stack": "ios",
+      "file": "ios/AppSafe.swift",
+      "line": 3,
+      "rule": "MOB-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly with trailing inline comment decoy"
+    },
+    {
+      "id": "ios-safe-biometric-acl",
+      "stack": "ios",
+      "file": "ios/AppSafe.swift",
+      "line": 13,
+      "rule": "MOB-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Binds Secure Enclave ACL with .biometryCurrentSet and WhenUnlockedThisDeviceOnly"
+    },
+    {
+      "id": "ios-safe-pasteboard",
+      "stack": "ios",
+      "file": "ios/AppSafe.swift",
+      "line": 17,
+      "rule": "MOB-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Restricts UIPasteboard item with .localOnly: true and short expirationDate"
+    },
+    {
+      "id": "rn-expo-public-secret-key",
+      "stack": "react-native",
+      "file": "react-native/expo_secret_vuln.ts",
+      "line": 3,
+      "rule": "MOB-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "expo_public_secret_name",
+      "notes": "Bundles EXPO_PUBLIC_STRIPE_SECRET_KEY into public mobile JS bundle"
+    },
+    {
+      "id": "rn-webview-allow-file-shorthand",
+      "stack": "react-native",
+      "file": "react-native/webview_file_access_vuln.tsx",
+      "line": 3,
+      "rule": "MOB-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rn_webview_allow_file_access",
+      "notes": "React Native WebView enables allowFileAccess via JSX boolean shorthand"
+    },
+    {
+      "id": "rn-async-storage-token",
+      "stack": "react-native",
+      "file": "react-native/async_storage_token_vuln.ts",
+      "line": 3,
+      "rule": "MOB-02",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "mobile_storage_or_crypto",
+      "notes": "Persists refresh token in plaintext AsyncStorage"
+    },
+    {
+      "id": "rn-webview-startswith-bypass",
+      "stack": "react-native",
+      "file": "react-native/webview_startswith_vuln.tsx",
+      "line": 6,
+      "rule": "MOB-05",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "Prefix startsWith() check on WebView URL can be bypassed by https://app.example.com.attacker.tld"
+    },
+    {
+      "id": "rn-safe-public-firebase-key",
+      "stack": "react-native",
+      "file": "react-native/AppSafe.tsx",
+      "line": 2,
+      "rule": "MOB-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Public client identifier EXPO_PUBLIC_FIREBASE_API_KEY must not trigger false positive"
+    },
+    {
+      "id": "rn-safe-webview-false",
+      "stack": "react-native",
+      "file": "react-native/AppSafe.tsx",
+      "line": 8,
+      "rule": "MOB-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Explicit allowFileAccess={false} with trailing inline comment decoy"
+    },
+    {
+      "id": "rn-safe-secure-store",
+      "stack": "react-native",
+      "file": "react-native/AppSafe.tsx",
+      "line": 14,
+      "rule": "MOB-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Stores refresh token via expo-secure-store with AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY"
+    },
+    {
+      "id": "rn-safe-webview-url-origin",
+      "stack": "react-native",
+      "file": "react-native/AppSafe.tsx",
+      "line": 22,
+      "rule": "MOB-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Strict new URL() protocol and exact origin verification"
+    },
+    {
+      "id": "flutter-bad-cert-callback",
+      "stack": "flutter",
+      "file": "flutter/bad_cert_vuln.dart",
+      "line": 4,
+      "rule": "MOB-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "flutter_bad_cert_callback_true",
+      "notes": "dart:io HttpClient badCertificateCallback unconditionally returns true"
+    },
+    {
+      "id": "flutter-deprecated-encrypted-prefs",
+      "stack": "flutter",
+      "file": "flutter/deprecated_encrypted_prefs_vuln.dart",
+      "line": 3,
+      "rule": "MOB-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "flutter_deprecated_encrypted_prefs",
+      "notes": "flutter_secure_storage uses deprecated encryptedSharedPreferences: true option"
+    },
+    {
+      "id": "flutter-shared-prefs-token",
+      "stack": "flutter",
+      "file": "flutter/shared_prefs_token_vuln.dart",
+      "line": 3,
+      "rule": "MOB-02",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "mobile_storage_or_crypto",
+      "notes": "Persists access token in plaintext SharedPreferences"
+    },
+    {
+      "id": "flutter-client-iap-flag",
+      "stack": "flutter",
+      "file": "flutter/client_iap_flag_vuln.dart",
+      "line": 3,
+      "rule": "MOB-06",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Trusts client-side localReceipt['isPremium'] flag without backend receipt verification"
+    },
+    {
+      "id": "flutter-safe-security-context",
+      "stack": "flutter",
+      "file": "flutter/app_safe.dart",
+      "line": 3,
+      "rule": "MOB-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Explicit pinned SecurityContext(withTrustedRoots: false)"
+    },
+    {
+      "id": "flutter-safe-secure-storage-v10",
+      "stack": "flutter",
+      "file": "flutter/app_safe.dart",
+      "line": 9,
+      "rule": "MOB-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Uses flutter_secure_storage default AndroidOptions() AES-GCM ciphers"
+    },
+    {
+      "id": "flutter-safe-secure-token",
+      "stack": "flutter",
+      "file": "flutter/app_safe.dart",
+      "line": 13,
+      "rule": "MOB-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Writes access token to FlutterSecureStorage instead of SharedPreferences"
+    },
+    {
+      "id": "flutter-safe-server-entitlement",
+      "stack": "flutter",
+      "file": "flutter/app_safe.dart",
+      "line": 17,
+      "rule": "MOB-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Verifies purchase receipt on the backend API"
+    },
+    {
+      "id": "ffi-bincode-unbounded",
+      "stack": "native-ffi",
+      "file": "native-ffi/bincode_ffi_vuln.rs",
+      "line": 3,
+      "rule": "MOB-11",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_ffi_unbounded_bincode",
+      "notes": "Unbounded bincode::deserialize::<Packet>() on mobile FFI boundary (RUSTSEC-2025-0141)"
+    },
+    {
+      "id": "ffi-rkyv-unchecked",
+      "stack": "native-ffi",
+      "file": "native-ffi/rkyv_unchecked_vuln.rs",
+      "line": 3,
+      "rule": "MOB-11",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_ffi_rkyv_unchecked",
+      "notes": "Unchecked rkyv::api::high::from_bytes_unchecked on untrusted FFI bytes"
+    },
+    {
+      "id": "ffi-safe-postcard-bounded",
+      "stack": "native-ffi",
+      "file": "native-ffi/app_safe.rs",
+      "line": 4,
+      "rule": "MOB-11",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Bounded postcard::from_bytes with Rust lifetime 'a and trailing // bincode comment decoy"
+    },
+    {
+      "id": "ffi-safe-rkyv-checked",
+      "stack": "native-ffi",
+      "file": "native-ffi/app_safe.rs",
+      "line": 12,
+      "rule": "MOB-11",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Checked rkyv::from_bytes with bytecheck validation"
+    }
+  ]
+}

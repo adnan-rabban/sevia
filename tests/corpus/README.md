@@ -15,9 +15,12 @@
 
 ```bash
 npm run test:corpus
-node tests/score_corpus.mjs --json
-node tests/score_corpus.mjs --corpus path/to/custom-corpus
+node tests/score_corpus.mjs --platform web --json
+node tests/score_corpus.mjs --platform mobile --json
+node tests/score_corpus.mjs --corpus path/to/custom-corpus --platform web
 ```
+
+> Mobile fixtures live in the isolated sibling directory [`../corpus-mobile/`](../corpus-mobile/) (`36` balanced cases across Android, iOS, React Native/Expo, Flutter, and Native FFI) so `audit-guard.cjs` and `mobile-guard.cjs` never cross-scan each other's files.
 
 ## `ground_truth.json` Classification (`expected_tier`)
 

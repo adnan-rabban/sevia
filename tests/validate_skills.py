@@ -399,6 +399,97 @@ def check_standards_coverage() -> None:
             err(f"{rel}: missing required standards markers: {', '.join(missing)}")
 
 
+def check_mobile_standards_coverage() -> None:
+    mob_skill = read_text("skills/mobile-security/SKILL.md")
+    if mob_skill:
+        missing_skill = [
+            m
+            for m in ("MASVS v2.1", "MASWE v1.0", "Mobile Top 10:2024", "Evidence Rule")
+            if m not in mob_skill
+        ]
+        if missing_skill:
+            err(f"skills/mobile-security/SKILL.md: missing required mobile standards markers: {', '.join(missing_skill)}")
+
+    os_crosswalk_files = [
+        "skills/mobile-security/resources/01-android-platform.md",
+        "skills/mobile-security/resources/02-ios-platform.md",
+    ]
+    for rel in os_crosswalk_files:
+        txt = read_text(rel)
+        if not txt:
+            continue
+        missing_m = [f"M{n}:" for n in range(1, 11) if not re.search(rf"\bM{n}:", txt)]
+        if missing_m:
+            err(f"{rel}: missing OWASP Mobile Top 10:2024 entries: {', '.join(missing_m)}")
+        for prefix in ("MASWE-", "CWE-"):
+            if prefix not in txt:
+                err(f"{rel}: missing {prefix}* standards citations")
+
+    mobile_surface_checks = {
+        "skills/mobile-security/resources/01-android-platform.md": [
+            "removeLaunchSecurityProtection",
+            "USE_LOOPBACK_INTERFACE",
+            "ACCESS_LOCAL_NETWORK",
+            "AdvancedProtectionManager",
+            "System.load()",
+            "Certificate Transparency",
+            "AuthTabIntent",
+            "dynamic_app_link_components",
+            "CVE-2026-38093",
+            "CredentialManager",
+            "appAccessRiskVerdict",
+            "Device Recall",
+        ],
+        "skills/mobile-security/resources/02-ios-platform.md": [
+            "checked-allocations",
+            "CryptoKit",
+            "XWingMLKEM768X25519",
+            "IntentAuthenticationPolicy",
+            "requiresLocalDeviceAuthentication",
+            "ASAuthorizationPlatformPublicKeyCredentialProvider",
+            "webcredentials:",
+        ],
+        "skills/mobile-security/resources/stacks/react-native-expo.md": [
+            "CVE-2025-11953",
+            "CVE-2025-55182",
+            "CVE-2026-130629",
+            "CVE-2026-138378",
+            "new URL(",
+        ],
+        "skills/mobile-security/resources/stacks/flutter.md": [
+            "CVE-2026-27704",
+            "CVE-2026-38093",
+            "Uri.tryParse(",
+        ],
+        "skills/mobile-security/resources/stacks/native-ffi-rust-cpp.md": [
+            "CVE-2026-42184",
+            "GHSA-w28w-mhc8-qvjv",
+            "CVE-2026-95623",
+            "scopeRedirects",
+            "CVE-2026-95627",
+            "GHSA-9g54-6x48-9vpw",
+            "max-page-size=16384",
+            "MIE",
+        ],
+    }
+    for rel, markers in mobile_surface_checks.items():
+        txt = read_text(rel)
+        if not txt:
+            continue
+        missing = [m for m in markers if m not in txt]
+        if missing:
+            err(f"{rel}: missing required mobile standards/CVE markers: {', '.join(missing)}")
+
+    # Regression guard: WebView origin checks must use URL/Uri parsing, never prefix .startsWith('https://...')
+    for rel in (
+        "skills/mobile-security/resources/stacks/react-native-expo.md",
+        "skills/mobile-security/resources/stacks/flutter.md",
+    ):
+        txt = read_text(rel)
+        if txt and re.search(r"\.startsWith\(\s*['\"]https://", txt):
+            err(f"{rel}: unsafe WebView origin prefix check (.startsWith('https://...')) found; use URL/Uri parsing")
+
+
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
     mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
@@ -412,6 +503,7 @@ def main() -> int:
     check_resources_and_baselines()
     check_resource_structure()
     check_standards_coverage()
+    check_mobile_standards_coverage()
     check_no_hardcoded_versions()
     check_budgets_and_stoplines()
     check_version_sync()
@@ -425,7 +517,8 @@ def main() -> int:
     print(
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
         "desktop: DSK-01..16), 23 deep-dive resources, 5 web standards (API1-10, ASVS L1-L3, "
-        "25/25 CWE Top 25, SLSA v1.2/SBOM/VEX, NIST SSDF), baselines.json, and 12 plugin manifests validated."
+        "25/25 CWE Top 25, SLSA v1.2/SBOM/VEX, NIST SSDF), mobile standards (Mobile Top 10:2024 "
+        "M1-M10, MASVS v2.1 / MASWE v1.0, CWE), baselines.json, and 12 plugin manifests validated."
     )
     return 0
 

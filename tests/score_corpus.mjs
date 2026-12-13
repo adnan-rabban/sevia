@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * Multi-stack evaluation corpus scorer for audit-guard.cjs (web-security).
+ * Multi-platform evaluation corpus scorer for audit-guard.cjs (web-security)
+ * and mobile-guard.cjs (mobile-security).
  *
  * Computes TPR, FPR, precision, F1, Youden's J, and entry-point coverage
- * across all 6 backend stacks (Node, Python, Go, Rust, PHP, and Java) while tracking known gaps without failing CI.
+ * across all 6 backend stacks (web) and 5 mobile stacks (mobile) while
+ * tracking known gaps without failing CI.
  *
  * Usage:
- *   node tests/score_corpus.mjs [--corpus <dir>] [--json]
+ *   node tests/score_corpus.mjs [--platform <web|mobile|all>] [--corpus <dir>] [--json]
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -15,10 +17,37 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const DEFAULT_CORPUS_DIR = path.join(__dirname, "corpus");
+const DEFAULT_CORPUS_DIRS = {
+  web: path.join(__dirname, "corpus"),
+  mobile: path.join(__dirname, "corpus-mobile"),
+};
 const require = createRequire(import.meta.url);
 const webGuard = require(path.join(ROOT, "skills", "web-security", "scripts", "audit-guard.cjs"));
-const { buildInventory, isValidSecRule, isTestOrFixturePath, ENTRY_POINT_PATTERNS, RED_FLAG_RULES } = webGuard;
+const mobileGuard = require(path.join(ROOT, "skills", "mobile-security", "scripts", "mobile-guard.cjs"));
+
+const GUARD_CONFIGS = {
+  web: {
+    buildInventory: webGuard.buildInventory,
+    isValidRule: webGuard.isValidSecRule,
+    isTestOrFixturePath: webGuard.isTestOrFixturePath,
+    knownRedFlagIds: new Set(webGuard.RED_FLAG_RULES.map((r) => r.id)),
+    knownEntryCategories: new Set([
+      ...webGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
+      "infra_or_manifest",
+      "ci_workflow",
+    ]),
+  },
+  mobile: {
+    buildInventory: mobileGuard.buildInventory,
+    isValidRule: mobileGuard.isValidMobileRule,
+    isTestOrFixturePath: mobileGuard.isTestOrFixturePath,
+    knownRedFlagIds: new Set(mobileGuard.RED_FLAG_RULES.map((r) => r.id)),
+    knownEntryCategories: new Set([
+      ...mobileGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
+      "mobile_manifest_or_config",
+    ]),
+  },
+};
 
 const VALID_TIERS = new Set([
   "red_flag_high",
@@ -26,13 +55,6 @@ const VALID_TIERS = new Set([
   "known_regex_gap",
   "out_of_scope_semantic",
   "safe_decoy",
-]);
-
-const KNOWN_RED_FLAG_IDS = new Set(RED_FLAG_RULES.map((r) => r.id));
-const KNOWN_ENTRY_CATEGORIES = new Set([
-  ...ENTRY_POINT_PATTERNS.map((p) => p.type),
-  "infra_or_manifest",
-  "ci_workflow",
 ]);
 
 const REAL_SECRET_PATTERNS = [
@@ -67,15 +89,27 @@ function computeConfusion(tp, fp, fn, tn) {
 }
 
 function parseCliArgs(argv) {
-  let corpusDir = DEFAULT_CORPUS_DIR;
+  let corpusDir = null;
+  let platform = null;
   let jsonOnly = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
-      console.error("Usage: node tests/score_corpus.mjs [--corpus <dir>] [--json]");
+      console.error("Usage: node tests/score_corpus.mjs [--platform <web|mobile|all>] [--corpus <dir>] [--json]");
       process.exit(0);
     } else if (arg === "--json") {
       jsonOnly = true;
+    } else if (arg === "--platform") {
+      const nextVal = argv[++i];
+      if (!nextVal || nextVal.startsWith("-")) {
+        console.error("Missing value for --platform (expected web, mobile, or all).");
+        process.exit(1);
+      }
+      if (!["web", "mobile", "all"].includes(nextVal)) {
+        console.error(`Invalid --platform "${nextVal}" (expected web, mobile, or all).`);
+        process.exit(1);
+      }
+      platform = nextVal;
     } else if (arg === "--corpus") {
       const nextVal = argv[++i];
       if (!nextVal || nextVal.startsWith("-")) {
@@ -88,7 +122,14 @@ function parseCliArgs(argv) {
       process.exit(1);
     }
   }
-  return { corpusDir, jsonOnly };
+  if (!platform) {
+    platform = corpusDir ? "web" : "all";
+  }
+  if (corpusDir && platform === "all") {
+    console.error("Cannot combine --corpus with --platform all; specify --platform web or --platform mobile.");
+    process.exit(1);
+  }
+  return { corpusDir, platform, jsonOnly };
 }
 
 function resolveContainedFile(realRoot, relPosix) {
@@ -110,18 +151,19 @@ function resolveContainedFile(realRoot, relPosix) {
   return { realFile };
 }
 
-function main() {
-  const { corpusDir, jsonOnly } = parseCliArgs(process.argv.slice(2));
+function scoreSingleCorpus(corpusDir, platformName) {
+  const cfg = GUARD_CONFIGS[platformName];
+  const { buildInventory, isValidRule, isTestOrFixturePath, knownRedFlagIds, knownEntryCategories } = cfg;
   const errors = [];
 
   if (!fs.existsSync(corpusDir) || !fs.statSync(corpusDir).isDirectory()) {
-    console.error(`FAIL [corpus]: corpus directory not found: ${corpusDir}`);
+    console.error(`FAIL [corpus:${platformName}]: corpus directory not found: ${corpusDir}`);
     process.exit(1);
   }
   const realRoot = fs.realpathSync(corpusDir);
   const gtPath = path.join(realRoot, "ground_truth.json");
   if (!fs.existsSync(gtPath)) {
-    console.error(`FAIL [corpus]: missing ground_truth.json in ${corpusDir}`);
+    console.error(`FAIL [corpus:${platformName}]: missing ground_truth.json in ${corpusDir}`);
     process.exit(1);
   }
 
@@ -129,12 +171,12 @@ function main() {
   try {
     manifest = JSON.parse(fs.readFileSync(gtPath, "utf8"));
   } catch (err) {
-    console.error(`FAIL [corpus]: invalid ground_truth.json (${err.message})`);
+    console.error(`FAIL [corpus:${platformName}]: invalid ground_truth.json (${err.message})`);
     process.exit(1);
   }
 
   if (!manifest || typeof manifest !== "object" || manifest.schema_version !== 1 || !Array.isArray(manifest.cases) || manifest.cases.length === 0) {
-    console.error("FAIL [corpus]: ground_truth.json must have schema_version: 1 and a non-empty cases array.");
+    console.error(`FAIL [corpus:${platformName}]: ground_truth.json must have schema_version: 1 and a non-empty cases array.`);
     process.exit(1);
   }
 
@@ -158,7 +200,7 @@ function main() {
     } else {
       seenIds.add(c.id);
     }
-    if (!isValidSecRule(c.rule)) {
+    if (!isValidRule(c.rule)) {
       errors.push(`${label}: invalid rule "${c.rule}"`);
     }
     if (!VALID_TIERS.has(c.expected_tier)) {
@@ -171,10 +213,10 @@ function main() {
     } else if (VALID_TIERS.has(c.expected_tier) && c.expected_tier !== "safe_decoy" && c.vulnerable !== true) {
       errors.push(`${label}: tier "${c.expected_tier}" must set vulnerable=true`);
     }
-    if (c.expected_red_flag_id !== undefined && !KNOWN_RED_FLAG_IDS.has(c.expected_red_flag_id)) {
+    if (c.expected_red_flag_id !== undefined && !knownRedFlagIds.has(c.expected_red_flag_id)) {
       errors.push(`${label}: unknown expected_red_flag_id "${c.expected_red_flag_id}"`);
     }
-    if (c.expected_entry_category !== undefined && !KNOWN_ENTRY_CATEGORIES.has(c.expected_entry_category)) {
+    if (c.expected_entry_category !== undefined && !knownEntryCategories.has(c.expected_entry_category)) {
       errors.push(`${label}: unknown expected_entry_category "${c.expected_entry_category}"`);
     }
 
@@ -212,7 +254,7 @@ function main() {
   });
 
   if (errors.length > 0) {
-    console.error("FAIL [corpus]: schema/hygiene validation errors:");
+    console.error(`FAIL [corpus:${platformName}]: schema/hygiene validation errors:`);
     for (const e of errors) console.error(`  - ${e}`);
     process.exit(1);
   }
@@ -220,7 +262,7 @@ function main() {
   const inv = buildInventory(realRoot, { maxEntries: 0, maxRedFlags: 0 });
   if (inv.red_flags_skipped_test_files > 0) {
     console.error(
-      `FAIL [corpus]: ${inv.red_flags_skipped_test_files} file(s) inside corpus were skipped by test/fixture exclusion. Rename them so every fixture is scanned.`
+      `FAIL [corpus:${platformName}]: ${inv.red_flags_skipped_test_files} file(s) inside corpus were skipped by test/fixture exclusion. Rename them so every fixture is scanned.`
     );
     process.exit(1);
   }
@@ -416,25 +458,68 @@ function main() {
     known_gaps: knownGaps,
   };
 
-  console.log(JSON.stringify(report, null, 2));
+  const ov = report.red_flags_overall;
+  const loc = report.locator_non_semantic;
+  const summaryLine =
+    `PASS: corpus "${report.corpus}" [${platformName}] (${totalVuln} vuln / ${totalSafe} safe_decoy, 0 FP): ` +
+    `red_flags_high=${byTier.red_flag_high.red_flag_hits}/${byTier.red_flag_high.total}, ` +
+    `overall TPR=${ov.tpr} FPR=${ov.fpr} Youden_J=${ov.youden_j}, ` +
+    `locator non-semantic coverage line=${loc.line_level_hits}/${loc.total_non_semantic_vulnerable} (${loc.line_level_coverage}) ` +
+    `file=${loc.file_level_hits}/${loc.total_non_semantic_vulnerable} (${loc.file_level_coverage}), ` +
+    `known_gaps=${knownGaps.length}.`;
 
-  if (gateFailures.length > 0) {
+  return { report, gateFailures, summaryLine };
+}
+
+function main() {
+  const { corpusDir, platform, jsonOnly } = parseCliArgs(process.argv.slice(2));
+  const targetPlatforms = platform === "all" ? ["web", "mobile"] : [platform];
+  const results = {};
+  const allFailures = [];
+
+  for (const p of targetPlatforms) {
+    const dir = corpusDir || DEFAULT_CORPUS_DIRS[p];
+    const res = scoreSingleCorpus(dir, p);
+    results[p] = res;
+    for (const f of res.gateFailures) {
+      allFailures.push(`[${p}] ${f}`);
+    }
+  }
+
+  if (targetPlatforms.length === 1) {
+    console.log(JSON.stringify(results[targetPlatforms[0]].report, null, 2));
+  } else {
+    const reports = Object.fromEntries(targetPlatforms.map((p) => [p, results[p].report]));
+    const totalCases = targetPlatforms.reduce((sum, p) => sum + results[p].report.total_cases, 0);
+    const totalVuln = targetPlatforms.reduce((sum, p) => sum + results[p].report.balance.vulnerable, 0);
+    const totalSafe = targetPlatforms.reduce((sum, p) => sum + results[p].report.balance.safe_decoy, 0);
+    const totalFp = targetPlatforms.reduce((sum, p) => sum + results[p].report.red_flags_overall.fp, 0);
+    console.log(
+      JSON.stringify(
+        {
+          scorer: "sevia-multi-platform-corpus-v1",
+          total_cases: totalCases,
+          total_vulnerable: totalVuln,
+          total_safe_decoy: totalSafe,
+          total_false_positives: totalFp,
+          platforms: reports,
+        },
+        null,
+        2
+      )
+    );
+  }
+
+  if (allFailures.length > 0) {
     console.error("FAIL [corpus]: corpus check failed:");
-    for (const f of gateFailures) console.error(`  - ${f}`);
+    for (const f of allFailures) console.error(`  - ${f}`);
     process.exit(1);
   }
 
   if (!jsonOnly) {
-    const ov = report.red_flags_overall;
-    const loc = report.locator_non_semantic;
-    console.log(
-      `PASS: corpus "${report.corpus}" (${totalVuln} vuln / ${totalSafe} safe_decoy, 0 FP): ` +
-        `red_flags_high=${byTier.red_flag_high.red_flag_hits}/${byTier.red_flag_high.total}, ` +
-        `overall TPR=${ov.tpr} FPR=${ov.fpr} Youden_J=${ov.youden_j}, ` +
-        `locator non-semantic coverage line=${loc.line_level_hits}/${loc.total_non_semantic_vulnerable} (${loc.line_level_coverage}) ` +
-        `file=${loc.file_level_hits}/${loc.total_non_semantic_vulnerable} (${loc.file_level_coverage}), ` +
-        `known_gaps=${knownGaps.length}.`
-    );
+    for (const p of targetPlatforms) {
+      console.log(results[p].summaryLine);
+    }
   }
 }
 
