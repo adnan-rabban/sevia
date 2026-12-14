@@ -2,6 +2,42 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [1.3.0] - 2026-12-14
+
+### Added
+- **OWASP Mobile Standards Cross-Walk & Evidence-Backed Delivery Gate (`mobile-security`):**
+  - Added **OWASP MASWE v1.0**, **OWASP Mobile Top 10:2024 (`M1`–`M10`)**, MITRE Mobile **CWE** mappings, and the **Evidence Rule** (`PASS` requires cited command/manifest/test evidence; otherwise `UNVERIFIED`) across `skills/mobile-security/SKILL.md` (`11,979 B <= 12,288 B`, `0` new `MOB-` rule IDs), `01-android-platform.md`, and `02-ios-platform.md`.
+- **8 zero-false-positive mobile heuristic red-flag rules in `skills/mobile-security/scripts/mobile-guard.cjs` (`16 -> 24/40`, 3-platform benchmark `83/83`, `F1 = 1.00`, `0` FP):**
+  - `android_nsc_cleartext_true`, `android_fileprovider_broad_path`, `android_pending_intent_mutable`, `android_webview_ssl_proceed` (10-line `onReceivedSslError` lookahead without OkHttp `chain.proceed()` false positives), `android_webview_debug_enabled`, `android_encrypted_prefs_deprecated`, `ios_ats_webcontent_loads`, and `ios_keychain_accessible_always`.
+  - Expanded built-in `mobile-guard.cjs` self-test suite from `10` to `51` assertions (`144` total across all 3 guards).
+- **Isolated 5-Stack Mobile Evaluation Corpus (`tests/corpus-mobile/` — `+0 B` in npm tarball):**
+  - Added 36 balanced cases (`18` vulnerable / `18` `safe_decoy`, `0` co-located vulnerable files, `0` skipped test files, `0` false positives) spanning Android/Kotlin, iOS/Swift, React Native/Expo, Flutter/Dart, and Native FFI/Rust, plus `--platform web|mobile|all` support in `tests/score_corpus.mjs` (`112` combined cases across web + mobile, `0` FP).
+- **Mobile CI Regression Gate (`check_mobile_standards_coverage` in `tests/validate_skills.py`):**
+  - Enforces Mobile Top 10:2024 `M1`–`M10`, `MASWE`/`CWE`, Evidence Rule, 2025–2026 Android/iOS/RN/Flutter/Tauri markers, and anti-regression blocking of `.startsWith('https://...)` WebView origin checks.
+- **4-Source Multi-Platform Advisory Radar (`scripts/check-advisories.mjs` — dev-only, zero dependencies, `+0 B` in npm tarball):**
+  - Queries live **OSV.dev**, **Packagist Security Advisories**, **GitHub Repository Security Advisories**, and **NVD 2.0** across `112` core & plugin packages, `18` GitHub repositories, and `6` NVD probes for Web, Mobile, and Desktop, with automatic skill-coverage cross-referencing and offline `--check-watchlist` CI verification in `tests/smoke_cli.mjs`.
+
+### Changed
+- **Deepened 2025–2026 mobile security guidance across all 5 `skills/mobile-security/resources/` files:**
+  - `01-android-platform.md`: Android 16/17 controls (Intent redirection hardening & `removeLaunchSecurityProtection()` opt-out warning, `StrictMode`, Android 17 read-only native DCL `System.load()`, default Certificate Transparency, `ACCESS_LOCAL_NETWORK` & `USE_LOOPBACK_INTERFACE`, `AdvancedProtectionManager`, `accessibilityDataSensitive`, 3-hour SMS OTP delay -> SMS Retriever/User Consent API, Keystore `ML-DSA` & hybrid APK signing `v3.2`), AndroidX `AuthTabIntent`, Android 15+ Dynamic App Links (`dynamic_app_link_components`), `ContentResolver` `DISPLAY_NAME` path traversal (`CVE-2026-38093`), Jetpack `CredentialManager` Passkeys, and Play Integrity 2025–2026 (SafetyNet shutdown, `appAccessRiskVerdict`, `Device Recall`).
+  - `02-ios-platform.md`: Apple **Memory Integrity Enforcement (MIE/EMTE)** + Xcode Enhanced Security (`com.apple.security.hardened-process.checked-allocations`, no `.soft-mode` in release), `CryptoKit` automatic zeroization & iOS 26+ Post-Quantum `ML-KEM`/`XWingMLKEM768X25519`/`OneTimePrivateKey`, native Passkeys (`ASAuthorizationPlatformPublicKeyCredentialProvider` + `webcredentials:` AASA), and **`AppIntent`** lock-screen bypass defense (`IntentAuthenticationPolicy.requiresLocalDeviceAuthentication`).
+  - `stacks/react-native-expo.md`: Metro RCE (`CVE-2025-11953`, bind `127.0.0.1`), Expo Router RSC (`CVE-2025-55182`/`CVE-2026-126187`), `react-native-webview` `injectedJavaScriptObject` injection (`CVE-2026-130629`) & Android `Content-Disposition` DoS (`CVE-2026-130590`), and client-side JWT bypass warning (`CVE-2026-138378` in `react-native-pure-jwt`).
+  - `stacks/flutter.md`: Dart/Flutter `pub` Zip-Slip (`CVE-2026-27704` / `GHSA-q739-79rh-vmvp`) and `file_picker` Android `DISPLAY_NAME` traversal (`CVE-2026-38093`).
+  - `stacks/native-ffi-rust-cpp.md`: Tauri Mobile v2 core & plugin advisories (`GHSA-w28w-mhc8-qvjv`, `CVE-2026-95623` opt-in `scopeRedirects` on `tauri-plugin-http >= 2.7.0`, `CVE-2026-95627` `tauri-plugin-dialog`, `GHSA-9g54-6x48-9vpw` `tauri-plugin-fs >= 2.5.2`), Android 15+ 16 KB ELF page-size alignment (`-Wl,-z,max-page-size=16384`), and Apple MIE/EMTE C/C++ memory hygiene.
+- **Radar-surfaced 2026 web security patterns (`+0 B` on `web-security/SKILL.md`):**
+  - `01-identity-access-session.md`: OAuth `state` vs Magic Link token domain separation (`CVE-2026-110862`), OIDC/MCP refresh-token client auth (`CVE-2026-53512`), normalizing Unicode *before* email syntax validation (`CVE-2026-73420`), and fail-closed checks on error-populated auth objects (`CVE-2026-73421`).
+  - `stacks/php.md`: strict `is_string()` checks on Laravel `TokenGuard`/API credentials (`CVE-2026-114509`).
+  - `stacks/go.md`: enforcing auth middleware strictly before WebSocket upgrade handlers (`CVE-2026-118264`).
+
+### Fixed
+- **Fixed critical bugs in `skills/mobile-security/scripts/mobile-guard.cjs`:**
+  - Fixed `expo_public_secret_name` trailing `\b` false negative on `EXPO_PUBLIC_STRIPE_SECRET_KEY` / `EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY` (and added `eas.json` scanning without false-positiving on `EXPO_PUBLIC_FIREBASE_API_KEY`).
+  - Fixed broken `extern "C"` and `Java_*` regexes in `ENTRY_POINT_PATTERNS` (and surfaced `AuthTabIntent`, `injectedJavaScriptObject`, `AppIntent`, `authenticationPolicy`, `System.load`).
+  - Added Rust-lifetime-safe `stripInlineComment()`, priority-stratified round-robin `--max-entries`, expanded test exclusions (`<App>Tests/`, `integration_test/`, `*_test.mocks.dart`, `*_test.rs`), Kotlin property & JSX boolean shorthand WebView matching, `*-Info.plist` matching, and eliminated `app.config.ts` false positives on Nuxt/SolidStart projects.
+- **Fixed mobile stack detection and routing in `cli/doctor.mjs` and `cli/index.mjs`:**
+  - Recognized native Android/iOS repos without `android/`/`ios/` folders (`Info.plist`, `Podfile`, `*.xcodeproj`, `src-tauri/gen/apple/`), bare React Native/Expo packages, Rust `uniffi`/`jni` FFI crates, mobile lockfiles (`pubspec.lock`, `Podfile.lock`, `Package.resolved`, `gradle.lockfile`), and monorepos up to depth 6, while preventing Nuxt `app.config.ts` and pure-RN `react` false positives.
+- **Fixed 2 WebView URL-prefix snippets** in `react-native-expo.md` (`new URL()`) and `flutter.md` (`Uri.tryParse()`), replacing bypassable `.startsWith()` checks.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added
