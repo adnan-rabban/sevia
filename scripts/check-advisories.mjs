@@ -1,0 +1,910 @@
+#!/usr/bin/env node
+/**
+ * Multi-platform security advisory radar for sevia (web, mobile, desktop).
+ *
+ * Combines 4 deterministic primary feeds to eliminate single-feed blind spots:
+ *   1. OSV.dev batch API (npm, PyPI, Go, crates.io, Packagist, Maven, Pub)
+ *   2. Packagist Security Advisories API (zero-lag PHP ecosystem feed)
+ *   3. GitHub Repository Security Advisories API (repo-level GHSAs not yet in OSV)
+ *   4. NVD 2.0 CVE API (CNA-assigned mobile/plugin CVEs absent from OSV/GHSA)
+ *
+ * Cross-references coverage against skills/<platform>-security/.
+ * Dev-only maintainer tool (excluded from npm package; zero runtime dependencies).
+ *
+ * Usage:
+ *   node scripts/check-advisories.mjs [--platform web|mobile|desktop|all] [--days 180]
+ *                                     [--min-severity LOW|MEDIUM|HIGH|CRITICAL]
+ *                                     [--uncovered-only] [--no-nvd] [--no-github]
+ *                                     [--json] [--check-watchlist]
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+
+const VALID_PLATFORMS = ["web", "mobile", "desktop"];
+const VALID_ECOSYSTEMS = new Set(["npm", "PyPI", "Go", "crates.io", "Packagist", "Maven", "Pub"]);
+const SEVERITY_RANK = { UNKNOWN: 0, LOW: 1, MODERATE: 2, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+
+const SKILL_DIRS = {
+  web: path.join(ROOT, "skills", "web-security"),
+  mobile: path.join(ROOT, "skills", "mobile-security"),
+  desktop: path.join(ROOT, "skills", "desktop-security"),
+};
+
+/**
+ * Curated watchlist covering Layer 3 (Core Frameworks) and Layer 4 (High-Risk
+ * Plugins & Bridges) across all 3 standalone skills.
+ */
+export const WATCHLIST = {
+  web: [
+    // npm (core web frameworks, RSC, MCP, auth, parsers, HTTP/WS)
+    { ecosystem: "npm", name: "next", role: "core" },
+    { ecosystem: "npm", name: "react-server-dom-webpack", role: "core" },
+    { ecosystem: "npm", name: "@modelcontextprotocol/sdk", role: "plugin" },
+    { ecosystem: "npm", name: "hono", role: "core" },
+    { ecosystem: "npm", name: "fastify", role: "core" },
+    { ecosystem: "npm", name: "express", role: "core" },
+    { ecosystem: "npm", name: "undici", role: "plugin" },
+    { ecosystem: "npm", name: "axios", role: "plugin" },
+    { ecosystem: "npm", name: "dompurify", role: "plugin" },
+    { ecosystem: "npm", name: "marked", role: "plugin" },
+    { ecosystem: "npm", name: "jsonwebtoken", role: "plugin" },
+    { ecosystem: "npm", name: "jose", role: "plugin" },
+    { ecosystem: "npm", name: "next-auth", role: "plugin" },
+    { ecosystem: "npm", name: "better-auth", role: "plugin" },
+    { ecosystem: "npm", name: "@supabase/supabase-js", role: "plugin" },
+    { ecosystem: "npm", name: "@supabase/ssr", role: "plugin" },
+    { ecosystem: "npm", name: "multer", role: "plugin" },
+    { ecosystem: "npm", name: "sharp", role: "plugin" },
+    { ecosystem: "npm", name: "socket.io", role: "plugin" },
+    { ecosystem: "npm", name: "ws", role: "plugin" },
+    { ecosystem: "npm", name: "tar", role: "plugin" },
+    // PyPI
+    { ecosystem: "PyPI", name: "fastapi", role: "core" },
+    { ecosystem: "PyPI", name: "starlette", role: "core" },
+    { ecosystem: "PyPI", name: "django", role: "core" },
+    { ecosystem: "PyPI", name: "flask", role: "core" },
+    { ecosystem: "PyPI", name: "pyjwt", role: "plugin" },
+    { ecosystem: "PyPI", name: "authlib", role: "plugin" },
+    { ecosystem: "PyPI", name: "cryptography", role: "plugin" },
+    { ecosystem: "PyPI", name: "urllib3", role: "plugin" },
+    { ecosystem: "PyPI", name: "aiohttp", role: "plugin" },
+    { ecosystem: "PyPI", name: "jinja2", role: "plugin" },
+    { ecosystem: "PyPI", name: "mcp", role: "plugin" },
+    // Go
+    { ecosystem: "Go", name: "github.com/gin-gonic/gin", role: "core" },
+    { ecosystem: "Go", name: "github.com/labstack/echo/v4", role: "core" },
+    { ecosystem: "Go", name: "github.com/gofiber/fiber/v3", role: "core" },
+    { ecosystem: "Go", name: "github.com/golang-jwt/jwt/v5", role: "plugin" },
+    { ecosystem: "Go", name: "golang.org/x/crypto", role: "plugin" },
+    { ecosystem: "Go", name: "golang.org/x/net", role: "plugin" },
+    // Rust (crates.io)
+    { ecosystem: "crates.io", name: "axum", role: "core" },
+    { ecosystem: "crates.io", name: "actix-web", role: "core" },
+    { ecosystem: "crates.io", name: "tower-http", role: "plugin" },
+    { ecosystem: "crates.io", name: "reqwest", role: "plugin" },
+    { ecosystem: "crates.io", name: "rustls", role: "plugin" },
+    { ecosystem: "crates.io", name: "jsonwebtoken", role: "plugin" },
+    { ecosystem: "crates.io", name: "rkyv", role: "plugin" },
+    { ecosystem: "crates.io", name: "serde_json", role: "plugin" },
+    { ecosystem: "crates.io", name: "zip", role: "plugin" },
+    { ecosystem: "crates.io", name: "tar", role: "plugin" },
+    { ecosystem: "crates.io", name: "wasmtime", role: "plugin" },
+    // PHP (Packagist)
+    { ecosystem: "Packagist", name: "laravel/framework", role: "core" },
+    { ecosystem: "Packagist", name: "symfony/http-foundation", role: "core" },
+    { ecosystem: "Packagist", name: "symfony/security-http", role: "core" },
+    { ecosystem: "Packagist", name: "twig/twig", role: "plugin" },
+    { ecosystem: "Packagist", name: "guzzlehttp/guzzle", role: "plugin" },
+    { ecosystem: "Packagist", name: "livewire/livewire", role: "plugin" },
+    // Java (Maven)
+    { ecosystem: "Maven", name: "org.springframework.security:spring-security-core", role: "core" },
+    { ecosystem: "Maven", name: "org.springframework:spring-web", role: "core" },
+    { ecosystem: "Maven", name: "org.apache.tomcat.embed:tomcat-embed-core", role: "core" },
+    { ecosystem: "Maven", name: "com.fasterxml.jackson.core:jackson-databind", role: "plugin" },
+  ],
+  mobile: [
+    // React Native / Expo / Capacitor
+    { ecosystem: "npm", name: "react-native", role: "core" },
+    { ecosystem: "npm", name: "@react-native-community/cli", role: "core" },
+    { ecosystem: "npm", name: "@react-native-community/cli-server-api", role: "plugin" },
+    { ecosystem: "npm", name: "expo", role: "core" },
+    { ecosystem: "npm", name: "expo-router", role: "plugin" },
+    { ecosystem: "npm", name: "expo-updates", role: "plugin" },
+    { ecosystem: "npm", name: "expo-secure-store", role: "plugin" },
+    { ecosystem: "npm", name: "expo-auth-session", role: "plugin" },
+    { ecosystem: "npm", name: "react-native-webview", role: "plugin" },
+    { ecosystem: "npm", name: "react-native-keychain", role: "plugin" },
+    { ecosystem: "npm", name: "react-native-mmkv", role: "plugin" },
+    { ecosystem: "npm", name: "react-native-pure-jwt", role: "plugin" },
+    { ecosystem: "npm", name: "@capacitor/core", role: "core" },
+    // Flutter / Dart (Pub)
+    { ecosystem: "Pub", name: "flutter_secure_storage", role: "plugin" },
+    { ecosystem: "Pub", name: "flutter_inappwebview", role: "plugin" },
+    { ecosystem: "Pub", name: "webview_flutter", role: "plugin" },
+    { ecosystem: "Pub", name: "file_picker", role: "plugin" },
+    { ecosystem: "Pub", name: "dio", role: "plugin" },
+    { ecosystem: "Pub", name: "go_router", role: "plugin" },
+    { ecosystem: "Pub", name: "flutter_appauth", role: "plugin" },
+    // Native FFI & Tauri Mobile v2
+    { ecosystem: "crates.io", name: "tauri", role: "core" },
+    { ecosystem: "crates.io", name: "tauri-plugin-http", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-dialog", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-opener", role: "plugin" },
+    { ecosystem: "crates.io", name: "uniffi", role: "plugin" },
+    { ecosystem: "crates.io", name: "flutter_rust_bridge", role: "plugin" },
+    { ecosystem: "crates.io", name: "jni", role: "plugin" },
+    { ecosystem: "crates.io", name: "rustls-platform-verifier", role: "plugin" },
+  ],
+  desktop: [
+    // Electron & Tauri JS plugins
+    { ecosystem: "npm", name: "electron", role: "core" },
+    { ecosystem: "npm", name: "@electron/fuses", role: "plugin" },
+    { ecosystem: "npm", name: "electron-builder", role: "plugin" },
+    { ecosystem: "npm", name: "electron-updater", role: "plugin" },
+    { ecosystem: "npm", name: "@tauri-apps/api", role: "core" },
+    { ecosystem: "npm", name: "@tauri-apps/plugin-http", role: "plugin" },
+    { ecosystem: "npm", name: "@tauri-apps/plugin-dialog", role: "plugin" },
+    { ecosystem: "npm", name: "@tauri-apps/plugin-updater", role: "plugin" },
+    { ecosystem: "npm", name: "@tauri-apps/plugin-shell", role: "plugin" },
+    { ecosystem: "npm", name: "@tauri-apps/plugin-opener", role: "plugin" },
+    { ecosystem: "npm", name: "@tauri-apps/plugin-fs", role: "plugin" },
+    // Tauri v2 & Rust Native Desktop GUI crates
+    { ecosystem: "crates.io", name: "tauri", role: "core" },
+    { ecosystem: "crates.io", name: "tauri-plugin-http", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-dialog", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-updater", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-shell", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-opener", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-fs", role: "plugin" },
+    { ecosystem: "crates.io", name: "wry", role: "plugin" },
+    { ecosystem: "crates.io", name: "tao", role: "plugin" },
+    { ecosystem: "crates.io", name: "egui", role: "core" },
+    { ecosystem: "crates.io", name: "eframe", role: "core" },
+    { ecosystem: "crates.io", name: "iced", role: "core" },
+    { ecosystem: "crates.io", name: "slint", role: "core" },
+    { ecosystem: "crates.io", name: "gtk4", role: "core" },
+  ],
+};
+
+/**
+ * Curated GitHub repositories checked via /repos/<owner>/<repo>/security-advisories
+ * to catch repo-level GHSAs before or without OSV ingestion (e.g., Electron, Tauri,
+ * Tauri plugins-workspace, Supabase Auth/Realtime, MCP SDK).
+ */
+export const REPO_WATCHLIST = {
+  web: [
+    "vercel/next.js",
+    "modelcontextprotocol/typescript-sdk",
+    "modelcontextprotocol/python-sdk",
+    "supabase/auth",
+    "supabase/realtime",
+    "better-auth/better-auth",
+    "honojs/hono",
+    "laravel/framework",
+  ],
+  mobile: [
+    "tauri-apps/tauri",
+    "tauri-apps/plugins-workspace",
+    "react-native-webview/react-native-webview",
+    "facebook/react-native",
+    "expo/expo",
+    "flutter/flutter",
+  ],
+  desktop: [
+    "electron/electron",
+    "electron-userland/electron-builder",
+    "tauri-apps/tauri",
+    "tauri-apps/plugins-workspace",
+  ],
+};
+
+/**
+ * Focused NVD 2.0 keyword probes for high-risk mobile/desktop plugins whose
+ * CNA-assigned CVEs are frequently absent from OSV/GHSA (kept compact to respect
+ * NVD's unauthenticated rate limit; set NVD_API_KEY for faster queries).
+ */
+export const NVD_WATCHLIST = {
+  web: [],
+  mobile: [
+    { keyword: "react-native-webview", pkg: "react-native-webview", ecosystem: "npm" },
+    { keyword: "react-native-pure-jwt", pkg: "react-native-pure-jwt", ecosystem: "npm" },
+    { keyword: "file_picker", pkg: "file_picker", ecosystem: "Pub" },
+    { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|fs)\s+plugin)\b/i },
+  ],
+  desktop: [
+    { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|fs)\s+plugin)\b/i },
+    { keyword: "electron-updater", pkg: "electron-updater", ecosystem: "npm" },
+  ],
+};
+
+const PATTERN_TRIAGE_RE =
+  /\b(?:opt-in|redirect|bypass|origin|injection|traversal|zip-?slip|symlink|sandbox|escape|scope|deserializ|rce|command execution|ssrf|xss|csrf|webview|ipc|alg(?:orithm)?|signature|privilege|smuggl|desync|prototype|downgrade|recursive|path|arbitrary file|open redirect|oauth|jwt|cors|csp|asar|certificate)\b/i;
+
+function printUsage() {
+  console.error(
+    [
+      "Usage:",
+      "  node scripts/check-advisories.mjs [--platform web|mobile|desktop|all] [--days <N>]",
+      "                                    [--min-severity LOW|MEDIUM|HIGH|CRITICAL]",
+      "                                    [--uncovered-only] [--no-nvd] [--no-github]",
+      "                                    [--json] [--check-watchlist]",
+    ].join("\n")
+  );
+}
+
+function parseArgs(argv) {
+  const opts = {
+    platform: "all",
+    days: 180,
+    minSeverity: "MEDIUM",
+    uncoveredOnly: false,
+    noNvd: false,
+    noGithub: false,
+    json: false,
+    checkWatchlist: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      printUsage();
+      process.exit(0);
+    } else if (arg === "--json") {
+      opts.json = true;
+    } else if (arg === "--uncovered-only") {
+      opts.uncoveredOnly = true;
+    } else if (arg === "--no-nvd") {
+      opts.noNvd = true;
+    } else if (arg === "--no-github") {
+      opts.noGithub = true;
+    } else if (arg === "--check-watchlist") {
+      opts.checkWatchlist = true;
+    } else if (arg === "--platform") {
+      const val = argv[++i];
+      if (!val || (!VALID_PLATFORMS.includes(val) && val !== "all")) {
+        console.error(`Invalid --platform "${val}". Expected web, mobile, desktop, or all.`);
+        process.exit(1);
+      }
+      opts.platform = val;
+    } else if (arg === "--days") {
+      const val = Number(argv[++i]);
+      if (!Number.isInteger(val) || val < 1 || val > 3650) {
+        console.error("Invalid --days value (expected integer 1..3650).");
+        process.exit(1);
+      }
+      opts.days = val;
+    } else if (arg === "--min-severity") {
+      const val = String(argv[++i] || "").toUpperCase();
+      if (!["LOW", "MEDIUM", "HIGH", "CRITICAL"].includes(val)) {
+        console.error(`Invalid --min-severity "${val}". Expected LOW, MEDIUM, HIGH, or CRITICAL.`);
+        process.exit(1);
+      }
+      opts.minSeverity = val;
+    } else {
+      console.error(`Unknown option: ${arg}`);
+      printUsage();
+      process.exit(1);
+    }
+  }
+  return opts;
+}
+
+export function validateWatchlist() {
+  const errors = [];
+  let total = 0;
+  let totalRepos = 0;
+  let totalNvd = 0;
+  for (const platform of VALID_PLATFORMS) {
+    const entries = WATCHLIST[platform];
+    if (!Array.isArray(entries) || entries.length === 0) {
+      errors.push(`WATCHLIST.${platform} must be a non-empty array`);
+      continue;
+    }
+    const seen = new Set();
+    for (const item of entries) {
+      total++;
+      if (!item || typeof item.name !== "string" || !item.name.trim()) {
+        errors.push(`WATCHLIST.${platform}: invalid entry name`);
+        continue;
+      }
+      if (!VALID_ECOSYSTEMS.has(item.ecosystem)) {
+        errors.push(`WATCHLIST.${platform}: unsupported ecosystem "${item.ecosystem}" for "${item.name}"`);
+      }
+      if (!["core", "plugin"].includes(item.role)) {
+        errors.push(`WATCHLIST.${platform}: invalid role "${item.role}" for "${item.name}"`);
+      }
+      const key = `${item.ecosystem}:${item.name.toLowerCase()}`;
+      if (seen.has(key)) {
+        errors.push(`WATCHLIST.${platform}: duplicate entry "${key}"`);
+      }
+      seen.add(key);
+    }
+
+    const repos = REPO_WATCHLIST[platform];
+    if (!Array.isArray(repos)) {
+      errors.push(`REPO_WATCHLIST.${platform} must be an array`);
+    } else {
+      const seenRepo = new Set();
+      for (const r of repos) {
+        totalRepos++;
+        if (typeof r !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)) {
+          errors.push(`REPO_WATCHLIST.${platform}: invalid owner/repo "${r}"`);
+        } else if (seenRepo.has(r.toLowerCase())) {
+          errors.push(`REPO_WATCHLIST.${platform}: duplicate repo "${r}"`);
+        } else {
+          seenRepo.add(r.toLowerCase());
+        }
+      }
+    }
+
+    const nvdList = NVD_WATCHLIST[platform];
+    if (!Array.isArray(nvdList)) {
+      errors.push(`NVD_WATCHLIST.${platform} must be an array`);
+    } else {
+      for (const n of nvdList) {
+        totalNvd++;
+        if (!n || typeof n.keyword !== "string" || !n.keyword.trim() || !VALID_ECOSYSTEMS.has(n.ecosystem)) {
+          errors.push(`NVD_WATCHLIST.${platform}: invalid entry ${JSON.stringify(n)}`);
+        }
+      }
+    }
+  }
+  return {
+    valid: errors.length === 0,
+    total_packages: total,
+    total_repos: totalRepos,
+    total_nvd_probes: totalNvd,
+    errors,
+  };
+}
+
+async function fetchJson(url, options = {}) {
+  const res = await fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(20000),
+    headers: {
+      "User-Agent": "sevia-advisory-radar/1.0",
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} from ${url}`);
+  }
+  return res.json();
+}
+
+function collectSkillCorpusText(skillDir) {
+  const chunks = [];
+  function walk(dir) {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && /\.(?:md|json|cjs)$/i.test(entry.name)) {
+        chunks.push(fs.readFileSync(full, "utf8"));
+      }
+    }
+  }
+  walk(skillDir);
+  return chunks.join("\n");
+}
+
+function normalizeSeverity(vuln) {
+  const dbSev = String(vuln.database_specific?.severity || "").toUpperCase();
+  if (dbSev === "MODERATE") return "MEDIUM";
+  if (["LOW", "MEDIUM", "HIGH", "CRITICAL"].includes(dbSev)) return dbSev;
+
+  // Fallback: inspect CVSS score if present in ecosystem/database_specific or severity vector
+  for (const s of vuln.severity || []) {
+    const scoreNum = Number(s.score);
+    if (!Number.isNaN(scoreNum)) {
+      if (scoreNum >= 9.0) return "CRITICAL";
+      if (scoreNum >= 7.0) return "HIGH";
+      if (scoreNum >= 4.0) return "MEDIUM";
+      if (scoreNum > 0) return "LOW";
+    }
+  }
+  return "UNKNOWN";
+}
+
+function extractFixedVersions(vuln, pkgName, ecosystem) {
+  const fixed = new Set();
+  for (const aff of vuln.affected || []) {
+    if (
+      aff.package?.name?.toLowerCase() !== pkgName.toLowerCase() ||
+      (aff.package?.ecosystem && aff.package.ecosystem !== ecosystem)
+    ) {
+      continue;
+    }
+    for (const r of aff.ranges || []) {
+      for (const ev of r.events || []) {
+        if (ev.fixed) fixed.add(ev.fixed);
+      }
+    }
+  }
+  return [...fixed].slice(0, 6);
+}
+
+function vulnAffectsExactPackage(vuln, pkgName, ecosystem) {
+  const affs = vuln.affected || [];
+  if (affs.length === 0) return false;
+  return affs.some(
+    (a) =>
+      a.package?.name?.toLowerCase() === pkgName.toLowerCase() &&
+      (!a.package?.ecosystem || a.package.ecosystem === ecosystem)
+  );
+}
+
+async function queryOsvBatch(packages) {
+  const results = [];
+  const chunkSize = 50;
+  for (let i = 0; i < packages.length; i += chunkSize) {
+    const chunk = packages.slice(i, i + chunkSize);
+    const body = {
+      queries: chunk.map((p) => ({ package: { name: p.name, ecosystem: p.ecosystem } })),
+    };
+    const data = await fetchJson("https://api.osv.dev/v1/querybatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const batchResults = Array.isArray(data.results) ? data.results : [];
+    for (let j = 0; j < chunk.length; j++) {
+      results.push({ pkg: chunk[j], vulns: batchResults[j]?.vulns || [] });
+    }
+  }
+  return results;
+}
+
+async function fetchVulnsWithConcurrency(ids, concurrency = 8) {
+  const map = new Map();
+  let cursor = 0;
+  async function worker() {
+    while (cursor < ids.length) {
+      const id = ids[cursor++];
+      try {
+        const detail = await fetchJson(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`);
+        map.set(id, detail);
+      } catch (err) {
+        map.set(id, { id, _error: err.message });
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(concurrency, Math.max(1, ids.length)) }, () => worker());
+  await Promise.all(workers);
+  return map;
+}
+
+async function queryPackagistAdvisories(pkgNames, cutoffMs) {
+  if (pkgNames.length === 0) return [];
+  const params = pkgNames.map((n) => `packages[]=${encodeURIComponent(n)}`).join("&");
+  const data = await fetchJson(`https://packagist.org/api/security-advisories/?${params}`);
+  const out = [];
+  const advMap = data?.advisories || {};
+  for (const [pkgName, list] of Object.entries(advMap)) {
+    for (const adv of list || []) {
+      const pubMs = Date.parse(adv.reportedAt || "");
+      if (Number.isNaN(pubMs) || pubMs < cutoffMs) continue;
+      const sev = String(adv.severity || "UNKNOWN").toUpperCase();
+      out.push({
+        id: adv.cve || adv.advisoryId,
+        aliases: [adv.cve, adv.advisoryId].filter(Boolean),
+        package: pkgName,
+        ecosystem: "Packagist",
+        published: adv.reportedAt || "",
+        severity: sev === "MODERATE" ? "MEDIUM" : SEVERITY_RANK[sev] !== undefined ? sev : "UNKNOWN",
+        summary: adv.title || "",
+        fixed_versions: adv.affectedVersions ? [adv.affectedVersions] : [],
+        source: "packagist",
+      });
+    }
+  }
+  return out;
+}
+
+function classifyTriageHint(summary, details = "") {
+  const text = `${summary || ""} ${details || ""}`;
+  return PATTERN_TRIAGE_RE.test(text) ? "INVESTIGATE_PATTERN_OR_CONFIG" : "VERSION_BUMP_OR_LIVE_AUDIT";
+}
+
+function normalizeGhSeverity(sev) {
+  const upper = String(sev || "UNKNOWN").toUpperCase();
+  if (upper === "MODERATE") return "MEDIUM";
+  return SEVERITY_RANK[upper] !== undefined ? upper : "UNKNOWN";
+}
+
+async function queryGithubRepoAdvisories(repos, cutoffMs) {
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "sevia-advisory-radar/1.0",
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+  const byRepo = new Map();
+  const warnings = [];
+  for (const repo of repos) {
+    try {
+      const data = await fetchJson(
+        `https://api.github.com/repos/${repo}/security-advisories?per_page=25`,
+        { headers }
+      );
+      if (!Array.isArray(data)) continue;
+      const items = [];
+      for (const adv of data) {
+        const pubMs = Date.parse(adv.published_at || "");
+        if (Number.isNaN(pubMs) || pubMs < cutoffMs) continue;
+        const firstVuln = Array.isArray(adv.vulnerabilities) ? adv.vulnerabilities[0] : null;
+        const fixed = [];
+        for (const v of adv.vulnerabilities || []) {
+          if (v.patched_versions) fixed.push(v.patched_versions);
+        }
+        items.push({
+          id: adv.cve_id || adv.ghsa_id,
+          osv_id: adv.ghsa_id || null,
+          aliases: [adv.cve_id, adv.ghsa_id].filter(Boolean),
+          package: firstVuln?.package?.name || repo,
+          ecosystem: firstVuln?.package?.ecosystem || "GitHub",
+          role: "repo",
+          published: (adv.published_at || "").slice(0, 10),
+          severity: normalizeGhSeverity(adv.severity),
+          fixed_versions: [...new Set(fixed)].slice(0, 4),
+          summary: String(adv.summary || "").trim().slice(0, 180),
+          details: String(adv.description || ""),
+          source: "github_repo",
+        });
+      }
+      byRepo.set(repo, items);
+    } catch (err) {
+      warnings.push(`github_repo(${repo}): ${err.message}`);
+    }
+  }
+  return { byRepo, warnings };
+}
+
+function extractNvdSeverity(cveObj) {
+  const m = cveObj.metrics || {};
+  const metricEntry =
+    m.cvssMetricV40?.[0]?.cvssData ||
+    m.cvssMetricV31?.[0]?.cvssData ||
+    m.cvssMetricV30?.[0]?.cvssData;
+  if (metricEntry?.baseSeverity) {
+    return normalizeGhSeverity(metricEntry.baseSeverity);
+  }
+  const score = Number(metricEntry?.baseScore);
+  if (!Number.isNaN(score) && score > 0) {
+    if (score >= 9.0) return "CRITICAL";
+    if (score >= 7.0) return "HIGH";
+    if (score >= 4.0) return "MEDIUM";
+    return "LOW";
+  }
+  return "UNKNOWN";
+}
+
+function buildNvdDateSlices(cutoffMs, nowMs) {
+  const maxSliceMs = 115 * 86400 * 1000; // NVD 2.0 enforces <= 120 days per request
+  const slices = [];
+  let start = cutoffMs;
+  while (start < nowMs) {
+    const end = Math.min(nowMs, start + maxSliceMs);
+    slices.push({
+      start: new Date(start).toISOString().replace(/\.\d+Z$/, ".000"),
+      end: new Date(end).toISOString().replace(/\.\d+Z$/, ".000"),
+    });
+    start = end + 1000;
+  }
+  return slices;
+}
+
+async function queryNvdProbes(probes, cutoffMs) {
+  const byKeyword = new Map();
+  const warnings = [];
+  if (probes.length === 0) return { byKeyword, warnings };
+
+  const headers = { "User-Agent": "sevia-advisory-radar/1.0" };
+  if (process.env.NVD_API_KEY) headers.apiKey = process.env.NVD_API_KEY;
+  const slices = buildNvdDateSlices(cutoffMs, Date.now());
+  // NVD public rate limit is 5 requests per 30s without an API key
+  const delayMs = process.env.NVD_API_KEY ? 250 : 6200;
+
+  let reqCount = 0;
+  for (const probe of probes) {
+    const collected = [];
+    const seenCve = new Set();
+    for (const slice of slices) {
+      if (reqCount > 0) await new Promise((r) => setTimeout(r, delayMs));
+      reqCount++;
+      const url =
+        `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=${encodeURIComponent(probe.keyword)}` +
+        `&pubStartDate=${encodeURIComponent(slice.start)}&pubEndDate=${encodeURIComponent(slice.end)}&resultsPerPage=20`;
+      try {
+        let data;
+        try {
+          data = await fetchJson(url, { headers });
+        } catch (err) {
+          if (String(err.message).includes("HTTP 429")) {
+            await new Promise((r) => setTimeout(r, 6500));
+            data = await fetchJson(url, { headers });
+          } else {
+            throw err;
+          }
+        }
+        for (const entry of data.vulnerabilities || []) {
+          const cve = entry.cve;
+          if (!cve?.id || seenCve.has(cve.id)) continue;
+          const desc = (cve.descriptions || []).find((d) => d.lang === "en")?.value || "";
+          const matched = probe.matchRe
+            ? probe.matchRe.test(desc)
+            : desc.toLowerCase().includes(probe.keyword.toLowerCase());
+          if (!matched) continue;
+          seenCve.add(cve.id);
+          collected.push({
+            id: cve.id,
+            osv_id: null,
+            aliases: [cve.id],
+            package: probe.pkg,
+            ecosystem: probe.ecosystem,
+            role: "plugin",
+            published: (cve.published || "").slice(0, 10),
+            severity: extractNvdSeverity(cve),
+            fixed_versions: [],
+            summary: desc.trim().slice(0, 180),
+            details: desc,
+            source: "nvd",
+          });
+        }
+      } catch (err) {
+        warnings.push(`nvd(${probe.keyword}): ${err.message}`);
+      }
+    }
+    byKeyword.set(probe.keyword, collected);
+  }
+  return { byKeyword, warnings };
+}
+
+async function runRadar(opts) {
+  const targetPlatforms = opts.platform === "all" ? VALID_PLATFORMS : [opts.platform];
+  const cutoffDate = new Date(Date.now() - opts.days * 86400 * 1000);
+  const cutoffMs = cutoffDate.getTime();
+  const minRank = SEVERITY_RANK[opts.minSeverity] ?? 2;
+  const warnings = [];
+
+  // Deduplicate watched packages across selected platforms before querying OSV
+  const uniquePkgMap = new Map();
+  const uniqueRepos = new Set();
+  const uniqueNvdMap = new Map();
+  for (const platform of targetPlatforms) {
+    for (const item of WATCHLIST[platform]) {
+      const key = `${item.ecosystem}:${item.name.toLowerCase()}`;
+      if (!uniquePkgMap.has(key)) {
+        uniquePkgMap.set(key, { ...item, platforms: new Set([platform]) });
+      } else {
+        uniquePkgMap.get(key).platforms.add(platform);
+      }
+    }
+    for (const repo of REPO_WATCHLIST[platform] || []) uniqueRepos.add(repo);
+    for (const probe of NVD_WATCHLIST[platform] || []) {
+      if (!uniqueNvdMap.has(probe.keyword)) uniqueNvdMap.set(probe.keyword, probe);
+    }
+  }
+  const uniquePackages = [...uniquePkgMap.values()];
+
+  const batchResults = await queryOsvBatch(uniquePackages);
+  const candidateIds = new Set();
+  const pkgToCandidateIds = new Map();
+
+  for (const { pkg, vulns } of batchResults) {
+    const key = `${pkg.ecosystem}:${pkg.name.toLowerCase()}`;
+    const recent = [];
+    for (const v of vulns) {
+      const modMs = Date.parse(v.modified || "");
+      if (!Number.isNaN(modMs) && modMs >= cutoffMs) {
+        candidateIds.add(v.id);
+        recent.push(v.id);
+      }
+    }
+    pkgToCandidateIds.set(key, recent);
+  }
+
+  const packagistPkgs = uniquePackages.filter((p) => p.ecosystem === "Packagist").map((p) => p.name);
+  const [vulnDetails, packagistExtra, ghRepoRes, nvdRes] = await Promise.all([
+    fetchVulnsWithConcurrency([...candidateIds], 8),
+    queryPackagistAdvisories(packagistPkgs, cutoffMs).catch((err) => {
+      warnings.push(`packagist: ${err.message}`);
+      return [];
+    }),
+    opts.noGithub
+      ? Promise.resolve({ byRepo: new Map(), warnings: [] })
+      : queryGithubRepoAdvisories([...uniqueRepos], cutoffMs),
+    opts.noNvd
+      ? Promise.resolve({ byKeyword: new Map(), warnings: [] })
+      : queryNvdProbes([...uniqueNvdMap.values()], cutoffMs),
+  ]);
+  warnings.push(...ghRepoRes.warnings, ...nvdRes.warnings);
+
+  const skillTextByPlatform = {};
+  for (const platform of targetPlatforms) {
+    skillTextByPlatform[platform] = collectSkillCorpusText(SKILL_DIRS[platform]);
+  }
+
+  const byPlatform = {};
+  for (const platform of targetPlatforms) {
+    const skillText = skillTextByPlatform[platform];
+    const items = [];
+    const seenIds = new Set();
+
+    const tryAdd = (entry) => {
+      const rank = SEVERITY_RANK[entry.severity] ?? 0;
+      if (rank > 0 && rank < minRank) return;
+      const dedupeTokens = entry.aliases.length > 0 ? entry.aliases : [entry.id];
+      if (dedupeTokens.some((tok) => seenIds.has(tok.toUpperCase()))) return;
+      for (const tok of dedupeTokens) seenIds.add(tok.toUpperCase());
+
+      const covered = dedupeTokens.some((tok) => skillText.includes(tok));
+      if (opts.uncoveredOnly && covered) return;
+
+      items.push({
+        id: entry.id,
+        osv_id: entry.osv_id,
+        aliases: dedupeTokens,
+        package: entry.package,
+        ecosystem: entry.ecosystem,
+        role: entry.role,
+        published: entry.published,
+        severity: entry.severity,
+        fixed_versions: entry.fixed_versions,
+        summary: entry.summary,
+        covered_in_skill: covered,
+        triage_hint: classifyTriageHint(entry.summary, entry.details),
+        source: entry.source,
+      });
+    };
+
+    for (const item of WATCHLIST[platform]) {
+      const pkgKey = `${item.ecosystem}:${item.name.toLowerCase()}`;
+      const ids = pkgToCandidateIds.get(pkgKey) || [];
+      for (const id of ids) {
+        const v = vulnDetails.get(id);
+        if (!v || v._error || v.withdrawn) continue;
+        const pubMs = Date.parse(v.published || "");
+        if (Number.isNaN(pubMs) || pubMs < cutoffMs) continue;
+        if (!vulnAffectsExactPackage(v, item.name, item.ecosystem)) continue;
+
+        const allIds = [...new Set([v.id, ...(v.aliases || [])].filter(Boolean))];
+        const cve = allIds.find((x) => /^CVE-/i.test(x)) || null;
+        tryAdd({
+          id: cve || v.id,
+          osv_id: v.id,
+          aliases: allIds,
+          package: item.name,
+          ecosystem: item.ecosystem,
+          role: item.role,
+          published: (v.published || "").slice(0, 10),
+          severity: normalizeSeverity(v),
+          fixed_versions: extractFixedVersions(v, item.name, item.ecosystem),
+          summary: (v.summary || v.details?.split("\n")[0] || "").trim().slice(0, 180),
+          details: v.details || "",
+          source: "osv",
+        });
+      }
+    }
+
+    if (platform === "web") {
+      for (const padv of packagistExtra) {
+        tryAdd({
+          id: padv.id,
+          osv_id: null,
+          aliases: padv.aliases,
+          package: padv.package,
+          ecosystem: padv.ecosystem,
+          role: WATCHLIST.web.find((w) => w.name === padv.package)?.role || "plugin",
+          published: (padv.published || "").slice(0, 10),
+          severity: padv.severity,
+          fixed_versions: padv.fixed_versions,
+          summary: padv.summary.slice(0, 180),
+          details: "",
+          source: "packagist",
+        });
+      }
+    }
+
+    for (const repo of REPO_WATCHLIST[platform] || []) {
+      for (const adv of ghRepoRes.byRepo.get(repo) || []) {
+        tryAdd(adv);
+      }
+    }
+
+    for (const probe of NVD_WATCHLIST[platform] || []) {
+      for (const adv of nvdRes.byKeyword.get(probe.keyword) || []) {
+        tryAdd(adv);
+      }
+    }
+
+    items.sort((a, b) => {
+      const rDiff = (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0);
+      if (rDiff !== 0) return rDiff;
+      return b.published.localeCompare(a.published);
+    });
+
+    const uncovered = items.filter((x) => !x.covered_in_skill);
+    byPlatform[platform] = {
+      watched_packages: WATCHLIST[platform].length,
+      watched_repos: (REPO_WATCHLIST[platform] || []).length,
+      watched_nvd_probes: (NVD_WATCHLIST[platform] || []).length,
+      total_advisories: items.length,
+      covered_count: items.length - uncovered.length,
+      uncovered_count: uncovered.length,
+      investigate_pattern_count: uncovered.filter((x) => x.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG").length,
+      advisories: items,
+    };
+  }
+
+  return {
+    radar: "sevia-multi-platform-advisory-radar-v1",
+    generated_at: new Date().toISOString(),
+    window_days: opts.days,
+    cutoff_date: cutoffDate.toISOString().slice(0, 10),
+    min_severity: opts.minSeverity,
+    sources: ["osv", "packagist", ...(opts.noGithub ? [] : ["github_repo"]), ...(opts.noNvd ? [] : ["nvd"])],
+    warnings,
+    platforms: byPlatform,
+  };
+}
+
+function formatTextReport(report) {
+  const lines = [];
+  lines.push(
+    `sevia Advisory Radar (window: last ${report.window_days}d since ${report.cutoff_date}, min severity: ${report.min_severity}, sources: ${report.sources.join("+")})`
+  );
+  if (report.warnings.length > 0) {
+    lines.push(`Warnings (${report.warnings.length}): ${report.warnings.slice(0, 4).join(" | ")}`);
+  }
+  for (const [platform, data] of Object.entries(report.platforms)) {
+    lines.push("");
+    lines.push(
+      `=== ${platform.toUpperCase()} (${data.watched_packages} pkgs, ${data.watched_repos} repos, ${data.watched_nvd_probes} nvd | ${data.total_advisories} advisories | ${data.covered_count} covered | ${data.uncovered_count} uncovered | ${data.investigate_pattern_count} pattern/config leads) ===`
+    );
+    if (data.advisories.length === 0) {
+      lines.push("  (no matching advisories)");
+      continue;
+    }
+    for (const a of data.advisories) {
+      const cov = a.covered_in_skill ? "COVERED" : a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG" ? "LEAD" : "BUMP";
+      const fix = a.fixed_versions.length > 0 ? ` fix:${a.fixed_versions.slice(0, 2).join(",")}` : "";
+      lines.push(
+        `  [${cov}] ${a.severity.padEnd(8)} ${a.published} ${a.id} [${a.source}] (${a.ecosystem}:${a.package}${fix}) - ${a.summary}`
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.checkWatchlist) {
+    const res = validateWatchlist();
+    console.log(JSON.stringify(res, null, 2));
+    if (!res.valid) process.exit(1);
+    return;
+  }
+
+  try {
+    const report = await runRadar(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatTextReport(report));
+    }
+  } catch (err) {
+    console.error(`Advisory radar error: ${err.message}`);
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

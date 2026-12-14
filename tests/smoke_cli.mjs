@@ -18,6 +18,12 @@ for (const f of fs.readdirSync(path.join(ROOT, "cli")).filter((n) => n.endsWith(
 execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-baselines.mjs")], {
   stdio: "inherit",
 });
+execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-advisories.mjs")], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, [path.join(ROOT, "scripts", "check-advisories.mjs"), "--check-watchlist"], {
+  stdio: "pipe",
+});
 for (const relGuard of [
   path.join("skills", "web-security", "scripts", "audit-guard.cjs"),
   path.join("skills", "mobile-security", "scripts", "mobile-guard.cjs"),
@@ -182,6 +188,61 @@ try {
   assert(herokuAuto.status === 0, "generic app.json auto inventory succeeds");
   const herokuAutoJson = JSON.parse(herokuAuto.stdout);
   assert(herokuAutoJson.platform === undefined && herokuAutoJson.platforms === undefined, "generic app.json routes to web guard only");
+
+  // Regression: Nuxt 3 app.config.ts must NOT trigger mobile in auto inventory or doctor
+  const nuxtDir = path.join(tmp, "nuxt-web");
+  fs.mkdirSync(nuxtDir, { recursive: true });
+  fs.writeFileSync(path.join(nuxtDir, "package.json"), '{"dependencies":{"nuxt":"3.15.0"}}\n', "utf8");
+  fs.writeFileSync(path.join(nuxtDir, "app.config.ts"), 'export default defineAppConfig({ theme: "dark" });\n', "utf8");
+  const nuxtAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", nuxtDir], {
+    encoding: "utf8",
+  });
+  assert(nuxtAuto.status === 0, "nuxt app.config.ts auto inventory succeeds");
+  const nuxtAutoJson = JSON.parse(nuxtAuto.stdout);
+  assert(nuxtAutoJson.platform === undefined && nuxtAutoJson.platforms === undefined, "nuxt app.config.ts routes to web guard only");
+  const nuxtDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", nuxtDir], {
+    encoding: "utf8",
+  });
+  assert(nuxtDoctor.status === 0 && !nuxtDoctor.stdout.includes("Mobile"), "doctor does not misclassify nuxt app.config.ts as Mobile");
+
+  // Regression: native iOS repo (root MyApp/Info.plist without ios/ dir) and bare RN repo route to mobile-only
+  const nativeIosDir = path.join(tmp, "native-ios-root");
+  fs.mkdirSync(path.join(nativeIosDir, "MyApp"), { recursive: true });
+  fs.writeFileSync(path.join(nativeIosDir, "MyApp", "Info.plist"), "<dict><key>NSAllowsArbitraryLoads</key><false/></dict>\n", "utf8");
+  fs.writeFileSync(path.join(nativeIosDir, "Podfile"), "platform :ios, '18.0'\n", "utf8");
+  fs.writeFileSync(path.join(nativeIosDir, "Podfile.lock"), "PODS: []\n", "utf8");
+  const nativeIosAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", nativeIosDir], {
+    encoding: "utf8",
+  });
+  assert(nativeIosAuto.status === 0 && JSON.parse(nativeIosAuto.stdout).platform === "mobile", "native iOS repo without ios/ dir routes to mobile-only");
+  const nativeIosDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", nativeIosDir], {
+    encoding: "utf8",
+  });
+  assert(
+    nativeIosDoctor.status === 0 && nativeIosDoctor.stdout.includes("Mobile") && nativeIosDoctor.stdout.includes("present"),
+    "doctor detects native iOS Mobile stack and Podfile.lock"
+  );
+
+  // Regression: Rust uniffi mobile FFI crate routes to mobile + detected by doctor
+  const rustUniffiDir = path.join(tmp, "rust-uniffi");
+  fs.mkdirSync(path.join(rustUniffiDir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(rustUniffiDir, "Cargo.toml"),
+    '[package]\nname = "mobile-core"\n[dependencies]\nuniffi = "0.29"\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(rustUniffiDir, "src", "lib.rs"), "pub fn ping() {}\n", "utf8");
+  const rustUniffiAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", rustUniffiDir], {
+    encoding: "utf8",
+  });
+  assert(rustUniffiAuto.status === 0 && JSON.parse(rustUniffiAuto.stdout).platform === "mobile", "Rust uniffi crate routes to mobile-only");
+  const rustUniffiDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", rustUniffiDir], {
+    encoding: "utf8",
+  });
+  assert(
+    rustUniffiDoctor.status === 0 && rustUniffiDoctor.stdout.includes("Rust") && rustUniffiDoctor.stdout.includes("Mobile"),
+    "doctor detects Rust + Mobile for uniffi crate"
+  );
 
   // Rust Cargo.toml auto-detection: pure-GUI -> desktop only; pure-web -> web only; workspace -> web + desktop; dev-dep ignored
   const rustGuiDir = path.join(tmp, "rust-gui-only");
