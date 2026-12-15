@@ -63,26 +63,47 @@ function stripTomlComment(line) {
 
 export function classifyCargoToml(raw) {
   const deps = new Set();
+  const workspaceMembers = [];
   let hasWorkspace = false;
   let hasPackage = false;
+  let inWorkspace = false;
+  let inMembersArray = false;
   let inActiveDeps = false;
+  let inSubDepTable = false;
+
+  const extractQuoted = (segment) => {
+    const re = /["']([^"']+)["']/g;
+    let m;
+    while ((m = re.exec(segment)) !== null) {
+      workspaceMembers.push(m[1]);
+    }
+  };
 
   for (const rawLine of String(raw || "").split(/\r?\n/)) {
     const line = stripTomlComment(rawLine).trim();
     if (!line) continue;
 
+    if (inMembersArray) {
+      const closeIdx = line.indexOf("]");
+      extractQuoted(closeIdx >= 0 ? line.slice(0, closeIdx) : line);
+      if (closeIdx >= 0) inMembersArray = false;
+      continue;
+    }
+
     if (line.startsWith("[") && !line.startsWith("[[")) {
       const end = line.indexOf("]");
       if (end > 1) {
         const header = line.slice(1, end).trim();
+        inWorkspace = false;
+        inActiveDeps = false;
+        inSubDepTable = false;
         if (header === "workspace") {
           hasWorkspace = true;
-          inActiveDeps = false;
+          inWorkspace = true;
           continue;
         }
         if (header === "package") {
           hasPackage = true;
-          inActiveDeps = false;
           continue;
         }
         if (
@@ -98,21 +119,34 @@ export function classifyCargoToml(raw) {
           /^target\.[^[\]]+\.dependencies\.([A-Za-z0-9_-]+)$/.exec(header);
         if (subDep) {
           deps.add(subDep[1].toLowerCase());
-          inActiveDeps = false;
+          inSubDepTable = true;
           continue;
         }
-        inActiveDeps = false;
+      }
+      continue;
+    }
+
+    if (inWorkspace) {
+      const memMatch = /^members\s*=\s*\[(.*)$/.exec(line);
+      if (memMatch) {
+        const rest = memMatch[1];
+        const closeIdx = rest.indexOf("]");
+        extractQuoted(closeIdx >= 0 ? rest.slice(0, closeIdx) : rest);
+        if (closeIdx < 0) inMembersArray = true;
       }
       continue;
     }
 
     if (inActiveDeps) {
-      const keyMatch = /^([A-Za-z0-9_-]+)\s*=/.exec(line);
+      const keyMatch = /^([A-Za-z0-9_-]+)(?:\.[A-Za-z0-9_-]+)*\s*=/.exec(line);
       if (keyMatch) {
         deps.add(keyMatch[1].toLowerCase());
         const pkgAlias = /\bpackage\s*=\s*["']([A-Za-z0-9_-]+)["']/.exec(line);
         if (pkgAlias) deps.add(pkgAlias[1].toLowerCase());
       }
+    } else if (inSubDepTable) {
+      const pkgAlias = /^package\s*=\s*["']([A-Za-z0-9_-]+)["']/.exec(line);
+      if (pkgAlias) deps.add(pkgAlias[1].toLowerCase());
     }
   }
 
@@ -121,11 +155,70 @@ export function classifyCargoToml(raw) {
   const hasMobileFfi = [...deps].some((d) => RUST_MOBILE_FFI_DEPS.has(d));
   return {
     deps,
+    workspaceMembers,
     hasDesktopGui,
     hasWebBackend,
     hasMobileFfi,
     isVirtualWorkspace: hasWorkspace && !hasPackage,
   };
+}
+
+const WIN_MANIFEST_CONTENT_RE = /(?:requestedExecutionLevel|schemas-microsoft-com:asm|<assembly\b)/i;
+const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>/i;
+
+function classifyInfoPlist(filePath) {
+  try {
+    const plist = fs.readFileSync(filePath, "utf8");
+    const hasIos =
+      plist.includes("LSRequiresIPhoneOS") ||
+      plist.includes("UIRequiredDeviceCapabilities") ||
+      plist.includes("UILaunchStoryboardName");
+    const hasMacos =
+      plist.includes("LSMinimumSystemVersion") ||
+      plist.includes("NSMainNibFile") ||
+      plist.includes("NSPrincipalClass");
+    if (hasMacos && !hasIos) return "macos";
+    if (hasIos && !hasMacos) return "ios";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function resolveCargoWorkspaceMembers(dir, patterns) {
+  const rootAbs = path.resolve(dir);
+  const rootPrefix = rootAbs.endsWith(path.sep) ? rootAbs : rootAbs + path.sep;
+  const cargoPaths = [];
+  const seen = new Set();
+  const addCargo = (candidateDir) => {
+    const abs = path.resolve(candidateDir);
+    if (abs !== rootAbs && !abs.startsWith(rootPrefix)) return;
+    const cargo = path.join(abs, "Cargo.toml");
+    if (!seen.has(cargo) && fs.existsSync(cargo)) {
+      seen.add(cargo);
+      cargoPaths.push(cargo);
+    }
+  };
+  const effectivePatterns = patterns.length > 0 ? patterns : ["crates/*", "apps/*", "packages/*"];
+  for (const rawPat of effectivePatterns) {
+    const pat = rawPat.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!pat || pat.startsWith("/") || pat.includes("..")) continue;
+    if (pat.endsWith("/*")) {
+      const parent = path.resolve(rootAbs, pat.slice(0, -2));
+      if ((parent === rootAbs || parent.startsWith(rootPrefix)) && fs.existsSync(parent)) {
+        try {
+          for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+            if (entry.isDirectory()) addCargo(path.join(parent, entry.name));
+          }
+        } catch {
+          // ignore unreadable workspace dir
+        }
+      }
+    } else if (!pat.includes("*")) {
+      addCargo(path.resolve(rootAbs, pat));
+    }
+  }
+  return cargoPaths;
 }
 
 function detectStacks(dir) {
@@ -148,19 +241,10 @@ function detectStacks(dir) {
       if (rootInfo.hasDesktopGui) rustDesktopGui = true;
       if (rootInfo.hasMobileFfi) rustMobileFfi = true;
       if ((!rustDesktopGui || !rustMobileFfi) && rootInfo.isVirtualWorkspace) {
-        for (const sub of ["crates", "apps", "packages"]) {
-          const subDir = path.join(dir, sub);
-          if (!fs.existsSync(subDir)) continue;
-          for (const entry of fs.readdirSync(subDir, { withFileTypes: true })) {
-            if (!entry.isDirectory()) continue;
-            const memberCargo = path.join(subDir, entry.name, "Cargo.toml");
-            if (fs.existsSync(memberCargo)) {
-              const memberInfo = classifyCargoToml(fs.readFileSync(memberCargo, "utf8"));
-              if (memberInfo.hasDesktopGui) rustDesktopGui = true;
-              if (memberInfo.hasMobileFfi) rustMobileFfi = true;
-              if (rustDesktopGui && rustMobileFfi) break;
-            }
-          }
+        for (const memberCargo of resolveCargoWorkspaceMembers(dir, rootInfo.workspaceMembers)) {
+          const memberInfo = classifyCargoToml(fs.readFileSync(memberCargo, "utf8"));
+          if (memberInfo.hasDesktopGui) rustDesktopGui = true;
+          if (memberInfo.hasMobileFfi) rustMobileFfi = true;
           if (rustDesktopGui && rustMobileFfi) break;
         }
       }
@@ -193,23 +277,83 @@ function detectStacks(dir) {
     }
   }
   let hasRnOrExpoPkg = false;
+  let hasDesktopPkg = false;
   if (exists("package.json")) {
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
       const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+      const depKeys = Object.keys(deps);
       hasRnOrExpoPkg = Boolean(deps.expo || deps["react-native"]);
+      hasDesktopPkg = Boolean(
+        deps.electron ||
+          deps["@electron/fuses"] ||
+          deps["@electron-forge/cli"] ||
+          deps["electron-builder"] ||
+          deps["electron-updater"] ||
+          depKeys.some((k) => k.startsWith("@tauri-apps/"))
+      );
     } catch {
       hasRnOrExpoPkg = false;
+      hasDesktopPkg = false;
     }
   }
   let hasRootXcodeProj = false;
+  let hasRootDesktopInstaller = false;
+  let hasRootEntitlements = false;
+  let hasMacosInfoPlist = false;
+  let hasIosInfoPlist = false;
   try {
-    hasRootXcodeProj = fs
-      .readdirSync(dir, { withFileTypes: true })
-      .some((e) => e.isDirectory() && (e.name.endsWith(".xcodeproj") || e.name.endsWith(".xcworkspace")));
+    const rootEntries = fs.readdirSync(dir, { withFileTypes: true });
+    hasRootXcodeProj = rootEntries.some(
+      (e) => e.isDirectory() && (e.name.endsWith(".xcodeproj") || e.name.endsWith(".xcworkspace"))
+    );
+    hasRootEntitlements = rootEntries.some((e) => e.isFile() && e.name.endsWith(".entitlements"));
+    hasRootDesktopInstaller = rootEntries.some((e) => {
+      if (!e.isFile()) return false;
+      if (
+        e.name.endsWith(".wixproj") ||
+        e.name.endsWith(".nsi") ||
+        /^electron-builder\./i.test(e.name) ||
+        /^forge\.config\./i.test(e.name)
+      ) {
+        return true;
+      }
+      if (e.name.endsWith(".manifest")) {
+        try {
+          return WIN_MANIFEST_CONTENT_RE.test(fs.readFileSync(path.join(dir, e.name), "utf8"));
+        } catch {
+          return false;
+        }
+      }
+      if (e.name.endsWith(".csproj")) {
+        try {
+          return CSPROJ_DESKTOP_RE.test(fs.readFileSync(path.join(dir, e.name), "utf8"));
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    });
+    const plistCandidates = [];
+    if (exists("Info.plist")) plistCandidates.push(path.join(dir, "Info.plist"));
+    for (const e of rootEntries) {
+      if (!e.isDirectory() || e.name === "ios" || e.name === "android" || e.name === "node_modules" || e.name.startsWith(".")) {
+        continue;
+      }
+      const nestedPlist = path.join(dir, e.name, "Info.plist");
+      if (fs.existsSync(nestedPlist)) plistCandidates.push(nestedPlist);
+    }
+    for (const plistPath of plistCandidates) {
+      const kind = classifyInfoPlist(plistPath);
+      if (kind === "macos") hasMacosInfoPlist = true;
+      else if (kind === "ios") hasIosInfoPlist = true;
+    }
   } catch {
     hasRootXcodeProj = false;
+    hasRootDesktopInstaller = false;
   }
+  const hasRootIosMarkers = exists("PrivacyInfo.xcprivacy") || exists("Podfile") || hasIosInfoPlist;
+  const rootInfoPlistIsMacos = hasMacosInfoPlist && !hasIosInfoPlist;
   if (
     hasMobileAppJson ||
     hasExpoAppConfig ||
@@ -221,11 +365,11 @@ function detectStacks(dir) {
     exists("AndroidManifest.xml") ||
     exists("app/src/main/AndroidManifest.xml") ||
     exists("ios") ||
-    exists("Info.plist") ||
+    (exists("Info.plist") && !rootInfoPlistIsMacos) ||
     exists("PrivacyInfo.xcprivacy") ||
     exists("Podfile") ||
     exists("Package.swift") ||
-    hasRootXcodeProj ||
+    (hasRootXcodeProj && !rootInfoPlistIsMacos) ||
     exists("src-tauri/gen/android") ||
     exists("src-tauri/gen/apple")
   ) {
@@ -233,13 +377,20 @@ function detectStacks(dir) {
   }
   if (
     rustDesktopGui ||
+    hasDesktopPkg ||
+    hasRootDesktopInstaller ||
+    (hasRootEntitlements && !hasRootIosMarkers) ||
+    hasMacosInfoPlist ||
     exists("src-tauri/tauri.conf.json") ||
-    exists("electron-builder.yml") ||
-    exists("electron-builder.json") ||
-    exists("forge.config.js") ||
-    exists("forge.config.ts") ||
-    exists("forge.config.cjs") ||
-    exists("forge.config.mjs")
+    exists("src-tauri/Cargo.toml") ||
+    exists("flatpak") ||
+    exists("snapcraft.yaml") ||
+    exists("snap/snapcraft.yaml") ||
+    exists("macos") ||
+    exists("windows/CMakeLists.txt") ||
+    exists("linux/CMakeLists.txt") ||
+    exists("wails.json") ||
+    exists("neutralino.config.json")
   ) {
     stacks.push("Desktop");
   }
@@ -268,6 +419,7 @@ export function collectDoctorInfo(dir) {
     "go.sum",
     "composer.lock",
     "Cargo.lock",
+    "src-tauri/Cargo.lock",
     "pubspec.lock",
     "Podfile.lock",
     "ios/Podfile.lock",

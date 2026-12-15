@@ -45,8 +45,13 @@ const DETECT_IGNORE_DIRS = new Set([
   "venv",
 ]);
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
-const IOS_PATH_RE = /(?:^|\/)ios\//i;
+const IOS_PATH_RE = /(?:^|\/)(?:ios|src-tauri\/gen\/apple)\//i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
+const WIN_MANIFEST_CONTENT_RE = /(?:requestedExecutionLevel|schemas-microsoft-com:asm|<assembly\b)/i;
+const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>/i;
+const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
+const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
+const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.json5?$/i;
 const GUARD_MAX_BUFFER = 16 * 1024 * 1024;
 
 function printHelp(themeMode) {
@@ -383,6 +388,11 @@ function parseGuardInvocation(rawArgs) {
 function detectTargetPlatforms(targetDir) {
   const root = path.resolve(targetDir || ".");
   const found = { web: false, mobile: false, desktop: false };
+  let hasNonMacosXcodeProj = false;
+  let hasMacosPlist = false;
+  let hasIosPlist = false;
+  let hasRootIosLock = false;
+  let hasNonIosEntitlements = false;
 
   function scan(dir, depth) {
     if (depth > 6) return;
@@ -404,10 +414,12 @@ function detectTargetPlatforms(targetDir) {
         if (
           entry.name === "android" ||
           entry.name === "ios" ||
-          (entry.name === "apple" && /(?:^|\/)gen\/apple$/i.test(rel)) ||
-          (entry.name.endsWith(".xcodeproj") && !inMacosDir)
+          (entry.name === "apple" && /(?:^|\/)gen\/apple$/i.test(rel))
         ) {
           found.mobile = true;
+        }
+        if (entry.name.endsWith(".xcodeproj") && !inMacosDir) {
+          hasNonMacosXcodeProj = true;
         }
         scan(full, depth + 1);
         continue;
@@ -420,11 +432,35 @@ function detectTargetPlatforms(targetDir) {
         name === "AndroidManifest.xml" ||
         name === "network_security_config.xml" ||
         name === "pubspec.yaml" ||
-        name === "eas.json" ||
-        ((name === "PrivacyInfo.xcprivacy" || name === "Podfile" || (/(?:^|-)Info\.plist$/i.test(name) && !inTauriNonApple)) &&
-          !inMacos)
+        name === "eas.json"
       ) {
         found.mobile = true;
+      }
+      if ((name === "PrivacyInfo.xcprivacy" || name === "Podfile") && !inMacos) {
+        hasRootIosLock = true;
+        found.mobile = true;
+      }
+      if (/(?:^|-)Info\.plist$/i.test(name) && !inTauriNonApple) {
+        if (inMacos) {
+          hasMacosPlist = true;
+          found.desktop = true;
+        } else if (inIos) {
+          hasIosPlist = true;
+          found.mobile = true;
+        } else {
+          try {
+            const rawPlist = fs.readFileSync(full, "utf8");
+            if (MACOS_PLIST_CONTENT_RE.test(rawPlist) && !IOS_PLIST_CONTENT_RE.test(rawPlist)) {
+              hasMacosPlist = true;
+              found.desktop = true;
+            } else {
+              hasIosPlist = true;
+              found.mobile = true;
+            }
+          } catch {
+            found.mobile = true;
+          }
+        }
       }
       if (/^app\.config\.(?:js|ts|mjs|cjs)$/i.test(name)) {
         try {
@@ -436,14 +472,39 @@ function detectTargetPlatforms(targetDir) {
           // ignore unreadable app.config.*
         }
       }
+      if (name.endsWith(".entitlements") && !inIos) {
+        if (inMacos) found.desktop = true;
+        else hasNonIosEntitlements = true;
+      }
+      if (name.endsWith(".manifest")) {
+        try {
+          const rawManifest = fs.readFileSync(full, "utf8");
+          if (WIN_MANIFEST_CONTENT_RE.test(rawManifest)) found.desktop = true;
+        } catch {
+          // ignore unreadable manifest
+        }
+      }
+      if (name.endsWith(".csproj")) {
+        try {
+          const rawCsproj = fs.readFileSync(full, "utf8");
+          if (CSPROJ_DESKTOP_RE.test(rawCsproj)) found.desktop = true;
+        } catch {
+          // ignore unreadable csproj
+        }
+      }
       if (
-        name === "tauri.conf.json" ||
+        TAURI_CONF_RE.test(name) ||
         name === "snapcraft.yaml" ||
+        name === "wails.json" ||
+        name === "neutralino.config.json" ||
         name.startsWith("forge.config.") ||
         name.startsWith("electron-builder.") ||
-        (name.endsWith(".entitlements") && !inIos) ||
         name.endsWith(".policy") ||
-        name.endsWith(".wixproj")
+        name.endsWith(".desktop") ||
+        name.endsWith(".wixproj") ||
+        name.endsWith(".nsi") ||
+        /(?:^|\/)(?:windows|linux)\/CMakeLists\.txt$/i.test(rel) ||
+        /(?:^|\/)flatpak\/.+\.(?:json|ya?ml)$|(?:^|\/)flatpak[^/]*\.(?:json|ya?ml)$/i.test(rel)
       ) {
         found.desktop = true;
       }
@@ -463,7 +524,7 @@ function detectTargetPlatforms(targetDir) {
       ) {
         found.web = true;
       }
-      if (name === "Cargo.toml" && !/(?:^|\/)src-tauri\//.test(rel)) {
+      if (name === "Cargo.toml" && !/(?:^|\/)src-tauri\//i.test(rel)) {
         try {
           const info = classifyCargoToml(fs.readFileSync(full, "utf8"));
           if (info.hasDesktopGui) found.desktop = true;
@@ -491,7 +552,14 @@ function detectTargetPlatforms(targetDir) {
           const depKeys = Object.keys(deps);
           const isRnOrExpo = Boolean(deps.expo || deps["react-native"]);
           if (isRnOrExpo) found.mobile = true;
-          if (deps.electron || deps["@electron/fuses"] || deps["electron-builder"] || depKeys.some((k) => k.startsWith("@tauri-apps/"))) {
+          if (
+            deps.electron ||
+            deps["@electron/fuses"] ||
+            deps["@electron-forge/cli"] ||
+            deps["electron-builder"] ||
+            deps["electron-updater"] ||
+            depKeys.some((k) => k.startsWith("@tauri-apps/"))
+          ) {
             found.desktop = true;
           }
           if (
@@ -522,6 +590,10 @@ function detectTargetPlatforms(targetDir) {
   }
 
   scan(root, 0);
+  if (hasNonMacosXcodeProj && !hasMacosPlist) found.mobile = true;
+  if (hasNonIosEntitlements && (hasMacosPlist || !(hasIosPlist || hasRootIosLock))) {
+    found.desktop = true;
+  }
   const selected = GUARD_ORDER.filter((p) => found[p]);
   return selected.length > 0 ? selected : ["web"];
 }
@@ -602,7 +674,11 @@ function runGuardSubcommand(rawArgs) {
   }
 
   if (subcommand === "validate") {
-    const targetPlatform = platform === "auto" ? detectValidatePlatform(rest) : platform === "all" ? "web" : platform;
+    if (platform === "all") {
+      console.error('Invalid --platform "all" for validate. Allowed: auto, web, mobile, desktop.');
+      process.exit(1);
+    }
+    const targetPlatform = platform === "auto" ? detectValidatePlatform(rest) : platform;
     const res = spawnSync(process.execPath, [GUARD_SCRIPTS[targetPlatform], "validate", ...rest], { stdio: "inherit" });
     process.exit(res.status ?? 1);
   }
