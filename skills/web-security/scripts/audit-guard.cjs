@@ -101,7 +101,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'crypto_or_rng',
-    regex: /(?:\bhashlib\.(?:md5|sha1)\s*\(|\bcreateHash\s*\(\s*['"](?:md5|sha1)['"]\s*\)|['"]crypto\/(?:md5|sha1)['"]|['"]math\/rand(?:\/v2)?['"])/,
+    regex: /(?:\bhashlib\.(?:md5|sha1)\s*\(|\bcreateHash\s*\(\s*['"](?:md5|sha1)['"]\s*\)|['"]crypto\/(?:md5|sha1)['"]|['"]math\/rand(?:\/v2)?['"]|\b[A-Za-z0-9_]*(?:token|secret|nonce|otp|password|passwd|reset|session|csrf|salt|auth|verify|invite|apikey|api_key)[A-Za-z0-9_]*\b[^;\n]{0,80}\bMath\.random\s*\()/i,
   },
   {
     type: 'frontend_secret_or_storage',
@@ -1695,13 +1695,26 @@ function runSelfTest() {
     fs.writeFileSync(path.join(htmlDir, 'index.html'), '<!doctype html><html><body>Hi</body></html>\n');
     fs.writeFileSync(
       path.join(htmlDir, 'app.js'),
-      "const k = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;\nlocalStorage.setItem('auth_token', jwt);\n"
+      [
+        'const k = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;',
+        "localStorage.setItem('auth_token', jwt);",
+        'const resetToken = Math.random().toString(36).slice(2);',
+        'const uiJitter = Math.random() * 100;',
+      ].join('\n') + '\n'
     );
     const htmlInv = buildInventory(htmlDir);
     assert(htmlInv.web_pack_active === true && htmlInv.detected_stacks.includes('frontend_web'), 'detects non-test vanilla HTML for frontend_web');
     assert(
       htmlInv.entry_points.some((ep) => ep.categories.includes('frontend_secret_or_storage')),
       'surfaces SEC-35 public env secret and WEB-02 localStorage auth token in entry_points'
+    );
+    assert(
+      htmlInv.entry_points.some((ep) => ep.file === 'app.js' && ep.line === 3 && ep.categories.includes('crypto_or_rng')),
+      'surfaces security-context Math.random() token generation in crypto_or_rng'
+    );
+    assert(
+      !htmlInv.entry_points.some((ep) => ep.file === 'app.js' && ep.line === 4 && ep.categories.includes('crypto_or_rng')),
+      'ignores non-security Math.random() UI jitter in crypto_or_rng'
     );
 
     const testHtmlDir = path.join(tmpWebDetect, 'only-test-html');

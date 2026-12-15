@@ -87,7 +87,7 @@ const RED_FLAGS_NOTE =
 const ENTRY_POINT_PATTERNS = [
   {
     type: 'mobile_storage_or_crypto',
-    regex: /\b(?:AsyncStorage|SharedPreferences|EncryptedSharedPreferences|UserDefaults|FlutterSecureStorage|SecureStore|MMKV|Hive|GetStorage|HydratedBloc|AndroidKeyStore|SecItemAdd|kSecAttrAccessible|FileProtectionType)\b/,
+    regex: /\b(?:AsyncStorage|SharedPreferences|EncryptedSharedPreferences|UserDefaults|FlutterSecureStorage|SecureStore|MMKV|Hive|GetStorage|HydratedBloc|AndroidKeyStore|SecItemAdd|kSecAttrAccessible|FileProtectionType|UIPasteboard)\b/,
   },
   {
     type: 'mobile_network_or_tls',
@@ -95,11 +95,11 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'mobile_webview_or_deeplink',
-    regex: /\b(?:WebView|WKWebView|InAppWebView|originWhitelist|allowFileAccess|allowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs|setAllowUniversalAccessFromFileURLs|setWebContentsDebuggingEnabled|injectedJavaScriptObject|JavascriptInterface|addWebMessageListener|WebViewAssetLoader|ASWebAuthenticationSession|AuthTabIntent|CustomTabsIntent|CFBundleURLTypes|intent-filter)\b/,
+    regex: /\b(?:WebView|WKWebView|InAppWebView|originWhitelist|allowFileAccess|allowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs|setAllowUniversalAccessFromFileURLs|setWebContentsDebuggingEnabled|injectedJavaScriptObject|JavascriptInterface|addWebMessageListener|WebViewAssetLoader|onShouldStartLoadWithRequest|shouldOverrideUrlLoading|ASWebAuthenticationSession|AuthTabIntent|CustomTabsIntent|CFBundleURLTypes|intent-filter)\b/,
   },
   {
     type: 'mobile_ipc_or_biometric',
-    regex: /\b(?:android:exported|BroadcastReceiver|PendingIntent|ContentProvider|FileProvider|IntentSanitizer|removeLaunchSecurityProtection|CredentialManager|AppIntent|authenticationPolicy|BiometricPrompt|LAContext|CryptoObject|FLAG_SECURE|PlayIntegrity|StandardIntegrityManager|DCAppAttestService)\b/,
+    regex: /\b(?:android:exported|BroadcastReceiver|PendingIntent|ContentProvider|FileProvider|OpenableColumns\.DISPLAY_NAME|IntentSanitizer|removeLaunchSecurityProtection|CredentialManager|AppIntent|authenticationPolicy|BiometricPrompt|LAContext|CryptoObject|FLAG_SECURE|PlayIntegrity|StandardIntegrityManager|DCAppAttestService)\b/,
   },
   {
     type: 'mobile_native_ffi',
@@ -947,6 +947,7 @@ function runSelfTest() {
       'ios/Runner/Keychain.swift': [
         'let attr = kSecAttrAccessibleAlwaysThisDeviceOnly',
         'struct PayIntent: AppIntent { static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication }',
+        'UIPasteboard.general.string = recoveryCode',
       ].join('\n') + '\n',
       'macos/Runner/Info.plist':
         '<dict>\n  <key>NSAllowsArbitraryLoads</key>\n  <true/>\n</dict>\n',
@@ -960,6 +961,7 @@ function runSelfTest() {
         '<WebView allowFileAccess={false} originWhitelist={["https://app.example.com"]} />',
         'const k1 = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;',
         'const pub = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;',
+        'const nav = { onShouldStartLoadWithRequest: (req) => req.url.startsWith("https://app.example.com") };',
       ].join('\n') + '\n',
       'eas.json': '{"build":{"production":{"env":{"EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY":"srv"}}}}\n',
       'android/WebView.kt': [
@@ -980,6 +982,8 @@ function runSelfTest() {
         'override fun intercept(chain: Interceptor.Chain): Response {',
         '  return chain.proceed(chain.request())',
         '}',
+        'val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)',
+        'override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean = false',
       ].join('\n') + '\n',
       'rust/src/lib.rs': [
         'pub extern "C" fn Java_com_example_app_NativeLib_initTls() {}',
@@ -1067,6 +1071,27 @@ function runSelfTest() {
         (ep) => ep.file === 'android/WebView.kt' && ep.line === 5 && ep.categories.includes('mobile_webview_or_deeplink')
       ),
       'detects Android AuthTabIntent entry point'
+    );
+    assert(
+      inv.entry_points.some(
+        (ep) => ep.file === 'ios/Runner/Keychain.swift' && ep.line === 3 && ep.categories.includes('mobile_storage_or_crypto')
+      ),
+      'surfaces UIPasteboard clipboard write in mobile_storage_or_crypto without red_flag FP'
+    );
+    assert(
+      inv.entry_points.some(
+        (ep) => ep.file === 'src/Browser.tsx' && ep.line === 5 && ep.categories.includes('mobile_webview_or_deeplink')
+      ),
+      'surfaces onShouldStartLoadWithRequest WebView navigation guard in mobile_webview_or_deeplink'
+    );
+    assert(
+      inv.entry_points.some(
+        (ep) => ep.file === 'android/WebView.kt' && ep.line === 18 && ep.categories.includes('mobile_ipc_or_biometric')
+      ) &&
+        inv.entry_points.some(
+          (ep) => ep.file === 'android/WebView.kt' && ep.line === 19 && ep.categories.includes('mobile_webview_or_deeplink')
+        ),
+      'surfaces OpenableColumns.DISPLAY_NAME and shouldOverrideUrlLoading in entry_points'
     );
     assert(
       !inv.entry_points.some((ep) => ep.file === 'rust/src/lib.rs' && ep.line === 6),
