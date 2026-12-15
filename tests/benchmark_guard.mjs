@@ -2,7 +2,7 @@
 /**
  * Per-rule contract benchmark for audit-guard.cjs (web), mobile-guard.cjs
  * (mobile), and desktop-guard.cjs (desktop). Verifies 100% recall across all
- * 83 deterministic red_flag rules and 0% false positives on hardened fixtures.
+ * 101 deterministic red_flag rules and 0% false positives on hardened fixtures.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -335,7 +335,11 @@ const MOBILE_HARDENED_CORPUS = {
 };
 
 const DESKTOP_VULNERABLE_CORPUS = {
-  "package.json": JSON.stringify({ dependencies: { electron: "35.0.0", "@tauri-apps/api": "2.0.0" } }),
+  "package.json": JSON.stringify({ dependencies: { electron: "45.0.0", "@tauri-apps/api": "2.13.0" } }),
+  "forge.config.js": [
+    'const { FuseV1Options } = require("@electron/fuses");',
+    "module.exports = { fuses: { [FuseV1Options.RunAsNode]: true } };",
+  ].join("\n"),
   "src/main.ts": [
     "const win = new BrowserWindow({",
     "  webPreferences: {",
@@ -345,8 +349,15 @@ const DESKTOP_VULNERABLE_CORPUS = {
     "    webSecurity: false,",
     "    allowRunningInsecureContent: true,",
     "    webviewTag: true,",
+    '    commandLineSwitches: ["--disable-features"],',
     "  },",
     "});",
+    "app.commandLine.appendSwitch('ignore-certificate-errors');",
+    "app.on('certificate-error', (e, _wc, _u, _err, _c, cb) => {",
+    "  e.preventDefault();",
+    "  cb(true);",
+    "});",
+    "await check({ allowDowngrades: true });",
   ].join("\n"),
   "src-tauri/tauri.conf.json": [
     "{",
@@ -354,51 +365,90 @@ const DESKTOP_VULNERABLE_CORPUS = {
     '    "security": {',
     '      "csp": null,',
     '      "dangerousDisableAssetCspModification": true,',
-    '      "assetProtocol": { "scope": ["**"] }',
+    '      "assetProtocol": { "scope": ["$APPDATA/*", "**"] }',
     "    }",
     "  },",
     '  "plugins": { "updater": { "dangerousInsecureTransportProtocol": true } }',
     "}",
   ].join("\n"),
-  "native/win/Vault.cs": "ProtectedData.Protect(bytes, null, DataProtectionScope.LocalMachine);\n",
+  "src-tauri/csp-bad/tauri.conf.json": '{"app":{"security":{"csp":"default-src \'self\'; script-src \'self\' blob:"}}}\n',
+  "src-tauri/capabilities/main.json": [
+    "{",
+    '  "permissions": [',
+    '    { "identifier": "fs:allow-read-file", "allow": [{ "path": "**" }] },',
+    '    { "identifier": "shell:allow-execute", "allow": [{ "name": "run-bash", "cmd": "bash", "args": true }] }',
+    "  ]",
+    "}",
+  ].join("\n"),
+  "native/win/Vault.cs": [
+    "ProtectedData.Protect(bytes, null, DataProtectionScope.LocalMachine);",
+    "handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;",
+  ].join("\n"),
+  "native/win/app.manifest": '<requestedExecutionLevel level="requireAdministrator" uiAccess="false" />\n',
   "macos/App.entitlements": [
     "<dict>",
     "  <key>com.apple.security.get-task-allow</key>",
     "  <true/>",
     "</dict>",
   ].join("\n"),
-  "flatpak/com.example.App.yml": "finish-args:\n  - --filesystem=host\n",
+  "macos/Keychain.swift": "let acc = kSecAttrAccessibleAlways\n",
+  "macos/Info.plist": [
+    "<dict>",
+    "  <key>NSAllowsArbitraryLoads</key>",
+    "  <true/>",
+    "  <key>SUFeedURL</key>",
+    "  <string>http://updates.example.com/appcast.xml</string>",
+    "</dict>",
+  ].join("\n"),
+  "flatpak/com.example.App.yml": "finish-args:\n  - --filesystem=xdg-config/autostart\n",
   "snap/snapcraft.yaml": "name: example\nconfinement: classic\n",
   "linux/com.example.helper.policy": "<defaults><allow_any>yes</allow_any></defaults>\n",
+  "linux/myapp.desktop": "[Desktop Entry]\nExec=/usr/bin/myapp --no-sandbox -- %u\n",
   "Cargo.toml": '[package]\nname = "bench-gui"\n[dependencies]\niced = "0.14"\n',
   "src/app.rs": [
     "let _ = reqwest::Client::builder().danger_accept_invalid_certs(true);",
     'let _ = std::process::Command::new("sh").args(["-c", cmd]);',
     "let _ = rustls::crypto::ring::default_provider().install_default();",
-    "let _ = unsafe { rkyv::access_unchecked::<rkyv::Archived<Msg>>(&buf) };",
+    "let _ = unsafe { rkyv::api::high::from_bytes_unchecked::<Msg>(&buf) };",
+    "let _: Msg = bincode::deserialize(&buf)?;",
+    "let _ = tokio_tar::Archive::new(reader);",
+    'let _ = std::env::var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS");',
+    'let _ = std::net::TcpListener::bind("0.0.0.0:9876");',
   ].join("\n"),
 };
 
 const DESKTOP_HARDENED_CORPUS = {
-  "package.json": JSON.stringify({ dependencies: { electron: "35.0.0", "@tauri-apps/api": "2.0.0" } }),
+  "package.json": JSON.stringify({ dependencies: { electron: "45.0.0", "@tauri-apps/api": "2.13.0" } }),
+  "forge.config.js": [
+    'const { FuseV1Options } = require("@electron/fuses");',
+    "module.exports = { fuses: { [FuseV1Options.RunAsNode]: false, [FuseV1Options.OnlyLoadAppFromAsar]: true } };",
+  ].join("\n"),
+  "src/payment.ts": 'export const midtransCfg = { isProduction: true, sandbox: false };\n',
   "src/main.ts": [
     "// Never use nodeIntegration: true or contextIsolation: false",
     "const win = new BrowserWindow({",
     "  webPreferences: {",
-    "    nodeIntegration: false,",
-    "    contextIsolation: true,",
-    "    sandbox: true,",
+    "    nodeIntegration: false, // never nodeIntegration: true",
+    "    contextIsolation: true, // never contextIsolation: false",
+    "    sandbox: true, // never sandbox: false",
     "    webSecurity: true,",
     "    allowRunningInsecureContent: false,",
     "    webviewTag: false,",
     "  },",
     "});",
+    "app.on('certificate-error', (_e, _wc, _u, _err, _c, cb) => {",
+    "  cb(false);",
+    "});",
+    "session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => {",
+    "  cb(true);",
+    "});",
+    "await check({ allowDowngrades: false });",
   ].join("\n"),
   "src-tauri/tauri.conf.json": [
     "{",
     '  "app": {',
     '    "security": {',
-    '      "csp": "default-src \'self\'",',
+    '      "csp": "default-src \'self\'; script-src \'self\'",',
     '      "dangerousDisableAssetCspModification": false,',
     '      "assetProtocol": { "scope": ["$APPDATA/media/*"] }',
     "    }",
@@ -406,7 +456,16 @@ const DESKTOP_HARDENED_CORPUS = {
     '  "plugins": { "updater": { "dangerousInsecureTransportProtocol": false } }',
     "}",
   ].join("\n"),
-  "native/win/Vault.cs": "ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);\n",
+  "src-tauri/capabilities/main.json":
+    '{"permissions":[{"identifier":"opener:allow-open-url","allow":[{"url":"https://**"}]},{"identifier":"fs:allow-read-file","allow":[{"path":"$APPDATA/*"}],"deny":[{"path":"**"}]}]}\n',
+  "src-tauri/gen/apple/Info.plist": "<dict><key>NSAllowsArbitraryLoads</key><true/></dict>\n",
+  "native/win/Vault.cs": [
+    'var dir = @"C:\\temp\\"; // DataProtectionScope.LocalMachine',
+    "ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);",
+  ].join("\n"),
+  "native/win/app.manifest": '<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><requestedExecutionLevel level="asInvoker" uiAccess="false" /></assembly>\n',
+  "web/app.manifest": 'CACHE MANIFEST\n# level="requireAdministrator"\n',
+  "api/Controllers/UsersController.cs": "public class UsersController { }\n",
   "macos/App.entitlements": [
     "<dict>",
     "  <key>com.apple.security.get-task-allow</key><false/>",
@@ -414,22 +473,34 @@ const DESKTOP_HARDENED_CORPUS = {
     "  <key>com.apple.security.cs.disable-library-validation</key><false/><key>com.apple.security.network.client</key><true/>",
     "</dict>",
   ].join("\n"),
+  "macos/Keychain.swift": "let acc = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly // never kSecAttrAccessibleAlways\n",
+  "macos/Info.plist": [
+    "<dict>",
+    "  <key>NSAllowsArbitraryLoads</key><false/>",
+    "  <key>SUFeedURL</key><string>https://updates.example.com/appcast.xml</string>",
+    "</dict>",
+  ].join("\n"),
   "ios/Runner/Runner.entitlements": "<dict><key>com.apple.security.get-task-allow</key><true/></dict>\n",
-  "ios/Runner/Info.plist": "<dict><key>CFBundleName</key><string>Runner</string></dict>\n",
+  "ios/Runner/Info.plist": "<dict><key>NSAllowsArbitraryLoads</key><true/></dict>\n",
   "ios/Runner/AppDelegate.swift": "let _ = kSecUseDataProtectionKeychain\n",
-  "flatpak/com.example.App.yml": "# Never use --filesystem=host\nfinish-args:\n  - --socket=wayland\n",
+  "flatpak/com.example.App.yml": "# Never use --filesystem=host\nfinish-args:\n  - --socket=wayland # no --filesystem=xdg-config/autostart\n",
   "snap/snapcraft.yaml": "# Never use confinement: classic\nname: example\nconfinement: strict\n",
   "linux/com.example.helper.policy": "<defaults><allow_any>auth_admin</allow_any></defaults>\n",
+  "linux/myapp.desktop": "[Desktop Entry]\nExec=/usr/bin/myapp -- %u\n",
   "Cargo.toml": '[package]\nname = "bench-gui-safe"\n[dependencies]\niced = "0.14"\n',
   "src/app.rs": [
     '// Never call Command::new("sh"), danger_accept_invalid_certs(true), rustls::crypto::ring::default_provider(), or rkyv::access_unchecked()',
+    "fn safe<'a>(b: &'a [u8]) { let _ = b.len(); } // never bincode::deserialize(&buf)",
     "let _ = reqwest::Client::builder().danger_accept_invalid_certs(false);",
     'let _ = std::process::Command::new("/usr/bin/exiftool").arg("--").arg(file);',
     "let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();",
     "let _ = rkyv::access::<rkyv::Archived<Msg>, rkyv::rancor::Error>(&buf)?;",
     "let _ = unsafe { buf.get_unchecked(0) };",
+    'let _ = std::net::TcpListener::bind("127.0.0.1:0");',
   ].join("\n"),
   "tests/main.test.ts": "const bad = { nodeIntegration: true };\n",
+  "src/parser_test.rs": "let _: Msg = bincode::deserialize(&buf)?;\n",
+  "MyAppTests/VaultTests.cs": "ProtectedData.Protect(bytes, null, DataProtectionScope.LocalMachine);\n",
 };
 
 function runGuardBenchmark(name, guard, vulnCorpus, safeCorpus, expectedStacks, expectedSkippedTests, forbiddenEntryPrefixes = []) {
@@ -577,8 +648,8 @@ const desktopReport = runGuardBenchmark(
   DESKTOP_VULNERABLE_CORPUS,
   DESKTOP_HARDENED_CORPUS,
   ["electron", "tauri", "rust_native", "windows", "macos", "linux"],
-  1,
-  ["ios/"]
+  3,
+  ["ios/", "src-tauri/gen/apple/"]
 );
 
 const totalRules = webReport.total_rules + mobileReport.total_rules + desktopReport.total_rules;

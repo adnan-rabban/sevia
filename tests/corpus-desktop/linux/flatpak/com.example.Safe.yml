@@ -1,0 +1,5 @@
+app-id: com.example.Safe
+finish-args:
+  - --socket=wayland # never --filesystem=host
+  - --share=ipc
+  - --share=network

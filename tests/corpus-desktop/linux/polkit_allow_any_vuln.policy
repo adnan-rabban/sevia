@@ -1,0 +1,8 @@
+<policyconfig>
+  <action id="com.example.helper.run">
+    <defaults>
+      <allow_any>yes</allow_any>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

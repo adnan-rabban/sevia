@@ -1,0 +1,4 @@
+app-id: com.example.Vuln
+finish-args:
+  - --filesystem=xdg-config/autostart
+  - --socket=wayland

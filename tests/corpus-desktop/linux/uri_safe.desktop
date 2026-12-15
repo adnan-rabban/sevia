@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=SafeApp
+Exec=/usr/bin/myapp -- %u
+Type=Application
+MimeType=x-scheme-handler/myapp;

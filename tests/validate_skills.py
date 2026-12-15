@@ -490,6 +490,141 @@ def check_mobile_standards_coverage() -> None:
             err(f"{rel}: unsafe WebView origin prefix check (.startsWith('https://...')) found; use URL/Uri parsing")
 
 
+def check_desktop_standards_coverage() -> None:
+    dsk_skill = read_text("skills/desktop-security/SKILL.md")
+    if dsk_skill:
+        missing_skill = [
+            m
+            for m in ("OWASP Desktop App Security Top 10", "DA1", "DA10", "CWE Top 25", "SP 800-218", "SLSA", "Evidence Rule")
+            if m not in dsk_skill
+        ]
+        if missing_skill:
+            err(f"skills/desktop-security/SKILL.md: missing required desktop standards markers: {', '.join(missing_skill)}")
+
+    os_crosswalk_files = [
+        "skills/desktop-security/resources/01-windows-platform.md",
+        "skills/desktop-security/resources/02-macos-platform.md",
+        "skills/desktop-security/resources/03-linux-platform.md",
+    ]
+    for rel in os_crosswalk_files:
+        txt = read_text(rel)
+        if not txt:
+            continue
+        missing_da = [f"DA{n}" for n in range(1, 11) if not re.search(rf"\bDA{n}\b", txt)]
+        if missing_da:
+            err(f"{rel}: missing OWASP Desktop App Security Top 10 entries: {', '.join(missing_da)}")
+        for prefix in ("CWE-", "NIST SSDF"):
+            if prefix not in txt:
+                err(f"{rel}: missing {prefix} standards citations")
+
+    desktop_surface_checks = {
+        "skills/desktop-security/resources/01-windows-platform.md": [
+            "Administrator Protection",
+            "Azure Artifact Signing",
+            "App Control for Business",
+            "App-Bound Encryption",
+            "ExcludeClipboardContentFromMonitorProcessing",
+            "WDA_EXCLUDEFROMCAPTURE",
+            "AddHostObjectToScript",
+            "SetVirtualHostNameToFolderMapping",
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+            "DangerousAcceptAnyServerCertificateValidator",
+            "FILE_FLAG_OPEN_REPARSE_POINT",
+            "GetFinalPathNameByHandleW",
+            "CVE-2024-24576",
+            "GHSA-c8qg-xhgr-798r",
+        ],
+        "skills/desktop-security/resources/02-macos-platform.md": [
+            "MIE",
+            "EMTE",
+            "checked-allocations",
+            "NSLocalNetworkUsageDescription",
+            "NSAllowsArbitraryLoads",
+            "CVE-2025-10015",
+            "GHSA-rw5q-p75w-q253",
+            "GHSA-gcjm-h3jh-p2vc",
+            "CVE-2026-137938",
+            "CVE-2026-137939",
+            "org.nspasteboard.ConcealedType",
+            "NSWindow.sharingType",
+            "osascript",
+            "SMAppService",
+            "setCodeSigningRequirement",
+            "kSecUseDataProtectionKeychain",
+        ],
+        "skills/desktop-security/resources/03-linux-platform.md": [
+            "org.freedesktop.portal.Secret",
+            "CVE-2026-34078",
+            "CVE-2026-90616",
+            "CVE-2026-97023",
+            "CVE-2026-97024",
+            "CVE-2026-133842",
+            "CVE-2026-133845",
+            "CVE-2026-5674",
+            "CVE-2026-54672",
+            "GHSA-r5j2-ghh9-2jqw",
+            "CVE-2026-34157",
+            "Landlock",
+            "GTK_MODULES",
+            "Full RELRO",
+            "Exec=/usr/bin/myapp -- %u",
+        ],
+        "skills/desktop-security/resources/stacks/electron.md": [
+            "GHSA-5q23-9fhh-mfv4",
+            "GHSA-9qg3-w338-qgj3",
+            "GHSA-9vrx-2w5f-5mw4",
+            "CVE-2026-34769",
+            "CVE-2026-34773",
+            "CVE-2026-54673",
+            "remote-debugging-port",
+            "onHeadersReceived",
+            "will-download",
+            "nodeIntegrationInSubFrames",
+            "updateManifestPublicKey",
+            "isDestroyed()",
+        ],
+        "skills/desktop-security/resources/stacks/tauri.md": [
+            "CVE-2026-95623",
+            "scopeRedirects",
+            "CVE-2026-95624",
+            "CVE-2026-95625",
+            "CVE-2026-95626",
+            "CVE-2026-95627",
+            "CVE-2026-17497",
+            "Isolation Pattern",
+            "register_uri_scheme_protocol",
+            "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+            "ATTACH DATABASE",
+        ],
+        "skills/desktop-security/resources/stacks/rust-native.md": [
+            "url::Url::parse",
+            "u.port().is_none()",
+            "cap-std",
+            "RUSTSEC-2026-0257",
+            "CVE-2025-68432",
+            "CVE-2026-115392",
+            "CVE-2026-115889",
+            "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+        ],
+    }
+    for rel, markers in desktop_surface_checks.items():
+        txt = read_text(rel)
+        if not txt:
+            continue
+        missing = [m for m in markers if m not in txt]
+        if missing:
+            err(f"{rel}: missing required desktop standards/CVE markers: {', '.join(missing)}")
+
+    linux_txt = read_text("skills/desktop-security/resources/03-linux-platform.md")
+    if linux_txt and re.search(r"^\s*Exec=.*\"%[uUfF]\"", linux_txt, re.M):
+        err("skills/desktop-security/resources/03-linux-platform.md: quoted %u/%U/%f/%F in .desktop Exec violates FreeDesktop spec")
+
+    rust_native_txt = read_text("skills/desktop-security/resources/stacks/rust-native.md")
+    if rust_native_txt and re.search(r"\.starts_with\(\s*\"app://", rust_native_txt):
+        err("skills/desktop-security/resources/stacks/rust-native.md: unsafe wry origin prefix check (.starts_with(\"app://...\")) found; use url::Url::parse")
+
+
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
     mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
@@ -504,6 +639,7 @@ def main() -> int:
     check_resource_structure()
     check_standards_coverage()
     check_mobile_standards_coverage()
+    check_desktop_standards_coverage()
     check_no_hardcoded_versions()
     check_budgets_and_stoplines()
     check_version_sync()
@@ -518,7 +654,8 @@ def main() -> int:
         "PASS: All 3 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
         "desktop: DSK-01..16), 23 deep-dive resources, 5 web standards (API1-10, ASVS L1-L3, "
         "25/25 CWE Top 25, SLSA v1.2/SBOM/VEX, NIST SSDF), mobile standards (Mobile Top 10:2024 "
-        "M1-M10, MASVS v2.1 / MASWE v1.0, CWE), baselines.json, and 12 plugin manifests validated."
+        "M1-M10, MASVS v2.1 / MASWE v1.0, CWE), desktop standards (OWASP Desktop Top 10 DA1-DA10, "
+        "CWE, NIST SSDF, SLSA v1.2), baselines.json, and 12 plugin manifests validated."
     )
     return 0
 

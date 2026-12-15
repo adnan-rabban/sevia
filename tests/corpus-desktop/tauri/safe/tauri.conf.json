@@ -1,0 +1,15 @@
+{
+  "app": {
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; object-src 'none'",
+      "dangerousDisableAssetCspModification": false,
+      "freezePrototype": true,
+      "assetProtocol": { "enable": true, "scope": ["$APPDATA/media/*"] }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "dangerousInsecureTransportProtocol": false
+    }
+  }
+}

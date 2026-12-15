@@ -318,10 +318,122 @@ try {
       rustDualJson.platforms.includes("desktop"),
     `dual-stack Rust workspace must route to [web, desktop] (got ${JSON.stringify(rustDualJson.platforms || rustDualJson.platform)})`
   );
+  // Regression: Electron package.json-only repo + Tauri src-tauri/Cargo.lock + Wails repo detection
+  const electronPkgDir = path.join(tmp, "electron-pkg-only");
+  fs.mkdirSync(electronPkgDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(electronPkgDir, "package.json"),
+    '{"name":"my-electron-app","devDependencies":{"electron":"45.0.0"}}\n',
+    "utf8"
+  );
+  const electronDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", electronPkgDir], {
+    encoding: "utf8",
+  });
+  assert(
+    electronDoctor.status === 0 && electronDoctor.stdout.includes("Desktop"),
+    "doctor detects Desktop when electron is declared only in package.json"
+  );
+
+  const wailsDir = path.join(tmp, "wails-desktop");
+  fs.mkdirSync(wailsDir, { recursive: true });
+  fs.writeFileSync(path.join(wailsDir, "wails.json"), '{"name":"wails-app"}\n', "utf8");
+  const wailsAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", wailsDir], {
+    encoding: "utf8",
+  });
+  assert(
+    wailsAuto.status === 0 && JSON.parse(wailsAuto.stdout).platform === "desktop",
+    "wails.json routes to desktop-only inventory"
+  );
+  const wailsDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", wailsDir], {
+    encoding: "utf8",
+  });
+  assert(
+    wailsDoctor.status === 0 && wailsDoctor.stdout.includes("Desktop"),
+    "doctor detects Desktop for wails.json repo"
+  );
+
+  // Regression (Fase 66.5): PWA app.manifest does NOT route to desktop; root macOS Xcode project routes to desktop-only;
+  // Cargo dotted-key workspace member detected; validate --platform all explicitly rejected
+  const pwaDir = path.join(tmp, "pwa-manifest-only");
+  fs.mkdirSync(pwaDir, { recursive: true });
+  fs.writeFileSync(path.join(pwaDir, "app.manifest"), "CACHE MANIFEST\nindex.html\n", "utf8");
+  const pwaAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", pwaDir], {
+    encoding: "utf8",
+  });
+  const pwaJson = JSON.parse(pwaAuto.stdout);
+  assert(
+    pwaAuto.status === 0 && pwaJson.platform === undefined && pwaJson.platforms === undefined,
+    "HTML5/PWA app.manifest must NOT route to desktop guard"
+  );
+  const pwaDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", pwaDir], {
+    encoding: "utf8",
+  });
+  assert(
+    pwaDoctor.status === 0 && !pwaDoctor.stdout.includes("Desktop"),
+    "doctor does not misclassify PWA app.manifest as Desktop"
+  );
+
+  const macXcodeDir = path.join(tmp, "native-macos-xcode");
+  fs.mkdirSync(path.join(macXcodeDir, "MyMacApp.xcodeproj"), { recursive: true });
+  fs.mkdirSync(path.join(macXcodeDir, "MyMacApp"), { recursive: true });
+  fs.writeFileSync(
+    path.join(macXcodeDir, "MyMacApp", "Info.plist"),
+    "<dict><key>LSMinimumSystemVersion</key><string>15.0</string></dict>\n",
+    "utf8"
+  );
+  const macXcodeAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", macXcodeDir], {
+    encoding: "utf8",
+  });
+  assert(
+    macXcodeAuto.status === 0 && JSON.parse(macXcodeAuto.stdout).platform === "desktop",
+    "root macOS Xcode project with LSMinimumSystemVersion routes to desktop-only"
+  );
+  const macXcodeDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", macXcodeDir], {
+    encoding: "utf8",
+  });
+  assert(
+    macXcodeDoctor.status === 0 && macXcodeDoctor.stdout.includes("Desktop") && !macXcodeDoctor.stdout.includes("Mobile"),
+    "doctor classifies root macOS Xcode project as Desktop (not Mobile)"
+  );
+
+  const rustDottedWsDir = path.join(tmp, "rust-dotted-ws");
+  fs.mkdirSync(path.join(rustDottedWsDir, "desktop-ui", "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(rustDottedWsDir, "Cargo.toml"),
+    '[workspace]\nmembers = ["desktop-ui"]\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(rustDottedWsDir, "desktop-ui", "Cargo.toml"),
+    '[package]\nname = "desktop-ui"\n[dependencies]\niced.workspace = true\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(rustDottedWsDir, "desktop-ui", "src", "main.rs"), "fn main() {}\n", "utf8");
+  const rustDottedAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", rustDottedWsDir], {
+    encoding: "utf8",
+  });
+  assert(
+    rustDottedAuto.status === 0 && JSON.parse(rustDottedAuto.stdout).platform === "desktop",
+    "Cargo dotted-key iced.workspace = true routes to desktop-only"
+  );
+  const rustDottedDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", rustDottedWsDir], {
+    encoding: "utf8",
+  });
+  assert(
+    rustDottedDoctor.status === 0 && rustDottedDoctor.stdout.includes("Rust") && rustDottedDoctor.stdout.includes("Desktop"),
+    "doctor resolves custom [workspace] members and dotted Cargo dependency syntax"
+  );
+
   run(["inventory", "--help"]);
 
   const findingsFile = path.join(tmp, "findings.json");
   fs.writeFileSync(findingsFile, JSON.stringify({ findings: [] }), "utf8");
+  const validateAll = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", findingsFile, "--platform", "all"],
+    { stdio: "pipe" }
+  );
+  assert(validateAll.status !== 0, "validate rejects --platform all instead of coercing to web");
   const missingRoot = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "validate", findingsFile, "--root"], {
     stdio: "pipe",
   });

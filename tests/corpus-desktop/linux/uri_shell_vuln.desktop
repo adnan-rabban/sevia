@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=VulnApp
+Exec=/usr/bin/myapp --no-sandbox -- %u
+Type=Application
+MimeType=x-scheme-handler/myapp;

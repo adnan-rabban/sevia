@@ -1,0 +1,467 @@
+{
+  "schema_version": 1,
+  "corpus_name": "sevia-desktop-corpus-v1",
+  "platform": "desktop",
+  "license": "MIT",
+  "provenance": "Balanced multi-stack desktop evaluation corpus (22 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 22 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
+  "cases": [
+    {
+      "id": "electron-node-integration-true",
+      "stack": "electron",
+      "file": "electron/node_integration_vuln.ts",
+      "line": 6,
+      "rule": "DSK-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "electron_node_integration",
+      "notes": "BrowserWindow enables nodeIntegration: true in webPreferences"
+    },
+    {
+      "id": "electron-fuse-run-as-node-true",
+      "stack": "electron",
+      "file": "electron/fuse_run_as_node_vuln.js",
+      "line": 5,
+      "rule": "DSK-13",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "electron_insecure_fuse",
+      "notes": "Electron Fuse config leaves FuseV1Options.RunAsNode enabled"
+    },
+    {
+      "id": "electron-cert-error-bypass",
+      "stack": "electron",
+      "file": "electron/cert_error_bypass_vuln.ts",
+      "line": 3,
+      "rule": "DSK-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "electron_cert_error_bypass",
+      "notes": "Unconditional certificate-error handler invokes callback(true)"
+    },
+    {
+      "id": "electron-ipc-missing-sender-frame",
+      "stack": "electron",
+      "file": "electron/ipc_sender_frame_vuln.ts",
+      "line": 4,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "desktop_ipc_or_preload",
+      "notes": "ipcMain.handle handler does not verify event.senderFrame === mainFrame or canonicalize path"
+    },
+    {
+      "id": "electron-safe-window-inline-comments",
+      "stack": "electron",
+      "file": "electron/AppSafe.ts",
+      "line": 6,
+      "rule": "DSK-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Hardened BrowserWindow webPreferences with trailing inline comments must produce 0 FP"
+    },
+    {
+      "id": "electron-safe-payment-sandbox-false",
+      "stack": "electron",
+      "file": "electron/PaymentSafe.ts",
+      "line": 3,
+      "rule": "DSK-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Non-Electron payment SDK config { sandbox: false } must produce 0 FP"
+    },
+    {
+      "id": "electron-safe-cert-error-reject",
+      "stack": "electron",
+      "file": "electron/AppSafe.ts",
+      "line": 19,
+      "rule": "DSK-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "certificate-error handler rejecting invalid TLS certs via callback(false)"
+    },
+    {
+      "id": "electron-safe-ipc-sender-frame",
+      "stack": "electron",
+      "file": "electron/AppSafe.ts",
+      "line": 24,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "ipcMain.handle validates !mainWindow.isDestroyed() and event.senderFrame === mainFrame"
+    },
+    {
+      "id": "electron-preload-event-leak-gap",
+      "stack": "electron",
+      "file": "electron/preload_event_leak_vuln.ts",
+      "line": 6,
+      "rule": "DSK-16",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "ipcRenderer.on forwards raw callback receiving IpcRendererEvent (leaks event.sender into renderer); requires AST/callback review"
+    },
+    {
+      "id": "electron-protocol-traversal-semantic",
+      "stack": "electron",
+      "file": "electron/protocol_traversal_vuln.ts",
+      "line": 5,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Custom protocol.handle() joins decoded URL pathname without fs.realpathSync containment check (Pass 2 dataflow)"
+    },
+    {
+      "id": "electron-safe-preload-strip-event",
+      "stack": "electron",
+      "file": "electron/AppSafe.ts",
+      "line": 36,
+      "rule": "DSK-16",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Preload wraps ipcRenderer.on listener to strip _event before invoking renderer callback"
+    },
+    {
+      "id": "electron-safe-protocol-realpath",
+      "stack": "electron",
+      "file": "electron/AppSafe.ts",
+      "line": 48,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Custom protocol.handle() canonicalizes root and target via realpathSync and enforces prefix containment"
+    },
+    {
+      "id": "tauri-csp-blob-script-src",
+      "stack": "tauri",
+      "file": "tauri/csp_blob_vuln/tauri.conf.json",
+      "line": 4,
+      "rule": "DSK-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tauri_csp_data_blob_script",
+      "notes": "Tauri CSP script-src includes blob:, defeating auto-nonce hardening (CVE-2026-95626)"
+    },
+    {
+      "id": "tauri-capability-shell-bash",
+      "stack": "tauri",
+      "file": "tauri/cap_shell_vuln/capabilities/main.json",
+      "line": 7,
+      "rule": "DSK-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tauri_capability_shell_interpreter",
+      "notes": "Tauri capability allows executing bash with arbitrary args (CVE-2026-17497)"
+    },
+    {
+      "id": "tauri-updater-allow-downgrades",
+      "stack": "tauri",
+      "file": "tauri/updater_downgrade_vuln.ts",
+      "line": 4,
+      "rule": "DSK-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tauri_updater_allow_downgrades",
+      "notes": "Frontend passes allowDowngrades: true to updater check() (CVE-2026-95624)"
+    },
+    {
+      "id": "tauri-command-path-join",
+      "stack": "tauri",
+      "file": "tauri/path_join_command_vuln.rs",
+      "line": 3,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "desktop_ipc_or_preload",
+      "notes": "#[tauri::command] joins untrusted relative path directly via Path::join (replaces base on absolute input)"
+    },
+    {
+      "id": "tauri-safe-config",
+      "stack": "tauri",
+      "file": "tauri/safe/tauri.conf.json",
+      "line": 4,
+      "rule": "DSK-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Strict Tauri CSP without data:/blob:, narrow assetProtocol scope, HTTPS updater"
+    },
+    {
+      "id": "tauri-safe-capability",
+      "stack": "tauri",
+      "file": "tauri/safe/capabilities/main.json",
+      "line": 6,
+      "rule": "DSK-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Tauri capability scoped to opener:allow-open-url https://** only"
+    },
+    {
+      "id": "tauri-safe-updater",
+      "stack": "tauri",
+      "file": "tauri/SafeUpdater.ts",
+      "line": 4,
+      "rule": "DSK-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Updater check disables allowDowngrades with inline comment decoy"
+    },
+    {
+      "id": "tauri-safe-command-canonical",
+      "stack": "tauri",
+      "file": "tauri/safe_command.rs",
+      "line": 3,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "#[tauri::command] rejects RootDir/Prefix/ParentDir and enforces canonicalize() prefix check"
+    },
+    {
+      "id": "rust-native-rkyv-high-unchecked",
+      "stack": "rust-native",
+      "file": "rust-native/rkyv_high_unchecked_vuln.rs",
+      "line": 6,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_desktop_rkyv_unchecked",
+      "notes": "Multi-segment rkyv 0.8 rkyv::api::high::from_bytes_unchecked on untrusted desktop bytes"
+    },
+    {
+      "id": "rust-native-bincode-ipc",
+      "stack": "rust-native",
+      "file": "rust-native/bincode_ipc_vuln.rs",
+      "line": 3,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_desktop_unbounded_bincode",
+      "notes": "Unbounded unmaintained bincode::deserialize() on IPC buffer"
+    },
+    {
+      "id": "rust-native-command-shell",
+      "stack": "rust-native",
+      "file": "rust-native/command_shell_vuln.rs",
+      "line": 4,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rust_desktop_command_shell",
+      "notes": "Spawns /bin/sh via Command::new(\"sh\") with untrusted argument"
+    },
+    {
+      "id": "rust-native-workspace-hook",
+      "stack": "rust-native",
+      "file": "rust-native/workspace_hook_vuln.rs",
+      "line": 4,
+      "rule": "DSK-08",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "desktop_os_sandbox_or_privilege",
+      "notes": "Auto-executes workspace-configured binary path without Workspace Trust (CVE-2025-68432 class)"
+    },
+    {
+      "id": "rust-native-safe-lifetime-rkyv",
+      "stack": "rust-native",
+      "file": "rust-native/app_safe.rs",
+      "line": 4,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Rust lifetime 'a with trailing comment mentioning bincode::deserialize and checked rkyv::access must produce 0 FP"
+    },
+    {
+      "id": "rust-native-safe-postcard",
+      "stack": "rust-native",
+      "file": "rust-native/app_safe.rs",
+      "line": 10,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Bounded postcard::from_bytes deserialization"
+    },
+    {
+      "id": "rust-native-safe-command-dashdash",
+      "stack": "rust-native",
+      "file": "rust-native/app_safe.rs",
+      "line": 14,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Direct binary invocation with -- flag delimiter and no shell"
+    },
+    {
+      "id": "rust-native-safe-workspace-trust",
+      "stack": "rust-native",
+      "file": "rust-native/app_safe.rs",
+      "line": 18,
+      "rule": "DSK-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Blocks workspace LSP execution when Workspace Trust is not granted"
+    },
+    {
+      "id": "rust-native-wry-startswith-gap",
+      "stack": "rust-native",
+      "file": "rust-native/wry_startswith_vuln.rs",
+      "line": 4,
+      "rule": "DSK-07",
+      "vulnerable": true,
+      "expected_tier": "known_regex_gap",
+      "notes": "Naive url.starts_with(\"http://app.localhost\") origin check is bypassed by app.localhost.evil or arbitrary ports"
+    },
+    {
+      "id": "rust-native-egui-state-secret-semantic",
+      "stack": "rust-native",
+      "file": "rust-native/egui_state_secret_vuln.rs",
+      "line": 5,
+      "rule": "DSK-03",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Auto-persisted egui/eframe serde struct stores api_token without #[serde(skip)] (semantic data classification)"
+    },
+    {
+      "id": "rust-native-safe-wry-url-parse",
+      "stack": "rust-native",
+      "file": "rust-native/app_safe.rs",
+      "line": 25,
+      "rule": "DSK-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Parses URL via url::Url::parse and checks exact scheme, host_str, and port().is_none()"
+    },
+    {
+      "id": "rust-native-safe-egui-serde-skip",
+      "stack": "rust-native",
+      "file": "rust-native/app_safe.rs",
+      "line": 34,
+      "rule": "DSK-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Marks api_token with #[serde(skip)] so secrets never persist into plaintext UI state"
+    },
+    {
+      "id": "win-dpapi-local-machine",
+      "stack": "windows-macos",
+      "file": "windows-macos/dpapi_local_machine_vuln.cs",
+      "line": 5,
+      "rule": "DSK-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "windows_dpapi_local_machine",
+      "notes": "Windows DPAPI uses machine-wide DataProtectionScope.LocalMachine for user secret"
+    },
+    {
+      "id": "macos-sparkle-http-feed",
+      "stack": "windows-macos",
+      "file": "windows-macos/macos_sparkle_http_vuln/Info.plist",
+      "line": 3,
+      "rule": "DSK-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "macos_sparkle_http_feed",
+      "notes": "macOS Info.plist configures plain-HTTP Sparkle SUFeedURL"
+    },
+    {
+      "id": "macos-xpc-pid-auth",
+      "stack": "windows-macos",
+      "file": "windows-macos/xpc_pid_auth_vuln.swift",
+      "line": 4,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "desktop_ipc_or_preload",
+      "notes": "NSXPCConnection authenticates peer via PID instead of setCodeSigningRequirement (Sparkle XPC LPE class)"
+    },
+    {
+      "id": "win-safe-dpapi-current-user",
+      "stack": "windows-macos",
+      "file": "windows-macos/VaultSafe.cs",
+      "line": 5,
+      "rule": "DSK-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Per-user DataProtectionScope.CurrentUser with inline comment decoy"
+    },
+    {
+      "id": "macos-safe-sparkle-https",
+      "stack": "windows-macos",
+      "file": "windows-macos/SafeApp/Info.plist",
+      "line": 3,
+      "rule": "DSK-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "HTTPS Sparkle SUFeedURL and NSAllowsArbitraryLoads = false"
+    },
+    {
+      "id": "macos-safe-xpc-codesign",
+      "stack": "windows-macos",
+      "file": "windows-macos/XpcSafe.swift",
+      "line": 6,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "XPC listener enforces kernel-backed setCodeSigningRequirement"
+    },
+    {
+      "id": "linux-flatpak-autostart-hole",
+      "stack": "linux",
+      "file": "linux/flatpak/com.example.Vuln.yml",
+      "line": 3,
+      "rule": "DSK-14",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "linux_flatpak_sandbox_hole",
+      "notes": "Flatpak manifest exposes writable --filesystem=xdg-config/autostart"
+    },
+    {
+      "id": "linux-polkit-allow-any-yes",
+      "stack": "linux",
+      "file": "linux/polkit_allow_any_vuln.policy",
+      "line": 4,
+      "rule": "DSK-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "linux_polkit_allow_any_yes",
+      "notes": "Polkit policy grants privileged action via <allow_any>yes</allow_any>"
+    },
+    {
+      "id": "linux-desktop-exec-no-sandbox",
+      "stack": "linux",
+      "file": "linux/uri_shell_vuln.desktop",
+      "line": 3,
+      "rule": "DSK-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "linux_desktop_exec_unsafe",
+      "notes": ".desktop URI launcher strips Chromium sandbox via --no-sandbox"
+    },
+    {
+      "id": "linux-safe-flatpak-wayland",
+      "stack": "linux",
+      "file": "linux/flatpak/com.example.Safe.yml",
+      "line": 3,
+      "rule": "DSK-14",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Minimal Wayland Flatpak manifest with inline comment decoy"
+    },
+    {
+      "id": "linux-safe-polkit-auth-admin",
+      "stack": "linux",
+      "file": "linux/polkit_safe.policy",
+      "line": 4,
+      "rule": "DSK-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Polkit policy restricts allow_any to auth_admin and allow_inactive to no"
+    },
+    {
+      "id": "linux-safe-desktop-exec-dashdash",
+      "stack": "linux",
+      "file": "linux/uri_safe.desktop",
+      "line": 3,
+      "rule": "DSK-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "FreeDesktop-compliant unquoted Exec=/usr/bin/myapp -- %u"
+    }
+  ]
+}

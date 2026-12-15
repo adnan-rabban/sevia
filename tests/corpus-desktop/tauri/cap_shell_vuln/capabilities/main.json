@@ -1,0 +1,10 @@
+{
+  "identifier": "unsafe-shell",
+  "windows": ["main"],
+  "permissions": [
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [{ "name": "run-bash", "cmd": "bash", "args": true }]
+    }
+  ]
+}
