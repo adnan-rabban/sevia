@@ -2,12 +2,19 @@ name: Check Security Baselines
 
 on:
   schedule:
-    - cron: "17 2 * * 1"
+    - cron: "23 2 * * 1"
   workflow_dispatch:
+    inputs:
+      radar_days:
+        description: "Lookback window in days for multi-platform advisory radar (1-180)"
+        required: false
+        default: "14"
+        type: string
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: check-baselines
@@ -29,29 +36,31 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check upstream Node.js and OSV.dev baselines
+      - name: Check upstream Node.js, Packagist, and OSV.dev baselines
         id: check
+        env:
+          BASELINE_REPORT_PATH: ${{ runner.temp }}/baselines-report.json
         run: node scripts/check-baselines.mjs
 
       - name: Validate updated skills and baselines
         if: steps.check.outputs.updated == 'true'
         run: python3 tests/validate_skills.py
 
-      - name: Open Pull Request for updated baselines
+      - name: Open or update rolling Pull Request for updated baselines
         if: steps.check.outputs.updated == 'true'
         env:
           GH_TOKEN: ${{ secrets.PR_USER_TOKEN || github.token }}
-          COMMIT_NAME: ${{ secrets.COMMIT_USER_NAME || 'sevia-maintainer' }}
-          COMMIT_EMAIL: ${{ secrets.COMMIT_USER_EMAIL || 'maintainer@users.noreply.github.com' }}
+          COMMIT_NAME: ${{ secrets.COMMIT_USER_NAME || 'github-actions[bot]' }}
+          COMMIT_EMAIL: ${{ secrets.COMMIT_USER_EMAIL || '41898282+github-actions[bot]@users.noreply.github.com' }}
           UPDATE_DATE: ${{ steps.check.outputs.date }}
         run: |
-          BRANCH="chore/baselines-${UPDATE_DATE}"
+          BRANCH="chore/security-baselines"
           git config user.name "$COMMIT_NAME"
           git config user.email "$COMMIT_EMAIL"
           git checkout -B "$BRANCH"
           git add skills/web-security/baselines.json
           git commit -m "chore(baselines): bump patched versions (${UPDATE_DATE})"
-          git fetch origin "$BRANCH" 2>/dev/null || true
+          git fetch origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null || true
           git push --force-with-lease origin "$BRANCH"
 
           EXISTING=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
@@ -62,5 +71,297 @@ jobs:
               --base main \
               --head "$BRANCH"
           else
-            gh pr edit "$EXISTING" --body-file .baseline-summary.md
+            gh pr edit "$EXISTING" \
+              --title "chore(baselines): update security baselines (${UPDATE_DATE})" \
+              --body-file .baseline-summary.md
+          fi
+
+      - name: Run multi-platform advisory radar (Web, Mobile, Desktop)
+        id: radar
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          INPUT_RADAR_DAYS: ${{ inputs.radar_days || '14' }}
+          RADAR_REPORT_PATH: ${{ runner.temp }}/radar-report.json
+        run: |
+          DAYS=$(node -e '
+            const raw = String(process.env.INPUT_RADAR_DAYS || "14").trim();
+            if (!/^\d+$/.test(raw)) {
+              console.error(`Invalid radar_days: ${raw} (expected integer 1-180)`);
+              process.exit(1);
+            }
+            const n = Number.parseInt(raw, 10);
+            if (!Number.isFinite(n) || n < 1 || n > 180) {
+              console.error(`Invalid radar_days: ${raw} (expected 1-180)`);
+              process.exit(1);
+            }
+            process.stdout.write(String(n));
+          ')
+          node scripts/check-advisories.mjs --platform all --days "$DAYS" --min-severity MEDIUM --json > "$RADAR_REPORT_PATH"
+
+      - name: Build Step Summary and Rolling Issue payload
+        id: summary
+        if: always()
+        env:
+          BASELINE_REPORT_PATH: ${{ runner.temp }}/baselines-report.json
+          RADAR_REPORT_PATH: ${{ runner.temp }}/radar-report.json
+          ISSUE_BODY_PATH: ${{ runner.temp }}/rolling-issue.md
+          RADAR_OUTCOME: ${{ steps.radar.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+
+            const readJsonSafe = (p) => {
+              try {
+                if (p && fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
+              } catch {}
+              return null;
+            };
+
+            const cleanText = (s, max = 160) =>
+              String(s || "")
+                .replace(/[\r\n\t]+/g, " ")
+                .replace(/[<>]/g, "")
+                .replace(/\|/g, "\\|")
+                .replace(/[`*~[\]]/g, "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, max);
+
+            const today = new Date().toISOString().slice(0, 10);
+            const runUrl = process.env.RUN_URL || "";
+            const eventName = process.env.EVENT_NAME || "manual";
+            const base = readJsonSafe(process.env.BASELINE_REPORT_PATH);
+            const radar = process.env.RADAR_OUTCOME === "success" ? readJsonSafe(process.env.RADAR_REPORT_PATH) : null;
+            const radarOk = Boolean(radar && radar.platforms);
+            const radarWarnings = radarOk && Array.isArray(radar.warnings) ? radar.warnings : [];
+            const radarHealthy = radarOk && radarWarnings.length === 0;
+
+            const staleWarnings = Array.isArray(base?.stale_warnings) ? base.stale_warnings : [];
+            const baseChanges = Array.isArray(base?.changes) ? base.changes : [];
+            const highLeads = [];
+            const otherUncovered = [];
+
+            if (radarOk) {
+              for (const [platform, data] of Object.entries(radar.platforms)) {
+                for (const a of data.advisories || []) {
+                  if (a.covered_in_skill) continue;
+                  const sev = String(a.severity || "UNKNOWN").toUpperCase();
+                  if ((sev === "CRITICAL" || sev === "HIGH") && a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG") {
+                    highLeads.push({ platform, ...a, severity: sev });
+                  } else {
+                    otherUncovered.push({ platform, ...a, severity: sev });
+                  }
+                }
+              }
+            }
+
+            const sevOrder = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, UNKNOWN: 0 };
+            highLeads.sort((a, b) => (sevOrder[b.severity] - sevOrder[a.severity]) || String(b.published || "").localeCompare(String(a.published || "")));
+
+            const summaryLines = [
+              `## sevia Security Baselines & Radar (${today})`,
+              "",
+              `- Trigger: \`${cleanText(eventName, 40)}\``,
+              `- Baselines status: ${base ? (base.updated ? `**Updated (${baseChanges.length} bumps)**` : `Up to date (last updated \`${cleanText(base.last_updated || "unknown", 20)}\`)`) : "**Unavailable**"}`,
+              `- Stale manual baselines (>30d): **${staleWarnings.length}**`,
+              `- Multi-platform radar: ${radarOk ? (radarHealthy ? `OK (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`, sources: \`${(radar.sources || []).join("+")}\`)` : `**Partial / degraded (${radarWarnings.length} feed warning(s))** (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`)`) : "**Degraded / failed**"}`,
+              "",
+            ];
+
+            if (Array.isArray(base?.fetch_warnings) && base.fetch_warnings.length > 0) {
+              summaryLines.push("### Baselines Upstream Warnings", "");
+              for (const w of base.fetch_warnings.slice(0, 10)) {
+                summaryLines.push(`- ${cleanText(w, 180)}`);
+              }
+              summaryLines.push("");
+            }
+
+            if (baseChanges.length > 0) {
+              summaryLines.push("### Baseline Version Bumps", "", ...baseChanges, "");
+            }
+
+            if (staleWarnings.length > 0) {
+              summaryLines.push("### Stale Manual Baselines", "");
+              for (const w of staleWarnings) {
+                summaryLines.push(`- \`${cleanText(w.target, 60)}\`: ${cleanText(w.message, 200)}`);
+              }
+              summaryLines.push("");
+            }
+
+            if (radarOk) {
+              summaryLines.push(
+                "### Multi-Platform Advisory Radar",
+                "",
+                "| Platform | Watched (pkgs/repos/nvd) | Advisories | Covered | Uncovered | HIGH/CRIT Leads |",
+                "|---|---:|---:|---:|---:|---:|"
+              );
+              for (const [platform, data] of Object.entries(radar.platforms)) {
+                const platHighLeads = highLeads.filter((x) => x.platform === platform).length;
+                summaryLines.push(
+                  `| \`${platform}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | ${data.covered_count} | ${data.uncovered_count} | **${platHighLeads}** |`
+                );
+              }
+              summaryLines.push("");
+
+              if (highLeads.length > 0) {
+                summaryLines.push("### Uncovered HIGH/CRITICAL Pattern & Config Leads", "");
+                summaryLines.push("| Severity | Platform | Published | ID | Package | Source | Summary |");
+                summaryLines.push("|---|---|---|---|---|---|---|");
+                for (const item of highLeads.slice(0, 40)) {
+                  summaryLines.push(
+                    `| **${item.severity}** | \`${item.platform}\` | ${cleanText(item.published, 16)} | \`${cleanText(item.id, 40)}\` | \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\` | \`${cleanText(item.source, 20)}\` | ${cleanText(item.summary, 120)} |`
+                  );
+                }
+                if (highLeads.length > 40) {
+                  summaryLines.push("", `_...and ${highLeads.length - 40} more leads (see full JSON output)._`);
+                }
+                summaryLines.push("");
+              }
+
+              if (otherUncovered.length > 0) {
+                summaryLines.push(`<details><summary>Other uncovered advisories (BUMP-only or MEDIUM): ${otherUncovered.length}</summary>`, "");
+                for (const item of otherUncovered.slice(0, 40)) {
+                  summaryLines.push(
+                    `- [${item.severity}] \`${item.platform}\` ${cleanText(item.published, 16)} \`${cleanText(item.id, 40)}\` (\`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`) — ${cleanText(item.summary, 120)}`
+                  );
+                }
+                summaryLines.push("", "</details>", "");
+              }
+
+              if (Array.isArray(radar.warnings) && radar.warnings.length > 0) {
+                summaryLines.push("### Radar Feed Warnings", "");
+                for (const w of radar.warnings.slice(0, 10)) {
+                  summaryLines.push(`- ${cleanText(w, 180)}`);
+                }
+                summaryLines.push("");
+              }
+            }
+
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLines.join("\n")}\n`, "utf8");
+            }
+
+            const hasIssueItems = highLeads.length > 0 || staleWarnings.length > 0;
+            const issueLines = [
+              "<!-- sevia-security-radar-rolling-issue -->",
+              `> Automated rolling tracker updated in-place by [Check Security Baselines](${runUrl}) on **${today}**.`,
+              "> Covers uncovered `HIGH`/`CRITICAL` pattern or config leads across Web, Mobile, and Desktop plus manual baselines older than 30 days.",
+              "",
+            ];
+
+            if (hasIssueItems) {
+              if (highLeads.length > 0) {
+                issueLines.push(`### Uncovered HIGH/CRITICAL Pattern & Config Leads (${highLeads.length})`, "");
+                for (const item of highLeads.slice(0, 40)) {
+                  const fix = Array.isArray(item.fixed_versions) && item.fixed_versions.length > 0
+                    ? ` (fix: \`${cleanText(item.fixed_versions.slice(0, 2).join(", "), 40)}\`)`
+                    : "";
+                  issueLines.push(
+                    `- [ ] **${item.severity}** \`${item.platform}\` \`${cleanText(item.id, 40)}\` (${cleanText(item.published, 16)}) — \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`${fix} [\`${cleanText(item.source, 20)}\`]: ${cleanText(item.summary, 140)}`
+                  );
+                }
+                if (highLeads.length > 40) {
+                  issueLines.push(`- _...and ${highLeads.length - 40} additional leads; see workflow summary._`);
+                }
+                issueLines.push("");
+              }
+
+              if (staleWarnings.length > 0) {
+                issueLines.push(`### Stale Manual Baselines (${staleWarnings.length})`, "");
+                for (const w of staleWarnings) {
+                  issueLines.push(`- [ ] \`${cleanText(w.target, 60)}\`: ${cleanText(w.message, 200)}`);
+                }
+                issueLines.push("");
+              }
+
+              issueLines.push(
+                "### Triage Guide",
+                "- **Version bump only:** handle via live lockfile audits or `skills/web-security/baselines.json` (do not bloat `.md` files).",
+                "- **Recurring attack class / opt-in fix / API footgun:** add concise Tell/Why/Fix in the relevant `resources/*.md` (and `*-guard.cjs` only if unambiguous single-line sink).",
+                `- Latest workflow run: ${runUrl}`,
+                ""
+              );
+            } else {
+              issueLines.push(
+                `All clear as of **${today}**: no uncovered \`HIGH\`/\`CRITICAL\` pattern/config leads across Web, Mobile, or Desktop and no stale manual baselines.`,
+                "",
+                `Latest workflow run: ${runUrl}`,
+                ""
+              );
+            }
+
+            fs.writeFileSync(process.env.ISSUE_BODY_PATH, `${issueLines.join("\n")}\n`, "utf8");
+
+            if (process.env.GITHUB_OUTPUT) {
+              fs.appendFileSync(
+                process.env.GITHUB_OUTPUT,
+                `has_issue_items=${hasIssueItems ? "true" : "false"}\nradar_ok=${radarOk ? "true" : "false"}\nradar_healthy=${radarHealthy ? "true" : "false"}\n`,
+                "utf8"
+              );
+            }
+          '
+
+      - name: Sync single rolling Security Radar issue
+        if: always() && steps.summary.outcome == 'success' && steps.summary.outputs.radar_ok == 'true'
+        env:
+          PR_TOKEN: ${{ secrets.PR_USER_TOKEN }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          HAS_ITEMS: ${{ steps.summary.outputs.has_issue_items }}
+          RADAR_HEALTHY: ${{ steps.summary.outputs.radar_healthy }}
+          ISSUE_BODY_FILE: ${{ runner.temp }}/rolling-issue.md
+        run: |
+          LABEL="security-radar"
+          ISSUE_TITLE="Security Radar: Uncovered High/Critical Leads & Stale Baselines"
+
+          run_gh() {
+            local errfile
+            errfile=$(mktemp)
+            if [ -n "$PR_TOKEN" ]; then
+              if GH_TOKEN="$PR_TOKEN" gh "$@" 2>"$errfile"; then
+                rm -f "$errfile"
+                return 0
+              fi
+              if grep -qiE '403|Resource not accessible|Must have admin|not permitted' "$errfile"; then
+                rm -f "$errfile"
+                echo "::warning title=PR_USER_TOKEN lacks Issues permission::Falling back to GITHUB_TOKEN for rolling issue sync. Grant 'Issues: Read and write' on PR_USER_TOKEN to author radar issues as your bot account." >&2
+                GH_TOKEN="$FALLBACK_TOKEN" gh "$@"
+                return $?
+              fi
+              cat "$errfile" >&2
+              rm -f "$errfile"
+              return 1
+            fi
+            rm -f "$errfile"
+            GH_TOKEN="$FALLBACK_TOKEN" gh "$@"
+          }
+
+          EXISTING=$(run_gh issue list --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
+
+          if [ "$HAS_ITEMS" = "true" ]; then
+            run_gh label create "$LABEL" \
+              --color "D93F0B" \
+              --description "Automated weekly Web/Mobile/Desktop security radar leads" >/dev/null 2>&1 || true
+            if [ -z "$EXISTING" ]; then
+              run_gh issue create \
+                --title "$ISSUE_TITLE" \
+                --label "$LABEL" \
+                --body-file "$ISSUE_BODY_FILE"
+            elif [ "$RADAR_HEALTHY" = "true" ]; then
+              run_gh issue edit "$EXISTING" \
+                --title "$ISSUE_TITLE" \
+                --body-file "$ISSUE_BODY_FILE"
+            else
+              echo "::warning title=Partial radar feed warning::Skipping in-place overwrite of open issue #${EXISTING} to avoid dropping leads from degraded upstream feeds."
+            fi
+          elif [ "$RADAR_HEALTHY" = "true" ] && [ -n "$EXISTING" ]; then
+            run_gh issue edit "$EXISTING" \
+              --title "$ISSUE_TITLE" \
+              --body-file "$ISSUE_BODY_FILE"
+            run_gh issue close "$EXISTING" --reason completed
+          else
+            echo "No actionable radar leads or radar degraded; leaving Issues tab untouched."
           fi

@@ -143,7 +143,10 @@ export const WATCHLIST = {
     // Electron & Tauri JS plugins
     { ecosystem: "npm", name: "electron", role: "core" },
     { ecosystem: "npm", name: "@electron/fuses", role: "plugin" },
+    { ecosystem: "npm", name: "@electron/asar", role: "plugin" },
     { ecosystem: "npm", name: "electron-builder", role: "plugin" },
+    { ecosystem: "npm", name: "app-builder-lib", role: "plugin" },
+    { ecosystem: "npm", name: "builder-util-runtime", role: "plugin" },
     { ecosystem: "npm", name: "electron-updater", role: "plugin" },
     { ecosystem: "npm", name: "@tauri-apps/api", role: "core" },
     { ecosystem: "npm", name: "@tauri-apps/plugin-http", role: "plugin" },
@@ -152,7 +155,7 @@ export const WATCHLIST = {
     { ecosystem: "npm", name: "@tauri-apps/plugin-shell", role: "plugin" },
     { ecosystem: "npm", name: "@tauri-apps/plugin-opener", role: "plugin" },
     { ecosystem: "npm", name: "@tauri-apps/plugin-fs", role: "plugin" },
-    // Tauri v2 & Rust Native Desktop GUI crates
+    // Tauri v2, Rust Native Desktop GUI & Wails crates/modules
     { ecosystem: "crates.io", name: "tauri", role: "core" },
     { ecosystem: "crates.io", name: "tauri-plugin-http", role: "plugin" },
     { ecosystem: "crates.io", name: "tauri-plugin-dialog", role: "plugin" },
@@ -160,6 +163,7 @@ export const WATCHLIST = {
     { ecosystem: "crates.io", name: "tauri-plugin-shell", role: "plugin" },
     { ecosystem: "crates.io", name: "tauri-plugin-opener", role: "plugin" },
     { ecosystem: "crates.io", name: "tauri-plugin-fs", role: "plugin" },
+    { ecosystem: "crates.io", name: "tauri-plugin-deep-link", role: "plugin" },
     { ecosystem: "crates.io", name: "wry", role: "plugin" },
     { ecosystem: "crates.io", name: "tao", role: "plugin" },
     { ecosystem: "crates.io", name: "egui", role: "core" },
@@ -167,6 +171,11 @@ export const WATCHLIST = {
     { ecosystem: "crates.io", name: "iced", role: "core" },
     { ecosystem: "crates.io", name: "slint", role: "core" },
     { ecosystem: "crates.io", name: "gtk4", role: "core" },
+    { ecosystem: "crates.io", name: "keyring", role: "plugin" },
+    { ecosystem: "crates.io", name: "webbrowser", role: "plugin" },
+    { ecosystem: "crates.io", name: "self_update", role: "plugin" },
+    { ecosystem: "crates.io", name: "wasmtime", role: "plugin" },
+    { ecosystem: "Go", name: "github.com/wailsapp/wails/v2", role: "core" },
   ],
 };
 
@@ -199,6 +208,11 @@ export const REPO_WATCHLIST = {
     "electron-userland/electron-builder",
     "tauri-apps/tauri",
     "tauri-apps/plugins-workspace",
+    "flatpak/flatpak",
+    "flatpak/xdg-desktop-portal",
+    "sparkle-project/Sparkle",
+    "velopack/velopack",
+    "wailsapp/wails",
   ],
 };
 
@@ -213,10 +227,10 @@ export const NVD_WATCHLIST = {
     { keyword: "react-native-webview", pkg: "react-native-webview", ecosystem: "npm" },
     { keyword: "react-native-pure-jwt", pkg: "react-native-pure-jwt", ecosystem: "npm" },
     { keyword: "file_picker", pkg: "file_picker", ecosystem: "Pub" },
-    { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|fs)\s+plugin)\b/i },
+    { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|opener|fs|deep-link|sql|store|stronghold)\s+plugin)\b/i },
   ],
   desktop: [
-    { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|fs)\s+plugin)\b/i },
+    { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|opener|fs|deep-link|sql|store|stronghold)\s+plugin)\b/i },
     { keyword: "electron-updater", pkg: "electron-updater", ecosystem: "npm" },
   ],
 };
@@ -530,7 +544,7 @@ async function queryGithubRepoAdvisories(repos, cutoffMs) {
   for (const repo of repos) {
     try {
       const data = await fetchJson(
-        `https://api.github.com/repos/${repo}/security-advisories?per_page=25`,
+        `https://api.github.com/repos/${repo}/security-advisories?per_page=100`,
         { headers }
       );
       if (!Array.isArray(data)) continue;
@@ -600,10 +614,23 @@ function buildNvdDateSlices(cutoffMs, nowMs) {
   return slices;
 }
 
+function nvdProbeKey(probe) {
+  return `${probe.keyword}::${probe.pkg}::${probe.matchRe ? probe.matchRe.source : ""}`;
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function skillMentionsToken(skillText, token) {
+  if (!token) return false;
+  return new RegExp(`(?<![A-Za-z0-9-])${escapeRegex(token)}(?![A-Za-z0-9-])`, "i").test(skillText);
+}
+
 async function queryNvdProbes(probes, cutoffMs) {
-  const byKeyword = new Map();
+  const byKey = new Map();
   const warnings = [];
-  if (probes.length === 0) return { byKeyword, warnings };
+  if (probes.length === 0) return { byKey, warnings };
 
   const headers = { "User-Agent": "sevia-advisory-radar/1.0" };
   if (process.env.NVD_API_KEY) headers.apiKey = process.env.NVD_API_KEY;
@@ -620,7 +647,7 @@ async function queryNvdProbes(probes, cutoffMs) {
       reqCount++;
       const url =
         `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=${encodeURIComponent(probe.keyword)}` +
-        `&pubStartDate=${encodeURIComponent(slice.start)}&pubEndDate=${encodeURIComponent(slice.end)}&resultsPerPage=20`;
+        `&pubStartDate=${encodeURIComponent(slice.start)}&pubEndDate=${encodeURIComponent(slice.end)}&resultsPerPage=100`;
       try {
         let data;
         try {
@@ -661,9 +688,9 @@ async function queryNvdProbes(probes, cutoffMs) {
         warnings.push(`nvd(${probe.keyword}): ${err.message}`);
       }
     }
-    byKeyword.set(probe.keyword, collected);
+    byKey.set(nvdProbeKey(probe), collected);
   }
-  return { byKeyword, warnings };
+  return { byKey, warnings };
 }
 
 async function runRadar(opts) {
@@ -688,7 +715,8 @@ async function runRadar(opts) {
     }
     for (const repo of REPO_WATCHLIST[platform] || []) uniqueRepos.add(repo);
     for (const probe of NVD_WATCHLIST[platform] || []) {
-      if (!uniqueNvdMap.has(probe.keyword)) uniqueNvdMap.set(probe.keyword, probe);
+      const pKey = nvdProbeKey(probe);
+      if (!uniqueNvdMap.has(pKey)) uniqueNvdMap.set(pKey, probe);
     }
   }
   const uniquePackages = [...uniquePkgMap.values()];
@@ -721,7 +749,7 @@ async function runRadar(opts) {
       ? Promise.resolve({ byRepo: new Map(), warnings: [] })
       : queryGithubRepoAdvisories([...uniqueRepos], cutoffMs),
     opts.noNvd
-      ? Promise.resolve({ byKeyword: new Map(), warnings: [] })
+      ? Promise.resolve({ byKey: new Map(), warnings: [] })
       : queryNvdProbes([...uniqueNvdMap.values()], cutoffMs),
   ]);
   warnings.push(...ghRepoRes.warnings, ...nvdRes.warnings);
@@ -744,7 +772,7 @@ async function runRadar(opts) {
       if (dedupeTokens.some((tok) => seenIds.has(tok.toUpperCase()))) return;
       for (const tok of dedupeTokens) seenIds.add(tok.toUpperCase());
 
-      const covered = dedupeTokens.some((tok) => skillText.includes(tok));
+      const covered = dedupeTokens.some((tok) => skillMentionsToken(skillText, tok));
       if (opts.uncoveredOnly && covered) return;
 
       items.push({
@@ -819,7 +847,7 @@ async function runRadar(opts) {
     }
 
     for (const probe of NVD_WATCHLIST[platform] || []) {
-      for (const adv of nvdRes.byKeyword.get(probe.keyword) || []) {
+      for (const adv of nvdRes.byKey.get(nvdProbeKey(probe)) || []) {
         tryAdd(adv);
       }
     }

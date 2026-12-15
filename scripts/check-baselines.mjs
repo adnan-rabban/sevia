@@ -11,7 +11,18 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASELINES_PATH = path.resolve(__dirname, "..", "skills", "web-security", "baselines.json");
 const SUMMARY_PATH = process.env.BASELINE_SUMMARY_PATH || path.resolve(__dirname, "..", ".baseline-summary.md");
+const REPORT_PATH = process.env.BASELINE_REPORT_PATH || "";
 const DRY_RUN = process.argv.includes("--dry-run");
+const IS_GH_ACTIONS = process.env.GITHUB_ACTIONS === "true";
+
+function emitWarning(message, title = "Security Baselines Warning", bucket = null) {
+  console.warn(`Warning: ${message}`);
+  if (IS_GH_ACTIONS) {
+    const clean = String(message).replace(/\r?\n/g, " ");
+    console.log(`::warning title=${title}::${clean}`);
+  }
+  if (Array.isArray(bucket)) bucket.push(message);
+}
 
 function parseSemver(v) {
   const m = String(v || "").trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)$/);
@@ -110,7 +121,7 @@ async function checkOsvPackage(pkgName, currentVersion, majorPin, ecosystem = "n
   return null;
 }
 
-async function checkNpmPackages(baselines, changes) {
+async function checkNpmPackages(baselines, changes, fetchWarnings) {
   // Track true npm packages here; self-hosted Supabase server components
   // (supabase_auth_gotrue, supabase_realtime) use separate server release
   // version spaces and are tracked via manual_review_metadata.
@@ -135,12 +146,12 @@ async function checkNpmPackages(baselines, changes) {
         changes.push(`- \`${item.pkg}\` (\`${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
       }
     } catch (err) {
-      console.warn(`Warning: skipped OSV check for ${item.pkg}: ${err.message}`);
+      emitWarning(`skipped OSV check for ${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
     }
   }
 }
 
-async function checkRustCrates(baselines, changes) {
+async function checkRustCrates(baselines, changes, fetchWarnings) {
   const tracked = [
     { key: "actix_web", pkg: "actix-web", majorPin: 4, minorPin: null },
     { key: "actix_http", pkg: "actix-http", majorPin: 3, minorPin: null },
@@ -172,12 +183,12 @@ async function checkRustCrates(baselines, changes) {
         changes.push(`- \`${item.pkg}\` (\`rust.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
       }
     } catch (err) {
-      console.warn(`Warning: skipped OSV check for crates.io/${item.pkg}: ${err.message}`);
+      emitWarning(`skipped OSV check for crates.io/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
     }
   }
 }
 
-async function checkMavenPackages(baselines, changes) {
+async function checkMavenPackages(baselines, changes, fetchWarnings) {
   const tracked = [
     { key: "spring_boot_4", pkg: "org.springframework.boot:spring-boot", majorPin: 4, minorPin: 0 },
     { key: "spring_boot_3_5", pkg: "org.springframework.boot:spring-boot", majorPin: 3, minorPin: 5 },
@@ -204,12 +215,12 @@ async function checkMavenPackages(baselines, changes) {
         changes.push(`- \`${item.pkg}\` (\`java.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
       }
     } catch (err) {
-      console.warn(`Warning: skipped OSV check for Maven/${item.pkg}: ${err.message}`);
+      emitWarning(`skipped OSV check for Maven/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
     }
   }
 }
 
-async function checkPypiPackages(baselines, changes) {
+async function checkPypiPackages(baselines, changes, fetchWarnings) {
   const tracked = [
     { key: "django_6_1", pkg: "Django", majorPin: 6, minorPin: 1 },
     { key: "django_5_2_lts", pkg: "Django", majorPin: 5, minorPin: 2 },
@@ -236,12 +247,12 @@ async function checkPypiPackages(baselines, changes) {
         changes.push(`- \`${item.pkg}\` (\`python.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
       }
     } catch (err) {
-      console.warn(`Warning: skipped OSV check for PyPI/${item.pkg}: ${err.message}`);
+      emitWarning(`skipped OSV check for PyPI/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
     }
   }
 }
 
-async function checkGoModules(baselines, changes) {
+async function checkGoModules(baselines, changes, fetchWarnings) {
   const stdlibLines = [
     { key: "1_27_min", majorPin: 1, minorPin: 27 },
     { key: "1_26_min", majorPin: 1, minorPin: 26 },
@@ -259,7 +270,7 @@ async function checkGoModules(baselines, changes) {
           changes.push(`- \`go/stdlib\` (\`go.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
         }
       } catch (err) {
-        console.warn(`Warning: skipped OSV check for Go/stdlib (${item.key}): ${err.message}`);
+        emitWarning(`skipped OSV check for Go/stdlib (${item.key}): ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
       }
     }
   }
@@ -289,7 +300,7 @@ async function checkGoModules(baselines, changes) {
         changes.push(`- \`${item.pkg}\` (\`go.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
       }
     } catch (err) {
-      console.warn(`Warning: skipped OSV check for Go/${item.pkg}: ${err.message}`);
+      emitWarning(`skipped OSV check for Go/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
     }
   }
 }
@@ -339,7 +350,7 @@ function evalPackagistAdvisories(advisories, currentVersion, majorPin, minorPin)
     : null;
 }
 
-async function checkPackagistPackages(baselines, changes) {
+async function checkPackagistPackages(baselines, changes, fetchWarnings) {
   const tracked = [
     { key: "laravel_13", pkg: "laravel/framework", majorPin: 13, minorPin: null },
     { key: "laravel_12", pkg: "laravel/framework", majorPin: 12, minorPin: null },
@@ -371,7 +382,7 @@ async function checkPackagistPackages(baselines, changes) {
       packagistMap = data.advisories;
     }
   } catch (err) {
-    console.warn(`Warning: skipped Packagist security-advisories check: ${err.message}`);
+    emitWarning(`skipped Packagist security-advisories check: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
   }
 
   for (const item of tracked) {
@@ -393,7 +404,7 @@ async function checkPackagistPackages(baselines, changes) {
         ids.push(...osvRes.ids);
       }
     } catch (err) {
-      console.warn(`Warning: skipped OSV check for Packagist/${item.pkg}: ${err.message}`);
+      emitWarning(`skipped OSV check for Packagist/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
     }
 
     if (cmpSemver(bestFix, current) > 0) {
@@ -409,17 +420,25 @@ function checkManualReviewStaleness(baselines) {
   const nowMs = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
   const maxAgeDays = 30;
+  const staleWarnings = [];
 
   const staleAfterDays = baselines?.freshness_policy?.stale_after_days ?? 45;
   const lastUpdated = typeof baselines?.last_updated === "string" ? Date.parse(baselines.last_updated) : NaN;
   if (Number.isNaN(lastUpdated)) {
-    console.warn("Warning: baselines.json is missing a valid last_updated date.");
+    const msg = "baselines.json is missing a valid last_updated date.";
+    emitWarning(msg, "Stale Security Baseline");
+    staleWarnings.push({ target: "baselines.json", last_reviewed: null, age_days: null, message: msg });
   } else {
     const fileAgeDays = Math.floor((nowMs - lastUpdated) / dayMs);
     if (fileAgeDays > staleAfterDays) {
-      console.warn(
-        `Warning: baselines.json last_updated is ${fileAgeDays} days old (${baselines.last_updated}, policy stale_after_days=${staleAfterDays}); review upstream runtimes and advisories.`
-      );
+      const msg = `baselines.json last_updated is ${fileAgeDays} days old (${baselines.last_updated}, policy stale_after_days=${staleAfterDays}); review upstream runtimes and advisories.`;
+      emitWarning(msg, "Stale Security Baseline");
+      staleWarnings.push({
+        target: "baselines.json",
+        last_reviewed: baselines.last_updated,
+        age_days: fileAgeDays,
+        message: msg,
+      });
     }
   }
 
@@ -427,49 +446,82 @@ function checkManualReviewStaleness(baselines) {
     const meta = eco?.manual_review_metadata;
     if (!meta || typeof meta !== "object") continue;
     for (const [key, entry] of Object.entries(meta)) {
+      const target = `${ecoName}.${key}`;
       const reviewed = entry && typeof entry.last_reviewed === "string" ? Date.parse(entry.last_reviewed) : NaN;
       if (Number.isNaN(reviewed)) {
-        console.warn(`Warning: ecosystems.${ecoName}.manual_review_metadata.${key} is missing a valid last_reviewed date.`);
+        const msg = `ecosystems.${ecoName}.manual_review_metadata.${key} is missing a valid last_reviewed date.`;
+        emitWarning(msg, "Stale Manual Baseline");
+        staleWarnings.push({ target, last_reviewed: null, age_days: null, message: msg });
         continue;
       }
       const ageDays = Math.floor((nowMs - reviewed) / dayMs);
       if (ageDays > maxAgeDays) {
-        console.warn(
-          `Warning: manual baseline "${ecoName}.${key}" was last reviewed ${ageDays} days ago (${entry.last_reviewed}); verify upstream releases.`
-        );
+        const msg = `manual baseline "${target}" was last reviewed ${ageDays} days ago (${entry.last_reviewed}); verify upstream releases.`;
+        emitWarning(msg, "Stale Manual Baseline");
+        staleWarnings.push({
+          target,
+          last_reviewed: entry.last_reviewed,
+          age_days: ageDays,
+          message: msg,
+        });
       }
     }
   }
+
+  return staleWarnings;
+}
+
+function writeReport(payload) {
+  if (!REPORT_PATH) return;
+  fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
+  fs.writeFileSync(REPORT_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+}
+
+function writeGithubOutput(entries) {
+  if (!process.env.GITHUB_OUTPUT) return;
+  const lines = Object.entries(entries).map(([k, v]) => `${k}=${v}`);
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`, "utf8");
 }
 
 async function main() {
   const baselines = JSON.parse(fs.readFileSync(BASELINES_PATH, "utf8"));
   const changes = [];
+  const fetchWarnings = [];
+  const today = new Date().toISOString().slice(0, 10);
 
-  checkManualReviewStaleness(baselines);
+  const staleWarnings = checkManualReviewStaleness(baselines);
 
   try {
     await checkNodeReleases(baselines, changes);
   } catch (err) {
-    console.warn(`Warning: skipped Node.js index check: ${err.message}`);
+    emitWarning(`skipped Node.js index check: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
   }
 
-  await checkNpmPackages(baselines, changes);
-  await checkRustCrates(baselines, changes);
-  await checkMavenPackages(baselines, changes);
-  await checkPypiPackages(baselines, changes);
-  await checkGoModules(baselines, changes);
-  await checkPackagistPackages(baselines, changes);
+  await checkNpmPackages(baselines, changes, fetchWarnings);
+  await checkRustCrates(baselines, changes, fetchWarnings);
+  await checkMavenPackages(baselines, changes, fetchWarnings);
+  await checkPypiPackages(baselines, changes, fetchWarnings);
+  await checkGoModules(baselines, changes, fetchWarnings);
+  await checkPackagistPackages(baselines, changes, fetchWarnings);
 
   if (changes.length === 0) {
     console.log("All security baselines are up to date.");
-    if (process.env.GITHUB_OUTPUT) {
-      fs.appendFileSync(process.env.GITHUB_OUTPUT, "updated=false\n", "utf8");
-    }
+    writeReport({
+      checked_at: new Date().toISOString(),
+      last_updated: baselines.last_updated || null,
+      updated: false,
+      changes: [],
+      stale_warnings: staleWarnings,
+      fetch_warnings: fetchWarnings,
+    });
+    writeGithubOutput({
+      updated: "false",
+      date: today,
+      stale_count: String(staleWarnings.length),
+    });
     return;
   }
 
-  const today = new Date().toISOString().slice(0, 10);
   baselines.last_updated = today;
 
   const summary = [
@@ -485,11 +537,21 @@ async function main() {
     fs.writeFileSync(SUMMARY_PATH, `${summary}\n`, "utf8");
   }
 
+  writeReport({
+    checked_at: new Date().toISOString(),
+    last_updated: baselines.last_updated,
+    updated: true,
+    changes,
+    stale_warnings: staleWarnings,
+    fetch_warnings: fetchWarnings,
+  });
+
   console.log(summary);
-  if (process.env.GITHUB_OUTPUT) {
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, "updated=true\n", "utf8");
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `date=${today}\n`, "utf8");
-  }
+  writeGithubOutput({
+    updated: "true",
+    date: today,
+    stale_count: String(staleWarnings.length),
+  });
 }
 
 main().catch((err) => {
