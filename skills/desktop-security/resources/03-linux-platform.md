@@ -4,17 +4,25 @@
 
 **Activation Condition:** Load this module **only** when the desktop project targets Linux (`flatpak/*.json`/`*.yml`, `snapcraft.yaml`, `.desktop`, AppImage/Debian/RPM packaging, Polkit `.policy`, GTK/Qt/Wayland, or a Linux-scoped request). Pair with `resources/stacks/electron.md` or `resources/stacks/tauri.md` when using those frameworks—this file covers Linux OS controls with zero framework duplication.
 
-## Target OS Baseline
+## Target OS Baseline & Standards Cross-Walk
 
-Target **Wayland + `xdg-desktop-portal`** first (using `fallback-x11` only when required), strict package confinement (**Flatpak** or **strict Snap**), explicit Secret Service (`libsecret` / KWallet) availability checks, and kernel-enforced peer/process boundaries (`SO_PEERCRED`, Polkit `system-bus-name`, `PR_SET_DUMPABLE`).
+Target **Wayland + `xdg-desktop-portal`** first (using `fallback-x11` only when required), strict package confinement (**Flatpak** or **strict Snap**), per-app portal secret storage (**`org.freedesktop.portal.Secret`** in Flatpak, or Secret Service `libsecret` / KWallet natively), and kernel-enforced peer/process boundaries (`SO_PEERCRED`, Polkit `system-bus-name`, `PR_SET_DUMPABLE`).
+
+| OWASP Desktop (`DA1`–`DA10`) | Key `CWE` / `NIST SSDF` Anchors | Linux `DSK-*` Controls |
+| :--- | :--- | :--- |
+| **`DA1`** Injections / **`DA2`** Broken Auth | `CWE-78`, `CWE-88`, `CWE-367` (`PW.5`) | `DSK-02`, `DSK-05`, `DSK-06` (`.desktop -- %u`, `SO_PEERCRED`, Polkit `system-bus-name`) |
+| **`DA3`** Sensitive Data / **`DA4`** Crypto | `CWE-312`, `CWE-214`, `CWE-347` (`PS.2`) | `DSK-03`, `DSK-04`, `DSK-10`, `DSK-11` (`org.freedesktop.portal.Secret`, `PR_SET_DUMPABLE`, GPG/Ed25519) |
+| **`DA5`** Authorization / **`DA6`** Misconfig | `CWE-269`, `CWE-59`, `CWE-732` (`PW.9`) | `DSK-08`, `DSK-14` (Flatpak/Snap strict confinement, Polkit no `<allow_any>yes</allow_any>`) |
+| **`DA7`** Insecure Comm / **`DA8`** Code Quality | `CWE-295`, `CWE-426`, `CWE-427` | `DSK-06`, `DSK-07`, `DSK-09` (`$XDG_RUNTIME_DIR` `0700`, no empty `LD_LIBRARY_PATH`/writable `RPATH`) |
+| **`DA9`** Vulnerable Components / **`DA10`** Logging | `CWE-1104`, `CWE-532`, `CWE-778` (`RV.1`) | `DSK-11`, `DSK-12` (patched `flatpak`/`xdg-desktop-portal`/`app-builder-lib`, redacted logs) |
 
 ## Patterns
 
-### Flatpak Sandbox Escapes, X11 Sniffing & Snap Confinement (`DSK-07`, `DSK-14`)
+### Flatpak Sandbox Escapes, Portal CVEs, X11 Sniffing & Snap Confinement (`DSK-07`, `DSK-12`, `DSK-14`)
 
-- **Tell:** Shipping Flatpak `finish-args` containing `--filesystem=host`, `--filesystem=home`, `--filesystem=xdg-config` / `xdg-config/autostart`, `--socket=session-bus`, `--socket=system-bus`, `--socket=x11` without Wayland preference, `--talk-name=org.freedesktop.Flatpak`, or `--talk-name=org.freedesktop.systemd1`; or packaging Snaps with `confinement: classic`.
-- **Why:** Granting `org.freedesktop.Flatpak` (`flatpak-spawn --host`), `org.freedesktop.systemd1`, or raw `session-bus` bypasses Bubblewrap isolation for immediate host command execution. Writable `xdg-config/autostart` lets a compromised app drop a `.desktop` launcher into `~/.config/autostart/` that runs unsandboxed on next login. Under legacy X11, any connected client shares the display trust domain and can globally sniff keystrokes and read other windows (`DSK-07`, `DSK-14`).
-- **Fix:** Prefer `--socket=wayland` (`--socket=fallback-x11` only when required) and `xdg-desktop-portal` for file pickers, URI launching, notifications, and `org.freedesktop.secrets`; audit manifests with `flatpak info --show-permissions <app-id>`; enforce `confinement: strict` with minimal `plugs` (`network`, `desktop`, `password-manager-service`) in `snapcraft.yaml` (`DSK-14`):
+- **Tell:** Shipping Flatpak `finish-args` containing `--filesystem=host`, `--filesystem=host-os`, `--filesystem=home`, `--filesystem=xdg-config` / `xdg-config/autostart`, `--socket=session-bus`, `--socket=system-bus`, `--socket=x11` without Wayland preference, `--socket=pulseaudio` when audio is unneeded, `--allow=devel`, `--device=all`, `--talk-name=org.freedesktop.Flatpak`, `--talk-name=org.freedesktop.systemd1`, or direct `--talk-name=org.freedesktop.secrets`; or packaging Snaps with `confinement: classic`.
+- **Why:** Granting `org.freedesktop.Flatpak` (`flatpak-spawn --host`), `org.freedesktop.systemd1`, `--allow=devel` (`ptrace`), or raw `session-bus` bypasses Bubblewrap isolation for immediate host command execution. Direct `--talk-name=org.freedesktop.secrets` exposes **every other app's** keyring entries instead of isolating per-app secrets. Writable `xdg-config/autostart` lets a compromised app drop an unsandboxed `.desktop` launcher. Under legacy X11, any client can globally sniff keystrokes. Moreover, 2026 Flatpak / `xdg-desktop-portal` / PipeWire sandbox escapes (`CVE-2026-34078` CVSS 10.0 & `CVE-2026-55888` portal symlink/`sandbox-expose`, `CVE-2026-90616` internal cache/tmp symlink redirect, `CVE-2026-97023` & `CVE-2026-97024` deploy-dir path traversal root delete/write, `CVE-2026-133842` `flatpak-system-helper` `EMFILE` extra-data LPE, `CVE-2026-133845` `flatpak-portal Spawn()` FD conflict sandbox escape, and `CVE-2026-5674` PipeWire PulseAudio socket cookie trust) underscore keeping both manifest grants minimal and host portal/Flatpak runtimes patched (`DSK-07`, `DSK-12`, `DSK-14`).
+- **Fix:** Prefer `--socket=wayland` (`--socket=fallback-x11` only when required) and `xdg-desktop-portal` (`FileChooser`, `OpenURI`, and **`org.freedesktop.portal.Secret`** for per-app master secrets—never raw `org.freedesktop.secrets`); omit unnecessary `--socket=pulseaudio`, `--device=all`, and `--allow=devel`; audit manifests with `flatpak info --show-permissions <app-id>`; enforce `confinement: strict` with minimal `plugs` (`network`, `desktop`, `password-manager-service`) in `snapcraft.yaml`; and keep `flatpak` / `xdg-desktop-portal` patched (`DSK-12`, `DSK-14`):
   ```yaml
   # Flatpak least-privilege finish-args (no host/home/session-bus/Flatpak/systemd1)
   finish-args:
@@ -25,11 +33,11 @@ Target **Wayland + `xdg-desktop-portal`** first (using `fallback-x11` only when 
     - --device=dri
   ```
 
-### AppImage Unsandboxed Execution & User-Namespace `--no-sandbox` Trap (`DSK-04`, `DSK-08`, `DSK-14`)
+### AppImage Unsandboxed Execution, `Landlock`/`seccomp-bpf`, `LD_LIBRARY_PATH` & WebKitGTK/Wails (`DSK-01`, `DSK-04`, `DSK-08`, `DSK-09`, `DSK-14`)
 
-- **Tell:** Distributing unsigned AppImages as the sole Linux artifact, or instructing users on Ubuntu 24.04+ (`kernel.apparmor_restrict_unprivileged_userns`) to pass `--no-sandbox` or disable user namespaces globally when bundled Chromium/WebView SUID helpers fail inside FUSE mounts.
-- **Why:** AppImages mount a SquashFS bundle with **no built-in OS sandbox** and no OS-enforced signature check at launch. Passing `--no-sandbox` strips internal renderer isolation completely, turning any renderer/XSS or argument-injection flaw into immediate unconfined host-user code execution (`DSK-04`, `DSK-14`).
-- **Fix:** Prefer Flatpak, strict Snap, or signed distro packages (`.deb`/`.rpm` with native AppArmor profiles) whenever sandboxing is required. When shipping AppImages, never default to `--no-sandbox`, publish detached GPG/Ed25519 signatures, and pin updater public keys inside the app binary (`DSK-04`, `DSK-14`).
+- **Tell:** Distributing unsigned AppImages as the sole Linux artifact, building AppImages with outdated `app-builder-lib` (`CVE-2026-54672`), setting `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`, instructing users on Ubuntu 24.04+ (`kernel.apparmor_restrict_unprivileged_userns`) to pass `--no-sandbox` or disable user namespaces globally, or shipping unpatched WebKitGTK/Wails IPC bridges (`GHSA-r5j2-ghh9-2jqw`, `CVE-2026-34157`, `GHSA-r7hq-45w4-mfcx`, `GHSA-qg59-r6hv-pvm6`).
+- **Why:** AppImages mount a SquashFS bundle with **no built-in OS sandbox** and no OS-enforced signature check at launch. Unpatched `app-builder-lib` injected empty path elements into AppImage `LD_LIBRARY_PATH` (`CVE-2026-54672`), permitting local CWD `.so` hijacking. Passing `--no-sandbox` or disabling the WebKitGTK sandbox strips renderer isolation completely, turning any XSS or argument-injection flaw into unconfined host-user RCE. In Go/Wails desktop apps, unpatched bridges exposed Linux WebKitGTK iframe origin-validation bypasses (`GHSA-r5j2-ghh9-2jqw`), `BindingsAllowedOrigins` suffix bypasses (`CVE-2026-34157`), `/wails/runtime` GET CSRF (`GHSA-r7hq-45w4-mfcx`), and dev WebSocket IPC missing `Origin` checks (`GHSA-qg59-r6hv-pvm6`) (`DSK-01`, `DSK-04`, `DSK-09`, `DSK-14`).
+- **Fix:** Prefer Flatpak, strict Snap, or signed distro packages (`.deb`/`.rpm` with native AppArmor profiles and safe `postinst` scripts) whenever sandboxing is required; for standalone native/AppImage binaries or untrusted media/plugin workers, apply Linux **`Landlock`** filesystem rules + **`seccomp-bpf`** syscall filters for self-sandboxing. Never default to `--no-sandbox` or disable WebKitGTK sandboxing, upgrade `electron-builder`/`app-builder-lib` (`CVE-2026-54672`) and Wails (`govulncheck`), publish detached GPG/Ed25519 signatures, and pin updater public keys inside the app binary (`DSK-04`, `DSK-09`, `DSK-14`).
 
 ### Polkit & D-Bus Privilege Boundaries (`system-bus-name` & `allow_any`) (`DSK-02`, `DSK-06`, `DSK-08`)
 
@@ -37,11 +45,11 @@ Target **Wayland + `xdg-desktop-portal`** first (using `fallback-x11` only when 
 - **Why:** Bare PID checks suffer from *PID-recycling race* spoofing. In Polkit `.policy` files, `allow_any` matches **non-session callers** (containers, cron jobs, web daemons, background services)—setting `<allow_any>yes</allow_any>` lets restricted non-desktop processes bypass console authorization (`DSK-06`, `DSK-08`).
 - **Fix:** Identify D-Bus callers via **`system-bus-name`** (kernel-bound `SO_PEERCRED` tracked by the D-Bus daemon) or the full `(pid, start-time, uid)` triplet when `unix-process` is unavoidable, set `<allow_any>` and `<allow_inactive>` to `no` or `auth_admin` in `.policy` files, and validate all D-Bus arguments strictly (`DSK-02`, `DSK-06`, `DSK-08`).
 
-### Unix Domain Sockets (`SO_PEERCRED`), `$XDG_RUNTIME_DIR` & Symlink Races (`DSK-03`, `DSK-06`, `DSK-10`)
+### Unix Domain Sockets (`SO_PEERCRED`), Abstract Sockets, Loopback MCP & `$XDG_RUNTIME_DIR` (`DSK-03`, `DSK-06`, `DSK-10`)
 
-- **Tell:** Binding local IPC Unix sockets or creating temp/lock files at predictable paths under `/tmp`, trusting client-sent UIDs on sockets, or storing tokens in plaintext under `~/.config` / `~/.local/share`.
-- **Why:** Predictable paths in world-writable `/tmp` enable symlink/TOCTOU overwrites and local socket hijacking by other users. Plaintext config files expose session tokens to any local reader (`DSK-03`, `DSK-06`, `DSK-10`).
-- **Fix:** Place Unix sockets inside a verified user-owned **`0700`** directory under `$XDG_RUNTIME_DIR/<app>/` with `0600` socket permissions, authenticate peers via kernel **`SO_PEERCRED`** (`struct ucred`), create temporary/decrypted files atomically with `mkstemp()` / `open(..., O_CREAT | O_EXCL | O_NOFOLLOW, 0600)` (deleting decrypted exports immediately), and store secrets via Secret Service (`libsecret` / GNOME Keyring / KWallet), failing closed if no keyring daemon exists (see Electron `basic_text` trap in `resources/stacks/electron.md`) (`DSK-03`, `DSK-06`, `DSK-10`):
+- **Tell:** Binding local IPC Unix sockets or creating temp/lock files at predictable paths under `/tmp`, using Linux **abstract namespace Unix sockets** (`\0name`) without peer authentication, binding local HTTP/WebSocket/MCP helper servers to `0.0.0.0` (or leaving `127.0.0.1` servers without auth + `Origin`/`Host` validation), trusting client-sent UIDs on sockets, or storing tokens in plaintext under `~/.config` / `~/.local/share`.
+- **Why:** Predictable paths in world-writable `/tmp` enable symlink/TOCTOU overwrites and local socket hijacking. Abstract namespace Unix sockets (`\0name`) have **no filesystem DAC permissions**, allowing any local user or container sharing the network namespace to connect unless `SO_PEERCRED` is enforced. Unauthenticated loopback HTTP/SSE/MCP servers are exposed to browser CSRF and **DNS rebinding**. Plaintext config files expose session tokens to any local reader (`DSK-03`, `DSK-06`, `DSK-10`).
+- **Fix:** Place pathname Unix sockets inside a verified user-owned **`0700`** directory under `$XDG_RUNTIME_DIR/<app>/` with `0600` socket permissions (avoid abstract sockets, or strictly enforce kernel **`SO_PEERCRED`** `cred.uid == geteuid()`), bind loopback HTTP/WS/MCP servers strictly to `127.0.0.1`/`::1` with a CSPRNG bearer token and strict `Origin` + `Host` allowlist checks, create temporary/decrypted files atomically with `mkstemp()` / `open(..., O_CREAT | O_EXCL | O_NOFOLLOW, 0600)` (deleting decrypted exports immediately), and store secrets via Secret Service (`libsecret` / GNOME Keyring / KWallet), failing closed if no keyring daemon exists (see Electron `basic_text` trap in `resources/stacks/electron.md`) (`DSK-03`, `DSK-06`, `DSK-10`):
   ```c
   struct ucred cred;
   socklen_t len = sizeof(cred);
@@ -61,24 +69,24 @@ Target **Wayland + `xdg-desktop-portal`** first (using `fallback-x11` only when 
   prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
   ```
 
-### `.desktop` URI Argument Injection (`%u`), `xdg-open` & Dynamic Linking (`DSK-05`, `DSK-09`)
+### `.desktop` URI Argument Injection (`%u`), `xdg-open`, Env Plugin Hijacking & ELF Hardening (`DSK-05`, `DSK-09`)
 
-- **Tell:** Registering `x-scheme-handler` entries as `Exec=/usr/bin/myapp %u` without `--` (or wrapping in `sh -c` / `eval "$@"`), passing unvalidated URLs to `xdg-open`, or loading `.so` helpers via untrusted `LD_PRELOAD`/`LD_LIBRARY_PATH` or relative `RPATH`/`RUNPATH` entries.
-- **Why:** Malicious links starting with `-` can smuggle CLI flags (such as `--inspect-brk` or config overrides) into the binary; unvalidated `xdg-open` launches `file://` or `smb://` payloads; writable `RPATH` or `LD_LIBRARY_PATH` allows local `.so` preloading (`DSK-05`, `DSK-09`).
-- **Fix:** Separate positional URI inputs with `--` in `.desktop` entries, validate parsed URIs against an explicit allowlist (rejecting leading `-` options), allowlist `https:` (plus `mailto:` if needed) before calling `xdg-open`, and link `.so` dependencies strictly from immutable system/package paths without writable `RPATH`/`LD_LIBRARY_PATH` (`DSK-05`, `DSK-09`):
+- **Tell:** Registering `x-scheme-handler` entries as `Exec=/usr/bin/myapp %u` without `--`, quoting field codes (`"%u"` violates the FreeDesktop Desktop Entry Spec), wrapping `Exec=` in `sh -c` / `eval "$@"`, passing unvalidated URLs to `xdg-open`, inheriting untrusted `LD_PRELOAD`/`LD_LIBRARY_PATH`/`GTK_MODULES`/`QT_PLUGIN_PATH` or relative `RPATH`/`RUNPATH` entries, or shipping native C/C++ ELF binaries without `PIE` / `Full RELRO` / `_FORTIFY_SOURCE=3`.
+- **Why:** Malicious links starting with `-` can smuggle CLI flags (such as `--inspect-brk` or config overrides) into the binary; quoting `%u` causes undefined launcher behavior under the FreeDesktop specification (launchers already pass `%u` as one argv token); unvalidated `xdg-open` launches `file://` or `smb://` payloads; writable `RPATH`, empty `LD_LIBRARY_PATH`, or untrusted `GTK_MODULES` / `QT_PLUGIN_PATH` load attacker `.so` plugins into the app process; and unhardened ELF binaries make memory corruption trivially exploitable (`DSK-05`, `DSK-09`).
+- **Fix:** Separate positional URI inputs with `--` and keep `%u` unquoted in `.desktop` entries, validate parsed URIs against an explicit allowlist (rejecting leading `-` options), allowlist `https:` (plus `mailto:` if needed) before calling `xdg-open`, scrub `GTK_MODULES`/`QT_PLUGIN_PATH`/`LD_PRELOAD`/`LD_LIBRARY_PATH` when spawning privileged helpers or packaged launchers, link `.so` dependencies strictly from immutable system/package paths without writable `RPATH`, and compile native C/C++ desktop binaries with `-fPIE -pie -Wl,-z,relro,-z,now -D_FORTIFY_SOURCE=3 -fstack-protector-strong` (`PIE`, `Full RELRO`) (`DSK-05`, `DSK-09`):
   ```ini
   [Desktop Entry]
   Name=MyApp
-  Exec=/usr/bin/myapp -- "%u"
+  Exec=/usr/bin/myapp -- %u
   Type=Application
   MimeType=x-scheme-handler/myapp;
   ```
 
 ## Linux Desktop Security Checklist
 
-- [ ] Flatpak manifests prefer `--socket=wayland` + `xdg-desktop-portal` and omit `--filesystem=host`/`home`/`xdg-config/autostart`, `--socket=session-bus`, and `--talk-name=org.freedesktop.Flatpak`/`systemd1`; Snaps enforce `confinement: strict` (`DSK-07`, `DSK-14`).
-- [ ] Linux distribution prefers sandboxed Flatpak/strict Snap/signed distro packages; AppImages never default to `--no-sandbox` and ship cryptographic signatures (`DSK-04`, `DSK-14`).
+- [ ] Flatpak manifests prefer `--socket=wayland` + `xdg-desktop-portal` (`org.freedesktop.portal.Secret`, not raw `org.freedesktop.secrets`) and omit `--filesystem=host`/`host-os`/`home`/`xdg-config/autostart`, `--socket=session-bus`, `--allow=devel`, `--device=all`, and `--talk-name=org.freedesktop.Flatpak`/`systemd1`; Snaps enforce `confinement: strict`; host `flatpak`/`xdg-desktop-portal` stay patched (`CVE-2026-34078`, `CVE-2026-90616`, `CVE-2026-97023`, `CVE-2026-97024`, `CVE-2026-133842`, `CVE-2026-133845`) (`DSK-07`, `DSK-12`, `DSK-14`).
+- [ ] Linux distribution prefers sandboxed Flatpak/strict Snap/signed distro packages (or `Landlock` + `seccomp-bpf` self-sandboxing for standalone binaries); AppImages never default to `--no-sandbox` or disable WebKitGTK sandboxing, use patched `app-builder-lib` (`CVE-2026-54672`) / Wails (`GHSA-r5j2-ghh9-2jqw`, `CVE-2026-34157`), and ship cryptographic signatures (`DSK-04`, `DSK-09`, `DSK-14`).
 - [ ] Polkit helpers authenticate via `system-bus-name` (not bare PID) and never set `<allow_any>yes</allow_any>` on sensitive actions (`DSK-06`, `DSK-08`).
-- [ ] Unix sockets live in user-owned `0700` `$XDG_RUNTIME_DIR/<app>/` (`0600` mode) with kernel `SO_PEERCRED` checks; temp files use `mkstemp()` / `O_CREAT | O_EXCL | O_NOFOLLOW`; secrets use Secret Service (`DSK-03`, `DSK-06`, `DSK-10`).
+- [ ] Unix sockets live in user-owned `0700` `$XDG_RUNTIME_DIR/<app>/` (`0600` mode, no unauthenticated abstract `\0` sockets) with kernel `SO_PEERCRED` checks; loopback HTTP/WS/MCP servers bind `127.0.0.1`/`::1` with CSPRNG auth + `Origin`/`Host` validation; temp files use `mkstemp()` / `O_CREAT | O_EXCL | O_NOFOLLOW`; secrets use `org.freedesktop.portal.Secret` / Secret Service (`DSK-03`, `DSK-06`, `DSK-10`).
 - [ ] Vault/secret processes call `prctl(PR_SET_DUMPABLE, 0)`, pass zero secrets via `argv`, and scrub tokens from `~/.local/share/<app>/logs` and crash reports (`DSK-10`, `DSK-11`).
-- [ ] `.desktop` URI handlers use `Exec=... -- "%u"`, `xdg-open` allowlists `https:` only, and binaries avoid untrusted `LD_LIBRARY_PATH`/writable `RPATH` (`DSK-05`, `DSK-09`).
+- [ ] `.desktop` URI handlers use unquoted `Exec=... -- %u`, `xdg-open` allowlists `https:` only, launchers/helpers sanitize `LD_LIBRARY_PATH`/`GTK_MODULES`/`QT_PLUGIN_PATH`/writable `RPATH`, and native C/C++ ELFs compile with `PIE`, `Full RELRO`, and `_FORTIFY_SOURCE=3` (`DSK-05`, `DSK-09`).
