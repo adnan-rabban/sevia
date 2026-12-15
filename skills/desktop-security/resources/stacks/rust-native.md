@@ -14,9 +14,9 @@
 
 ### OS URL/File Launchers, Deep Links & Subprocess Injection (`DSK-02`, `DSK-05`)
 
-- **Tell:** Passing untrusted URLs, markdown links, or deep-link arguments directly to `open::that()`, `open::that_detached()`, or `webbrowser::open()`; running unpatched `webbrowser` (`RUSTSEC-2026-0257` Unix `BROWSER` env argument injection); or spawning `std::process::Command::new("sh" | "bash" | "cmd" | "powershell")` with interpolated arguments.
-- **Why:** OS openers invoke registered handlers for `file://`, `smb://`, `ms-msdt:`, or local executables—triggering NTLM credential leaks or arbitrary execution on Windows/macOS/Linux. Passing unseparated user strings to CLI tools or shells enables `--flag` smuggling and shell command injection (`DSK-02`, `DSK-05`).
-- **Fix:** Parse every external URL with `url::Url::parse` and allowlist only `https` (and `mailto` where required) before calling `open::that` or `webbrowser::open`; keep `webbrowser` patched via `cargo audit`; and spawn external binaries directly via `Command::new(bin).arg("--").arg(val)` without a shell (`DSK-02`, `DSK-05`):
+- **Tell:** Passing untrusted URLs, markdown links, or deep-link arguments directly to `open::that()`, `open::that_detached()`, or `webbrowser::open()`; running unpatched `webbrowser` (`RUSTSEC-2026-0257` Unix `BROWSER` env argument injection); or spawning `std::process::Command::new("sh" | "bash" | "cmd" | "powershell")` or Windows `.bat`/`.cmd` scripts (`BatBadBut` / `CVE-2024-24576`) with untrusted arguments.
+- **Why:** OS openers invoke registered handlers for `file://`, `smb://`, `ms-msdt:`, or local executables—triggering NTLM credential leaks or arbitrary execution on Windows/macOS/Linux. Passing unseparated user strings to CLI tools or shells enables `--flag` smuggling and shell command injection; on Windows, spawning `.bat`/`.cmd` invokes `cmd.exe` where `--` does **not** neutralize `&`, `|`, `%VAR%`, or `^` (`CVE-2024-24576`) (`DSK-02`, `DSK-05`).
+- **Fix:** Parse every external URL with `url::Url::parse` and allowlist only `https` (and `mailto` where required) before calling `open::that` or `webbrowser::open`; keep `webbrowser` patched via `cargo audit`; and spawn native executables (never `.bat`/`.cmd` with untrusted inputs) directly via `Command::new(bin).arg("--").arg(val)` without a shell (`DSK-02`, `DSK-05`):
   ```rust
   use std::process::Command;
   use url::Url;
@@ -45,20 +45,33 @@
 
 ### Hybrid WebView (`dioxus-desktop`, `wry`) IPC, CSP & Windows WebView2 Env (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`)
 
-- **Tell:** Building a `wry::WebViewBuilder` or `dioxus-desktop` window with `with_ipc_handler` while omitting `with_navigation_handler` / `with_new_window_req_handler`, serving local files via `with_custom_protocol` without path canonicalization or CSP headers, shipping `with_devtools(true)` in release builds, or launching Windows WebView2 without clearing `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`.
-- **Why:** Without navigation pinning, an open redirect or external link loads an attacker origin inside the WebView that can still invoke `with_ipc_handler`. Unchecked custom protocol handlers expose arbitrary local file read; missing CSP allows XSS to escalate directly into native Rust IPC; and `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` lets local processes inject `--remote-debugging-port` (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`).
-- **Fix:** Scrub `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` at single-threaded startup before spawning threads (requires `unsafe` in Rust Edition 2024), pin allowed origins in `with_navigation_handler`, deny unexpected popups, enforce strict `Content-Security-Policy` headers on custom protocol responses, validate IPC payloads strictly with typed schemas, and gate DevTools behind `cfg!(debug_assertions)` (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`):
+- **Tell:** Building a `wry::WebViewBuilder` or `dioxus-desktop` window with `with_ipc_handler` while omitting `with_navigation_handler` / `with_new_window_req_handler`, serving local files via `with_custom_protocol` without path canonicalization or CSP headers, shipping `with_devtools(true)` in release builds, or launching Windows WebView2 without clearing `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`, and `WEBVIEW2_USER_DATA_FOLDER`.
+- **Why:** Without navigation pinning, an open redirect or external link loads an attacker origin inside the WebView that can still invoke `with_ipc_handler`. Unchecked custom protocol handlers expose arbitrary local file read; missing CSP allows XSS to escalate directly into native Rust IPC; and Windows `WEBVIEW2_*` env vars let local processes inject `--remote-debugging-port` or hijack the WebView2 binary/profile directory (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`).
+- **Fix:** Scrub `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`, and `WEBVIEW2_USER_DATA_FOLDER` at single-threaded startup before spawning threads (requires `unsafe` in Rust Edition 2024), pin allowed origins (including `u.port().is_none()` on Windows) in `with_navigation_handler`, deny unexpected popups, enforce strict `Content-Security-Policy` headers on custom protocol responses, validate IPC payloads strictly with typed schemas, and gate DevTools behind `cfg!(debug_assertions)` (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`):
   ```rust
   pub fn init_windows_webview_env() {
       // SAFETY: called once at single-threaded entry in main() before spawning threads or WebView2
       #[cfg(all(windows, not(debug_assertions)))]
-      unsafe { std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"); }
+      unsafe {
+          for var in [
+              "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+              "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+              "WEBVIEW2_USER_DATA_FOLDER",
+          ] {
+              std::env::remove_var(var);
+          }
+      }
   }
 
-  // On wry::WebViewBuilder:
+  // On wry::WebViewBuilder (parse via url::Url — never raw prefix .starts_with(); note Windows maps custom schemes to http://<scheme>.localhost):
   // .with_devtools(cfg!(debug_assertions))
   // .with_new_window_req_handler(|_| false)
-  // .with_navigation_handler(|url| url.starts_with("app://localhost/"))
+  // .with_navigation_handler(|raw| {
+  //     url::Url::parse(&raw).is_ok_and(|u| {
+  //         (u.scheme() == "app" && u.host_str() == Some("localhost") && u.port().is_none())
+  //             || (cfg!(windows) && u.scheme() == "http" && u.host_str() == Some("app.localhost") && u.port().is_none())
+  //     })
+  // })
   ```
 
 ### Local IPC (`interprocess`), Unix Sockets, Named Pipes & Loopback OAuth (`DSK-06`)
@@ -70,7 +83,7 @@
 ### Unsigned Auto-Updaters (`self_update`), Dynamic Libraries (`libloading`) & `wasmtime` Plugins (`DSK-04`, `DSK-09`, `DSK-12`, `DSK-16`)
 
 - **Tell:** Using `self_update` to download release archives from GitHub/HTTPS without verifying a detached cryptographic signature against a pinned public key; calling `libloading::Library::new()` with relative names or paths inside writable user/temp directories; or hosting third-party plugins via outdated `wasmtime` without fuel/memory limits.
-- **Why:** TLS alone does not defend against a compromised release host, CDN, or GitHub account—unsigned auto-update downloads turn into immediate RCE. Relative or user-writable `libloading` calls allow DLL/`.so`/`.dylib` hijacking. Outdated `wasmtime` runtimes have suffered host aborts (`RUSTSEC-2026-0644`) and missing Spectre guards on bulk memory ops (`RUSTSEC-2026-0639`) (`DSK-04`, `DSK-09`, `DSK-12`, `DSK-16`).
+- **Why:** TLS alone does not defend against a compromised release host, CDN, or GitHub account—unsigned auto-update downloads turn into immediate RCE. Relative or user-writable `libloading` calls allow DLL/`.so`/`.dylib` hijacking. Outdated `wasmtime` runtimes have suffered WASI filesystem sandbox escapes via trailing slashes on paths/symlinks (`CVE-2026-115392`), Cranelift miscompilation (`CVE-2026-115889`, `CVE-2026-115893`), host aborts (`RUSTSEC-2026-0644`), and missing Spectre guards on bulk memory ops (`RUSTSEC-2026-0639`) (`DSK-04`, `DSK-09`, `DSK-12`, `DSK-16`).
 - **Fix:** Verify detached Ed25519 / minisign / Authenticode / notarized signatures against an embedded public key and SHA-256 digest before replacing binaries; load native libraries only from verified immutable installation paths (calling `SetDefaultDllDirectories` on Windows); and prefer sandboxed Wasm plugins (`wasmtime`) configured with fuel/epoch interrupts, strict `StoreLimitsBuilder` memory caps, narrow WASI preopens, and continuous `cargo audit` (`DSK-04`, `DSK-09`, `DSK-12`, `DSK-16`).
 
 ### OS Credential Vaults (`keyring`), UI State Persistence & Memory/Dump Hygiene (`DSK-03`, `DSK-11`)
@@ -79,7 +92,7 @@
 - **Why:** Auto-persisted UI state files and config directories are plaintext on disk; `Debug` prints credentials into local crash logs; CLI `argv` is readable by local processes via `/proc/<pid>/cmdline` or WMI; and Linux processes without dump protection expose in-memory secrets to `ptrace`/core dumps (`DSK-03`, `DSK-11`).
 - **Fix:** Annotate every secret field in persisted UI structs with `#[serde(skip)]`, store credentials exclusively in OS vaults via `keyring` (verifying a real OS backend—macOS Keychain, Windows Credential Manager, Linux `libsecret`/KWallet—and failing closed rather than writing plaintext), wrap in-memory secrets in `secrecy::SecretString` / `zeroize::Zeroizing`, and disable Linux core dumps (`PR_SET_DUMPABLE`) on secret-holding processes (`DSK-03`, `DSK-11`):
   ```rust
-  use secrecy::{ExposeSecret, SecretString};
+  use secrecy::SecretString;
 
   #[derive(serde::Serialize, serde::Deserialize)]
   pub struct AppState {
@@ -115,8 +128,8 @@
 - [ ] Newly opened folders/projects run in Restricted Mode until explicit Workspace Trust is granted; project configs/hooks never auto-execute binaries, and AI/automation tools cannot modify config files unapproved (`DSK-02`, `DSK-08`, `DSK-16`).
 - [ ] External links and deep links validate `https://` via `url::Url::parse` before `open::that` / `webbrowser::open` (`RUSTSEC-2026-0257` patched), and external tools run via `Command::new(bin).arg("--").arg(...)` without a shell (`DSK-02`, `DSK-05`).
 - [ ] Untrusted WGSL/SPIR-V shaders are rejected, `image::Limits` caps decoded media dimensions/RAM, and external SVG entity/file references are disabled (`DSK-10`, `DSK-12`).
-- [ ] Hybrid `wry`/`dioxus-desktop` windows pin origins in `with_navigation_handler`, block popups, enforce strict CSP on custom protocols, disable release DevTools, and scrub `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` at single-threaded startup (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`).
+- [ ] Hybrid `wry`/`dioxus-desktop` windows pin origins (`u.port().is_none()`) in `with_navigation_handler`, block popups, enforce strict CSP on custom protocols, disable release DevTools, and scrub `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` / `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` / `WEBVIEW2_USER_DATA_FOLDER` at single-threaded startup (`DSK-01`, `DSK-02`, `DSK-07`, `DSK-16`).
 - [ ] Loopback/OAuth servers bind `127.0.0.1:0`/`[::1]:0` with CSPRNG tokens, `Host`/`Origin` checks, and immediate shutdown; local sockets/pipes enforce `0700`+`SO_PEERCRED` or user DACL+`PIPE_REJECT_REMOTE_CLIENTS` (`DSK-06`).
-- [ ] Auto-updaters (`self_update`) verify cryptographic signatures against pinned keys before swap, `libloading` loads only verified immutable paths, and `wasmtime` plugins enforce fuel/memory caps + current `cargo audit` (`DSK-04`, `DSK-09`, `DSK-12`, `DSK-16`).
+- [ ] Auto-updaters (`self_update`) verify cryptographic signatures against pinned keys before swap, `libloading` loads only verified immutable paths, and `wasmtime` plugins enforce fuel/memory caps + current `cargo audit` (`CVE-2026-115392`, `CVE-2026-115889`, `CVE-2026-115893`) (`DSK-04`, `DSK-09`, `DSK-12`, `DSK-16`).
 - [ ] Secrets use `#[serde(skip)]` in UI persistence, OS-native `keyring` vaults (no silent plaintext fallback), `secrecy::SecretString` / `zeroize`, and `PR_SET_DUMPABLE = 0` on Linux (`DSK-03`, `DSK-11`).
 - [ ] Untrusted paths use `cap-std::fs::Dir` and reject Windows UNC drops; archives avoid `tokio-tar`/`astral-tokio-tar` and unpatched `tar`/`zip`; binary deserialization avoids unmaintained `bincode` and unchecked `rkyv`; `rustls` uses `aws-lc-rs`; builds use `--locked`, `overflow-checks = true`, `global-min-publish-age`, `cargo-auditable`, and `cargo audit` (`DSK-02`, `DSK-10`, `DSK-11`, `DSK-12`).
