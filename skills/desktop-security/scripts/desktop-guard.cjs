@@ -37,6 +37,8 @@ const IGNORE_DIRS = new Set([
 
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_LINE_LENGTH = 4096;
+const DEFAULT_MAX_FILES = 15000;
 
 const CODE_EXTS = new Set([
   '.ts',
@@ -98,7 +100,7 @@ const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
 const ELECTRON_CONTEXT_RE = /\b(?:BrowserWindow|WebContentsView|webPreferences|electron|webviewTag|contextIsolation|nodeIntegration)\b/;
-const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[^/]+(?:Tests|UITests)(?:\/|$)/;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:rs|go)$|(?:Test|Tests)\.(?:cs|swift)$)/;
 
@@ -520,6 +522,79 @@ function checkTauriCapabilityWildcard(codeLines, idx, match) {
   return true;
 }
 
+function maskMultilineBlockComments(lines, ext) {
+  let inBlock = false;
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (inBlock && lineText.indexOf('*/') >= 0) inBlock = false;
+      return lineText;
+    }
+    if (!inBlock && !lineText.includes('/*')) return lineText;
+    const out = [];
+    let quote = null;
+    let verbatim = false;
+    let escaped = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (inBlock) {
+        if (ch === '*' && lineText[i + 1] === '/') {
+          inBlock = false;
+          out.push(' ');
+          i++;
+        }
+        continue;
+      }
+      if (quote) {
+        out.push(ch);
+        if (verbatim) {
+          if (ch === '"' && lineText[i + 1] === '"') {
+            out.push('"');
+            i++;
+          } else if (ch === '"') {
+            quote = null;
+            verbatim = false;
+          }
+          continue;
+        }
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"') {
+        quote = ch;
+        verbatim =
+          ext === '.cs' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'));
+        out.push(ch);
+        continue;
+      }
+      if (ch === '`') {
+        quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === "'") {
+        const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
+        if (!isRustLifetime) quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === '/' && lineText[i + 1] === '/') {
+        out.push(lineText.slice(i));
+        break;
+      }
+      if (ch === '/' && lineText[i + 1] === '*') {
+        inBlock = true;
+        out.push(' ');
+        i++;
+        continue;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  });
+}
+
 function stripInlineComment(lineText, ext, base = '') {
   if (HASH_COMMENT_EXTS.has(ext) || base === 'snapcraft.yaml') {
     let quote = null;
@@ -725,25 +800,37 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function walkFiles(dir, results = [], rootDir = dir) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const entry of entries) {
-    if (IGNORE_DIRS.has(entry.name)) continue;
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const relPosix = toPosixPath(path.relative(rootDir, fullPath));
-      if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
-      walkFiles(fullPath, results, rootDir);
-    } else if (entry.isFile()) {
-      results.push(fullPath);
+function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES) {
+  const files = [];
+  let truncated = false;
+  const unlimited = maxFiles === 0;
+  function walk(dir) {
+    if (truncated) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (truncated) return;
+      if (IGNORE_DIRS.has(entry.name)) continue;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        if (!unlimited && files.length >= maxFiles) {
+          truncated = true;
+          return;
+        }
+        files.push(fullPath);
+      }
     }
   }
-  return results;
+  walk(rootDir);
+  return { files, truncated };
 }
 
 function safeReadText(filePath) {
@@ -1035,9 +1122,10 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
+  const maxFiles = Number.isInteger(options.maxFiles) && options.maxFiles >= 0 ? options.maxFiles : DEFAULT_MAX_FILES;
   const includeTests = Boolean(options.includeTests);
   const resolvedRoot = path.resolve(targetDir || '.');
-  const allFiles = walkFiles(resolvedRoot);
+  const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles);
   const fileCache = new Map();
   const baseNames = new Set(allFiles.map((f) => path.basename(f)));
   const relEntries = allFiles.map((f) => ({
@@ -1050,6 +1138,7 @@ function buildInventory(targetDir = '.', options = {}) {
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
+  let skippedOverlongLines = 0;
 
   for (const filePath of allFiles) {
     const ext = path.extname(filePath);
@@ -1084,15 +1173,21 @@ function buildInventory(targetDir = '.', options = {}) {
     if (ext === '.plist' && isIosPlistContent(content)) continue;
 
     const isWinManifest = ext === '.manifest' ? WIN_MANIFEST_CONTENT_RE.test(content) : false;
-    const lines = content.split(/\r?\n/);
-    const codeLines = lines.map((lineText) =>
-      isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base)
-    );
+    const rawLines = content.split(/\r?\n/);
+    const lines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : rawLines;
+    const codeLines = lines.map((lineText) => {
+      if (lineText.length > MAX_LINE_LENGTH) return '';
+      return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
+    });
     const fileHasElectronContext = JS_TS_EXTS.has(ext)
       ? ELECTRON_CONTEXT_RE.test(codeLines.join('\n'))
       : false;
 
-    lines.forEach((_lineText, idx) => {
+    lines.forEach((lineText, idx) => {
+      if (lineText.length > MAX_LINE_LENGTH) {
+        skippedOverlongLines++;
+        return;
+      }
       const codeLine = codeLines[idx];
 
       if (scanCode && codeLine.trim()) {
@@ -1149,6 +1244,9 @@ function buildInventory(targetDir = '.', options = {}) {
     target: resolvedRoot,
     detected_stacks: stacks,
     total_files_scanned: allFiles.length,
+    files_truncated: filesTruncated,
+    max_files_limit: maxFiles,
+    skipped_overlong_lines: skippedOverlongLines,
     total_entry_points: entryPoints.length,
     returned_entry_points: returned.length,
     truncated,
@@ -1169,6 +1267,7 @@ function scanRedFlags(targetDir = '.', options = {}) {
   const inv = buildInventory(targetDir, {
     maxEntries: 0,
     maxRedFlags: options.maxRedFlags ?? 100,
+    maxFiles: options.maxFiles,
     includeTests: Boolean(options.includeTests),
   });
   return {
@@ -1176,6 +1275,8 @@ function scanRedFlags(targetDir = '.', options = {}) {
     target: inv.target,
     detected_stacks: inv.detected_stacks,
     total_files_scanned: inv.total_files_scanned,
+    files_truncated: inv.files_truncated,
+    skipped_overlong_lines: inv.skipped_overlong_lines,
     red_flags_note: inv.red_flags_note,
     include_tests: inv.red_flags_include_tests,
     skipped_test_files: inv.red_flags_skipped_test_files,
@@ -1620,6 +1721,45 @@ function runSelfTest() {
       !validateFindings({ findings: [{ id: 'D-ESC', rule: 'DSK-01', status: 'HARDENING', severity: 'LOW', location: '../escape.ts:1' }] }, { rootDir: vulnDir }).valid,
       'rejects --root path traversal escape'
     );
+
+    const limitDir = path.join(tmpDir, 'limits');
+    fs.mkdirSync(limitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(limitDir, 'minified.ts'),
+      `const big = "${'z'.repeat(MAX_LINE_LENGTH + 64)}"; nodeIntegration: true;\n`
+    );
+    fs.writeFileSync(path.join(limitDir, 'a.ts'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(limitDir, 'b.ts'), 'export const b = 2;\n');
+    const limitInv = buildInventory(limitDir);
+    assert(
+      limitInv.skipped_overlong_lines === 1 && limitInv.total_red_flags === 0,
+      'skips overlong >MAX_LINE_LENGTH lines safely in desktop-guard'
+    );
+    const cappedDesktop = buildInventory(limitDir, { maxFiles: 2 });
+    assert(
+      cappedDesktop.total_files_scanned === 2 && cappedDesktop.files_truncated === true,
+      'enforces maxFiles ceiling and sets files_truncated=true in desktop-guard'
+    );
+
+    const testDirCheck = path.join(tmpDir, 'test-dir-parity');
+    fs.mkdirSync(path.join(testDirCheck, 'tests_integration'), { recursive: true });
+    fs.mkdirSync(path.join(testDirCheck, 'contests'), { recursive: true });
+    fs.writeFileSync(path.join(testDirCheck, 'tests_integration', 'win.ts'), 'const w = { nodeIntegration: true };\n');
+    fs.writeFileSync(path.join(testDirCheck, 'contests', 'win.ts'), 'const w = { nodeIntegration: true };\n');
+    fs.writeFileSync(
+      path.join(testDirCheck, 'block_comment.cs'),
+      'string p = @"/* not a comment";\n/*\nProtectedData.Protect(data, null, DataProtectionScope.LocalMachine);\n*/\n'
+    );
+    const testDirInv = buildInventory(testDirCheck);
+    assert(
+      !testDirInv.red_flags.some((rf) => rf.file.startsWith('tests_integration/')) &&
+        testDirInv.red_flags.some((rf) => rf.file === 'contests/win.ts'),
+      'skips tests_* directories without skipping non-test directories like contests/ in desktop-guard'
+    );
+    assert(
+      !testDirInv.red_flags.some((rf) => rf.file === 'block_comment.cs'),
+      'handles C# verbatim string and multi-line /* ... */ block comments without false positives in desktop-guard'
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -1629,7 +1769,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]\n  node desktop-guard.cjs validate <findings.json> [--root <dir>]\n  node desktop-guard.cjs self-test'
+    'Usage:\n  node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node desktop-guard.cjs validate <findings.json> [--root <dir>]\n  node desktop-guard.cjs self-test'
   );
 }
 
@@ -1643,6 +1783,7 @@ if (require.main === module) {
     let targetDir = '.';
     let maxEntries = 200;
     let maxRedFlags = 100;
+    let maxFiles = DEFAULT_MAX_FILES;
     let includeTests = false;
     let failOnRedFlags = false;
     for (let i = 0; i < rest.length; i++) {
@@ -1678,6 +1819,18 @@ if (require.main === module) {
           process.exit(1);
         }
         maxRedFlags = parsed;
+      } else if (arg === '--max-files') {
+        const nextVal = rest[++i];
+        if (nextVal === undefined || nextVal.startsWith('-')) {
+          console.error('Missing value for --max-files.');
+          process.exit(1);
+        }
+        const parsed = Number(nextVal);
+        if (!Number.isInteger(parsed) || parsed < 0) {
+          console.error('Invalid --max-files value (expected non-negative integer).');
+          process.exit(1);
+        }
+        maxFiles = parsed;
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${arg}`);
         printUsage();
@@ -1686,7 +1839,7 @@ if (require.main === module) {
         targetDir = arg;
       }
     }
-    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, includeTests });
+    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
     console.log(JSON.stringify(result, null, 2));
     if (failOnRedFlags && result.total_red_flags > 0) process.exit(2);
   } else if (command === 'validate') {

@@ -352,7 +352,7 @@ function printGuardHelp() {
   console.error(
     [
       "Usage:",
-      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|all] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]",
+      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|all] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
       "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop] [--root <dir>]",
       "  npx sevia self-test [--platform auto|web|mobile|desktop|all]",
     ].join("\n")
@@ -601,7 +601,7 @@ function detectTargetPlatforms(targetDir) {
 function extractInventoryTarget(rest) {
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    if (arg === "--max-entries" || arg === "--max-red-flags") {
+    if (arg === "--max-entries" || arg === "--max-red-flags" || arg === "--max-files") {
       i++;
       continue;
     }

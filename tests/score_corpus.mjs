@@ -37,6 +37,7 @@ const GUARD_CONFIGS = {
       ...webGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "infra_or_manifest",
       "ci_workflow",
+      "shell_installer",
     ]),
   },
   mobile: {

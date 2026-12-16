@@ -34,6 +34,8 @@ const IGNORE_DIRS = new Set([
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB guard for minified/dump files
+const MAX_LINE_LENGTH = 4096; // Bound per-line regex input (SEC-30 / minified lines)
+const DEFAULT_MAX_FILES = 15000; // Bound total files walked in huge monorepos
 
 const CODE_EXTS = new Set([
   '.ts',
@@ -105,7 +107,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'frontend_secret_or_storage',
-    regex: /(?:\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD)\b|\b(?:localStorage|sessionStorage)\.setItem\s*\(\s*['"][^'"]*(?:token|jwt|auth|refresh|session)[^'"]*['"])/i,
+    regex: /(?:\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD)[A-Z0-9_]*\b|\b(?:localStorage|sessionStorage)\.setItem\s*\(\s*['"][^'"]*(?:token|jwt|auth|refresh|session)[^'"]*['"])/i,
   },
 ];
 
@@ -114,7 +116,10 @@ const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
 const DOCKER_COMPOSE_RE = /^docker-compose.*\.ya?ml$|^compose.*\.ya?ml$/i;
 const DOCKERFILE_RE = /^Dockerfile(?:\..+)?$|\.Dockerfile$/i;
 const REQUIREMENTS_RE = /^requirements.*\.txt$/i;
-const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+const SHELL_SCRIPT_EXTS = new Set(['.sh', '.ps1', '.bat', '.cmd']);
+const INSTALLER_SCRIPT_RE =
+  /^(?:install|setup|deploy|bootstrap|entrypoint|start|init|run|release|build)(?:[._-].*)?\.(?:sh|ps1|bat|cmd)$/i;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.go$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php)$)/;
 const RED_FLAGS_NOTE =
   'Heuristic single-line pattern leads (with bounded multi-line call lookahead on selected rules; test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST.';
@@ -174,6 +179,9 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
     regex: /\byaml\.load\s*\((?![^)]*SafeLoader)/,
+    useBlockMatcher: true,
+    multilineTrigger: /\byaml\.load\s*\(/,
+    multilineMatch: (block) => !/SafeLoader/.test(block),
     message: 'yaml.load() called without SafeLoader (use yaml.safe_load())',
   },
   {
@@ -182,6 +190,9 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
     regex: /\btorch\.load\s*\((?![^)]*weights_only\s*=\s*True)/,
+    useBlockMatcher: true,
+    multilineTrigger: /\btorch\.load\s*\(/,
+    multilineMatch: (block) => !extractCallArguments(block).some((arg) => /^weights_only\s*=\s*True\b/.test(arg)),
     message: 'torch.load() called without weights_only=True (pickle RCE risk)',
   },
   {
@@ -225,6 +236,9 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.php',
     regex: /\bunserialize\s*\((?![^)]*allowed_classes['"]?\s*=>\s*false)/,
+    useBlockMatcher: true,
+    multilineTrigger: /\bunserialize\s*\(/,
+    multilineMatch: (block) => !/allowed_classes['"]?\s*=>\s*false\b/i.test(block),
     message: 'PHP unserialize() without allowed_classes => false',
   },
   {
@@ -241,6 +255,9 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.go',
     regex: /\bexec\.Command(?:Context)?\s*\([^)]*["'`](?:sh|bash|cmd(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|\/[cC])["'`]/,
+    useBlockMatcher: true,
+    multilineTrigger: /\bexec\.Command(?:Context)?\s*\(/,
+    multilineMatch: (block) => /["'`](?:sh|bash|cmd(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|\/[cC])["'`]/.test(block),
     message: 'Go exec.Command invokes a shell interpreter',
   },
   {
@@ -521,6 +538,83 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.rules',
 ]);
 
+function maskMultilineBlockComments(lines, ext) {
+  let inBlock = false;
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (inBlock && lineText.indexOf('*/') >= 0) inBlock = false;
+      return lineText;
+    }
+    if (!inBlock && !lineText.includes('/*')) return lineText;
+    const out = [];
+    let quote = null;
+    let verbatim = false;
+    let escaped = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (inBlock) {
+        if (ch === '*' && lineText[i + 1] === '/') {
+          inBlock = false;
+          out.push(' ');
+          i++;
+        }
+        continue;
+      }
+      if (quote) {
+        out.push(ch);
+        if (verbatim) {
+          if (ch === '"' && lineText[i + 1] === '"') {
+            out.push('"');
+            i++;
+          } else if (ch === '"') {
+            quote = null;
+            verbatim = false;
+          }
+          continue;
+        }
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"') {
+        quote = ch;
+        verbatim =
+          ext === '.cs' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'));
+        out.push(ch);
+        continue;
+      }
+      if (ch === '`') {
+        quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === "'") {
+        const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
+        if (!isRustLifetime) quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === '/' && lineText[i + 1] === '/') {
+        out.push(lineText.slice(i));
+        break;
+      }
+      if (ext === '.php' && ch === '#' && lineText[i + 1] !== '[') {
+        out.push(lineText.slice(i));
+        break;
+      }
+      if (ch === '/' && lineText[i + 1] === '*') {
+        inBlock = true;
+        out.push(' ');
+        i++;
+        continue;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  });
+}
+
 function stripInlineComment(lineText, ext) {
   if (ext === '.py') {
     let quote = null;
@@ -577,34 +671,75 @@ function stripInlineComment(lineText, ext) {
     return out.join('');
   }
 
+  if (ext === '.html' || ext === '.twig') {
+    let stripped = lineText.replace(/<!--[\s\S]*?-->/g, ' ').replace(/\{#[\s\S]*?#\}/g, ' ');
+    const unclosedHtml = stripped.indexOf('<!--');
+    if (unclosedHtml >= 0) stripped = stripped.slice(0, unclosedHtml);
+    const unclosedTwig = stripped.indexOf('{#');
+    if (unclosedTwig >= 0) stripped = stripped.slice(0, unclosedTwig);
+    return stripped;
+  }
+
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
+
+  let src = lineText;
+  if (ext === '.vue' || ext === '.svelte') {
+    src = src.replace(/<!--[\s\S]*?-->/g, ' ');
+    const unclosedHtml = src.indexOf('<!--');
+    if (unclosedHtml >= 0) src = src.slice(0, unclosedHtml);
+  }
 
   const out = [];
   let quote = null;
+  let verbatim = false;
   let escaped = false;
-  for (let i = 0; i < lineText.length; i++) {
-    const ch = lineText[i];
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
     if (quote) {
       out.push(ch);
+      if (verbatim) {
+        if (ch === '"' && src[i + 1] === '"') {
+          out.push('"');
+          i++;
+        } else if (ch === '"') {
+          quote = null;
+          verbatim = false;
+        }
+        continue;
+      }
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
       else if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === '`') {
+    if (ch === '"') {
+      quote = ch;
+      verbatim =
+        ext === '.cs' && (src[i - 1] === '@' || (src[i - 1] === '$' && src[i - 2] === '@'));
+      out.push(ch);
+      continue;
+    }
+    if (ch === '`') {
       quote = ch;
       out.push(ch);
       continue;
     }
-    if (ch === '/' && lineText[i + 1] === '/') break;
-    if (ch === '/' && lineText[i + 1] === '*') {
-      const end = lineText.indexOf('*/', i + 2);
+    if (ch === "'") {
+      // In Rust, skip lifetime ticks like 'a / 'static so trailing // comments still strip cleanly.
+      const isRustLifetime = ext === '.rs' && src[i + 1] !== '\\' && src[i + 2] !== "'";
+      if (!isRustLifetime) quote = ch;
+      out.push(ch);
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') break;
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
       if (end < 0) break;
       out.push(' ');
       i = end + 1;
       continue;
     }
-    if (ext === '.php' && ch === '#' && lineText[i + 1] !== '[') break;
+    if (ext === '.php' && ch === '#' && src[i + 1] !== '[') break;
     out.push(ch);
   }
   return out.join('');
@@ -758,25 +893,37 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function walkFiles(dir, results = [], rootDir = dir) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const entry of entries) {
-    if (IGNORE_DIRS.has(entry.name)) continue;
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const relPosix = toPosixPath(path.relative(rootDir, fullPath));
-      if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
-      walkFiles(fullPath, results, rootDir);
-    } else if (entry.isFile()) {
-      results.push(fullPath);
+function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES) {
+  const files = [];
+  let truncated = false;
+  const unlimited = maxFiles === 0;
+  function walk(dir) {
+    if (truncated) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (truncated) return;
+      if (IGNORE_DIRS.has(entry.name)) continue;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        if (!unlimited && files.length >= maxFiles) {
+          truncated = true;
+          return;
+        }
+        files.push(fullPath);
+      }
     }
   }
-  return results;
+  walk(rootDir);
+  return { files, truncated };
 }
 
 function safeReadText(filePath) {
@@ -909,9 +1056,17 @@ function isManifestOrInfra(base, posixRelPath) {
   return false;
 }
 
+function isShellInstaller(base, posixRelPath) {
+  const ext = path.extname(base).toLowerCase();
+  if (!SHELL_SCRIPT_EXTS.has(ext)) return false;
+  if (!posixRelPath.includes('/')) return true;
+  return INSTALLER_SCRIPT_RE.test(base);
+}
+
 const HIGH_PRIORITY_ENTRY_CATEGORIES = new Set([
   'infra_or_manifest',
   'ci_workflow',
+  'shell_installer',
   'http_route_handler',
   'nextjs_server_action',
   'webhook_or_payment',
@@ -963,14 +1118,16 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
+  const maxFiles = Number.isInteger(options.maxFiles) && options.maxFiles >= 0 ? options.maxFiles : DEFAULT_MAX_FILES;
   const includeTests = Boolean(options.includeTests);
   const resolvedRoot = path.resolve(targetDir || '.');
-  const allFiles = walkFiles(resolvedRoot);
+  const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles);
   const fileCache = new Map();
   const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
+  let skippedOverlongLines = 0;
 
   for (const filePath of allFiles) {
     const ext = path.extname(filePath);
@@ -982,6 +1139,8 @@ function buildInventory(targetDir = '.', options = {}) {
     if (isManifestOrInfra(base, posixRel) && !isTestFile) {
       const cat = GITHUB_WORKFLOW_RE.test(posixRel) ? 'ci_workflow' : 'infra_or_manifest';
       entryPoints.push({ file: posixRel, line: 1, categories: [cat] });
+    } else if (isShellInstaller(base, posixRel) && !isTestFile) {
+      entryPoints.push({ file: posixRel, line: 1, categories: ['shell_installer'] });
     }
 
     const scanCode = CODE_EXTS.has(ext) && !isTestFile;
@@ -999,13 +1158,22 @@ function buildInventory(targetDir = '.', options = {}) {
     const content = fileCache.get(filePath) ?? safeReadText(filePath);
     if (!content) continue;
 
-    const lines = content.split(/\r?\n/);
+    const rawLines = content.split(/\r?\n/);
+    const lines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : rawLines;
     lines.forEach((lineText, idx) => {
+      if (lineText.length > MAX_LINE_LENGTH) {
+        skippedOverlongLines++;
+        return;
+      }
       const commentLine = isCommentLine(lineText, ext, base);
-      if (scanCode && !commentLine) {
+      if (commentLine) return;
+      const cleanLine = stripInlineComment(lineText, ext);
+      if (!cleanLine.trim()) return;
+
+      if (scanCode) {
         const matched = [];
         for (const pat of ENTRY_POINT_PATTERNS) {
-          if (pat.regex.test(lineText)) {
+          if (pat.regex.test(cleanLine)) {
             matched.push(pat.type);
           }
         }
@@ -1018,7 +1186,7 @@ function buildInventory(targetDir = '.', options = {}) {
         }
       }
 
-      if (applicableRedFlags.length > 0 && !commentLine) {
+      if (applicableRedFlags.length > 0) {
         for (const rf of applicableRedFlags) {
           if (matchesRedFlagRule(rf, lines, idx, ext, base)) {
             redFlags.push({
@@ -1059,6 +1227,9 @@ function buildInventory(targetDir = '.', options = {}) {
     payment_pack_active: stacks.includes('payments'),
     web_pack_active: stacks.includes('frontend_web'),
     total_files_scanned: allFiles.length,
+    files_truncated: filesTruncated,
+    max_files_limit: maxFiles,
+    skipped_overlong_lines: skippedOverlongLines,
     total_entry_points: entryPoints.length,
     returned_entry_points: returned.length,
     truncated,
@@ -1079,12 +1250,15 @@ function scanRedFlags(targetDir = '.', options = {}) {
   const inv = buildInventory(targetDir, {
     maxEntries: 0,
     maxRedFlags: options.maxRedFlags ?? 100,
+    maxFiles: options.maxFiles,
     includeTests: Boolean(options.includeTests),
   });
   return {
     target: inv.target,
     detected_stacks: inv.detected_stacks,
     total_files_scanned: inv.total_files_scanned,
+    files_truncated: inv.files_truncated,
+    skipped_overlong_lines: inv.skipped_overlong_lines,
     red_flags_note: inv.red_flags_note,
     include_tests: inv.red_flags_include_tests,
     skipped_test_files: inv.red_flags_skipped_test_files,
@@ -1705,8 +1879,9 @@ function runSelfTest() {
     const htmlInv = buildInventory(htmlDir);
     assert(htmlInv.web_pack_active === true && htmlInv.detected_stacks.includes('frontend_web'), 'detects non-test vanilla HTML for frontend_web');
     assert(
-      htmlInv.entry_points.some((ep) => ep.categories.includes('frontend_secret_or_storage')),
-      'surfaces SEC-35 public env secret and WEB-02 localStorage auth token in entry_points'
+      htmlInv.entry_points.some((ep) => ep.file === 'app.js' && ep.line === 1 && ep.categories.includes('frontend_secret_or_storage')) &&
+        htmlInv.entry_points.some((ep) => ep.file === 'app.js' && ep.line === 2 && ep.categories.includes('frontend_secret_or_storage')),
+      'surfaces SEC-35 suffixed public env secret (line 1) and WEB-02 localStorage auth token (line 2) in entry_points'
     );
     assert(
       htmlInv.entry_points.some((ep) => ep.file === 'app.js' && ep.line === 3 && ep.categories.includes('crypto_or_rng')),
@@ -1722,6 +1897,121 @@ function runSelfTest() {
     fs.writeFileSync(path.join(testHtmlDir, 'tests', 'report.html'), '<html></html>\n');
     const testHtmlInv = buildInventory(testHtmlDir);
     assert(testHtmlInv.web_pack_active === false, 'ignores test-directory HTML when detecting frontend_web');
+
+    // PR #1 hardening checks: inline-comment parity on entry_points, Rust lifetime comment stripping, MAX_LINE_LENGTH, MAX_FILES
+    const hardenDir = path.join(tmpWebDetect, 'hardening');
+    fs.mkdirSync(hardenDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(hardenDir, 'comments.js'),
+      'const ok = 2; // never set dangerouslySetInnerHTML or eval()\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'lifetime.rs'),
+      "fn safe<'a>(b: &'a [u8]) -> usize { b.len() } // danger_accept_invalid_certs(true) bincode::deserialize(&buf)\n"
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'minified.js'),
+      `const big = "${'a'.repeat(MAX_LINE_LENGTH + 64)}"; eval(x);\n`
+    );
+    const hardenInv = buildInventory(hardenDir);
+    assert(
+      !hardenInv.entry_points.some((ep) => ep.file === 'comments.js'),
+      'strips trailing inline comments before evaluating web ENTRY_POINT_PATTERNS'
+    );
+    assert(
+      !hardenInv.entry_points.some((ep) => ep.file === 'lifetime.rs') &&
+        !hardenInv.red_flags.some((rf) => rf.file === 'lifetime.rs'),
+      'preserves Rust lifetime ticks while stripping trailing // comments in audit-guard'
+    );
+    assert(
+      hardenInv.skipped_overlong_lines === 1 && !hardenInv.entry_points.some((ep) => ep.file === 'minified.js'),
+      'skips overlong >MAX_LINE_LENGTH lines safely and increments skipped_overlong_lines'
+    );
+    const cappedInv = buildInventory(hardenDir, { maxFiles: 2 });
+    assert(
+      cappedInv.total_files_scanned === 2 && cappedInv.files_truncated === true,
+      'enforces maxFiles ceiling and sets files_truncated=true'
+    );
+
+    const scopeDir = path.join(tmpWebDetect, 'scope-polish');
+    fs.mkdirSync(path.join(scopeDir, 'tests_browser'), { recursive: true });
+    fs.mkdirSync(path.join(scopeDir, 'contests'), { recursive: true });
+    fs.mkdirSync(path.join(scopeDir, 'docker'), { recursive: true });
+    fs.mkdirSync(path.join(scopeDir, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(scopeDir, 'tests_browser', 'browser_smoke.py'), 'import subprocess\nsubprocess.run(cmd, shell=True)\n');
+    fs.writeFileSync(path.join(scopeDir, 'tests_browser', 'setup.sh'), '#!/bin/sh\necho test\n');
+    fs.writeFileSync(path.join(scopeDir, 'contests', 'api.py'), 'import subprocess\nsubprocess.run(cmd, shell=True)\n');
+    fs.writeFileSync(path.join(scopeDir, 'install.sh'), '#!/bin/sh\ncurl -fsSL https://example.com/install.sh | sh\n');
+    fs.writeFileSync(path.join(scopeDir, 'install.ps1'), 'Write-Host "install"\n');
+    fs.writeFileSync(path.join(scopeDir, 'start.bat'), '@echo off\n');
+    fs.writeFileSync(path.join(scopeDir, 'docker', 'entrypoint.sh'), '#!/bin/sh\nexec "$@"\n');
+    fs.writeFileSync(path.join(scopeDir, 'scripts', 'format_icons.sh'), '#!/bin/sh\necho fmt\n');
+    const scopeInv = buildInventory(scopeDir);
+    assert(
+      !scopeInv.entry_points.some((ep) => ep.file.startsWith('tests_browser/')) &&
+        !scopeInv.red_flags.some((rf) => rf.file.startsWith('tests_browser/')),
+      'excludes tests_* directories (e.g. tests_browser/) from entry_points and red_flags'
+    );
+    assert(
+      scopeInv.red_flags.some((rf) => rf.file === 'contests/api.py'),
+      'does not falsely skip non-test directories like contests/'
+    );
+    assert(
+      ['install.sh', 'install.ps1', 'start.bat', 'docker/entrypoint.sh'].every((f) =>
+        scopeInv.entry_points.some((ep) => ep.file === f && ep.categories.includes('shell_installer'))
+      ),
+      'surfaces root .sh/.ps1/.bat and nested installer/entrypoint scripts as shell_installer'
+    );
+    assert(
+      !scopeInv.entry_points.some((ep) => ep.file === 'scripts/format_icons.sh'),
+      'avoids surfacing unrelated nested helper shell scripts in shell_installer'
+    );
+
+    const edgeDir = path.join(tmpWebDetect, 'edge-cases');
+    fs.mkdirSync(edgeDir, { recursive: true });
+    fs.writeFileSync(path.join(edgeDir, 'env.ts'), 'const k = process.env.VITE_JWT_SECRET_TOKEN;\n');
+    fs.writeFileSync(
+      path.join(edgeDir, 'block_comment.js'),
+      '/*\nconst a = new https.Agent({ rejectUnauthorized: false });\n*/\nconst ok = true;\n'
+    );
+    fs.writeFileSync(
+      path.join(edgeDir, 'php_hash.php'),
+      '<?php\n# note: /* do not enter block comment\n$x = unserialize($raw);\n'
+    );
+    fs.writeFileSync(
+      path.join(edgeDir, 'safe_multi.py'),
+      'import yaml, torch\nyaml.load(\n  data,\n  Loader=yaml.SafeLoader\n)\ntorch.load(\n  "m.pt",\n  weights_only=True\n)\n'
+    );
+    fs.writeFileSync(
+      path.join(edgeDir, 'safe_multi.php'),
+      "<?php\nunserialize(\n  $raw,\n  ['allowed_classes' => false]\n);\n"
+    );
+    fs.writeFileSync(
+      path.join(edgeDir, 'vuln_multi.go'),
+      'package main\nimport "os/exec"\nfunc r(u string) {\n  exec.Command(\n    "sh",\n    "-c",\n    u,\n  )\n}\n'
+    );
+    const edgeInv = buildInventory(edgeDir);
+    assert(
+      edgeInv.entry_points.some((ep) => ep.file === 'env.ts' && ep.line === 1 && ep.categories.includes('frontend_secret_or_storage')),
+      'matches suffixed public secret env names like VITE_JWT_SECRET_TOKEN'
+    );
+    assert(
+      !edgeInv.red_flags.some((rf) => rf.file === 'block_comment.js'),
+      'ignores code inside multi-line /* ... */ block comments without leading asterisks'
+    );
+    assert(
+      edgeInv.red_flags.some((rf) => rf.file === 'php_hash.php' && rf.id === 'php_unsafe_unserialize'),
+      'does not let PHP # comments containing /* swallow subsequent lines'
+    );
+    assert(
+      !edgeInv.red_flags.some((rf) => rf.file === 'safe_multi.py') &&
+        !edgeInv.red_flags.some((rf) => rf.file === 'safe_multi.php'),
+      'avoids false positives on safe multi-line yaml.load, torch.load, and PHP unserialize calls'
+    );
+    assert(
+      edgeInv.red_flags.some((rf) => rf.file === 'vuln_multi.go' && rf.id === 'go_exec_shell_invocation'),
+      'catches multi-line Go exec.Command shell invocation'
+    );
   } finally {
     fs.rmSync(tmpWebDetect, { recursive: true, force: true });
   }
@@ -1731,7 +2021,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]\n  node audit-guard.cjs validate <findings.json> [--root <dir>]\n  node audit-guard.cjs self-test'
+    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node audit-guard.cjs validate <findings.json> [--root <dir>]\n  node audit-guard.cjs self-test'
   );
 }
 
@@ -1745,6 +2035,7 @@ if (require.main === module) {
     let targetDir = '.';
     let maxEntries = 200;
     let maxRedFlags = 100;
+    let maxFiles = DEFAULT_MAX_FILES;
     let includeTests = false;
     let failOnRedFlags = false;
     for (let i = 0; i < rest.length; i++) {
@@ -1780,6 +2071,18 @@ if (require.main === module) {
           process.exit(1);
         }
         maxRedFlags = parsed;
+      } else if (arg === '--max-files') {
+        const nextVal = rest[++i];
+        if (nextVal === undefined || nextVal.startsWith('-')) {
+          console.error('Missing value for --max-files.');
+          process.exit(1);
+        }
+        const parsed = Number(nextVal);
+        if (!Number.isInteger(parsed) || parsed < 0) {
+          console.error('Invalid --max-files value (expected non-negative integer).');
+          process.exit(1);
+        }
+        maxFiles = parsed;
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${arg}`);
         printUsage();
@@ -1788,7 +2091,7 @@ if (require.main === module) {
         targetDir = arg;
       }
     }
-    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, includeTests });
+    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
     console.log(JSON.stringify(result, null, 2));
     if (failOnRedFlags && result.total_red_flags > 0) process.exit(2);
   } else if (command === 'validate') {
@@ -1847,6 +2150,7 @@ module.exports = {
   validateFindings,
   isValidSecRule,
   isTestOrFixturePath,
+  stripInlineComment,
   ENTRY_POINT_PATTERNS,
   RED_FLAG_RULES,
 };

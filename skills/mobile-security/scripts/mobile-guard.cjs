@@ -32,6 +32,8 @@ const IGNORE_DIRS = new Set([
 
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_LINE_LENGTH = 4096;
+const DEFAULT_MAX_FILES = 15000;
 
 const CODE_EXTS = new Set([
   '.kt',
@@ -76,7 +78,7 @@ const INFO_PLIST_RE = /(?:^|-)Info\.plist$/i;
 const RES_XML_RE = /(?:^|\/)res\/xml\/[^/]+\.xml$/i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
 const TEST_DIR_RE =
-  /(?:^|\/)(?:test|tests|androidTest|androidTestDebug|testFixtures|integration_test|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+  /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|androidTest|androidTestDebug|testFixtures|integration_test|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[A-Za-z0-9_-]+(?:UI)?Tests(?:\/|$)/;
 const TEST_FILE_RE =
   /(?:\.(?:test|spec|e2e)\.[^.]+$|_test(?:\.mocks)?\.dart$|_test\.rs$|(?:Test|Tests|IT)\.(?:kt|java|swift|m|mm)$)/;
@@ -378,6 +380,61 @@ function stripInlineComment(lineText, ext, base = '') {
   return out.join('');
 }
 
+function maskMultilineBlockComments(lines, ext) {
+  let inBlock = false;
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (inBlock && lineText.indexOf('*/') >= 0) inBlock = false;
+      return lineText;
+    }
+    if (!inBlock && !lineText.includes('/*')) return lineText;
+    const out = [];
+    let quote = null;
+    let escaped = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (inBlock) {
+        if (ch === '*' && lineText[i + 1] === '/') {
+          inBlock = false;
+          out.push(' ');
+          i++;
+        }
+        continue;
+      }
+      if (quote) {
+        out.push(ch);
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === '`') {
+        quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === "'") {
+        const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
+        if (!isRustLifetime) quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === '/' && lineText[i + 1] === '/') {
+        out.push(lineText.slice(i));
+        break;
+      }
+      if (ch === '/' && lineText[i + 1] === '*') {
+        inBlock = true;
+        out.push(' ');
+        i++;
+        continue;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  });
+}
+
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
@@ -450,25 +507,37 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function walkFiles(dir, results = [], rootDir = dir) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const entry of entries) {
-    if (IGNORE_DIRS.has(entry.name)) continue;
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const relPosix = toPosixPath(path.relative(rootDir, fullPath));
-      if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
-      walkFiles(fullPath, results, rootDir);
-    } else if (entry.isFile()) {
-      results.push(fullPath);
+function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES) {
+  const files = [];
+  let truncated = false;
+  const unlimited = maxFiles === 0;
+  function walk(dir) {
+    if (truncated) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (truncated) return;
+      if (IGNORE_DIRS.has(entry.name)) continue;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        if (!unlimited && files.length >= maxFiles) {
+          truncated = true;
+          return;
+        }
+        files.push(fullPath);
+      }
     }
   }
-  return results;
+  walk(rootDir);
+  return { files, truncated };
 }
 
 function safeReadText(filePath) {
@@ -647,14 +716,16 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
+  const maxFiles = Number.isInteger(options.maxFiles) && options.maxFiles >= 0 ? options.maxFiles : DEFAULT_MAX_FILES;
   const includeTests = Boolean(options.includeTests);
   const resolvedRoot = path.resolve(targetDir || '.');
-  const allFiles = walkFiles(resolvedRoot);
+  const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles);
   const fileCache = new Map();
   const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
+  let skippedOverlongLines = 0;
 
   for (const filePath of allFiles) {
     const ext = path.extname(filePath);
@@ -682,8 +753,13 @@ function buildInventory(targetDir = '.', options = {}) {
     const content = fileCache.get(filePath) ?? safeReadText(filePath);
     if (!content) continue;
 
-    const lines = content.split(/\r?\n/);
+    const rawLines = content.split(/\r?\n/);
+    const lines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : rawLines;
     lines.forEach((lineText, idx) => {
+      if (lineText.length > MAX_LINE_LENGTH) {
+        skippedOverlongLines++;
+        return;
+      }
       if (isCommentLine(lineText, ext, base)) return;
       const cleanLine = stripInlineComment(lineText, ext, base);
       if (!cleanLine.trim()) return;
@@ -739,6 +815,9 @@ function buildInventory(targetDir = '.', options = {}) {
     target: resolvedRoot,
     detected_stacks: stacks,
     total_files_scanned: allFiles.length,
+    files_truncated: filesTruncated,
+    max_files_limit: maxFiles,
+    skipped_overlong_lines: skippedOverlongLines,
     total_entry_points: entryPoints.length,
     returned_entry_points: returned.length,
     truncated,
@@ -759,6 +838,7 @@ function scanRedFlags(targetDir = '.', options = {}) {
   const inv = buildInventory(targetDir, {
     maxEntries: 0,
     maxRedFlags: options.maxRedFlags ?? 100,
+    maxFiles: options.maxFiles,
     includeTests: Boolean(options.includeTests),
   });
   return {
@@ -766,6 +846,8 @@ function scanRedFlags(targetDir = '.', options = {}) {
     target: inv.target,
     detected_stacks: inv.detected_stacks,
     total_files_scanned: inv.total_files_scanned,
+    files_truncated: inv.files_truncated,
+    skipped_overlong_lines: inv.skipped_overlong_lines,
     red_flags_note: inv.red_flags_note,
     include_tests: inv.red_flags_include_tests,
     skipped_test_files: inv.red_flags_skipped_test_files,
@@ -1106,6 +1188,45 @@ function runSelfTest() {
       'applies priority-stratified truncation for --max-entries'
     );
 
+    const limitDir = path.join(webOnlyDir, 'limits');
+    fs.mkdirSync(limitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(limitDir, 'minified.ts'),
+      `const big = "${'x'.repeat(MAX_LINE_LENGTH + 64)}"; process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;\n`
+    );
+    fs.writeFileSync(path.join(limitDir, 'a.ts'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(limitDir, 'b.ts'), 'export const b = 2;\n');
+    const limitInv = buildInventory(limitDir);
+    assert(
+      limitInv.skipped_overlong_lines === 1 && limitInv.total_red_flags === 0,
+      'skips overlong >MAX_LINE_LENGTH lines safely in mobile-guard'
+    );
+    const cappedMobile = buildInventory(limitDir, { maxFiles: 2 });
+    assert(
+      cappedMobile.total_files_scanned === 2 && cappedMobile.files_truncated === true,
+      'enforces maxFiles ceiling and sets files_truncated=true in mobile-guard'
+    );
+
+    const testDirCheck = path.join(webOnlyDir, 'test-dir-parity');
+    fs.mkdirSync(path.join(testDirCheck, 'tests_e2e'), { recursive: true });
+    fs.mkdirSync(path.join(testDirCheck, 'contests'), { recursive: true });
+    fs.writeFileSync(path.join(testDirCheck, 'tests_e2e', 'net.dart'), 'client.badCertificateCallback = (c, h, p) => true;\n');
+    fs.writeFileSync(path.join(testDirCheck, 'contests', 'net.dart'), 'client.badCertificateCallback = (c, h, p) => true;\n');
+    fs.writeFileSync(
+      path.join(testDirCheck, 'block_comment.dart'),
+      '/*\nclient.badCertificateCallback = (c, h, p) => true;\n*/\nfinal ok = true;\n'
+    );
+    const testDirInv = buildInventory(testDirCheck);
+    assert(
+      !testDirInv.red_flags.some((rf) => rf.file.startsWith('tests_e2e/')) &&
+        testDirInv.red_flags.some((rf) => rf.file === 'contests/net.dart'),
+      'skips tests_* directories without skipping non-test directories like contests/ in mobile-guard'
+    );
+    assert(
+      !testDirInv.red_flags.some((rf) => rf.file === 'block_comment.dart'),
+      'ignores code inside multi-line /* ... */ block comments without leading asterisks in mobile-guard'
+    );
+
     const valid = validateFindings(
       {
         findings: [
@@ -1153,7 +1274,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node mobile-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]\n  node mobile-guard.cjs validate <findings.json> [--root <dir>]\n  node mobile-guard.cjs self-test'
+    'Usage:\n  node mobile-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node mobile-guard.cjs validate <findings.json> [--root <dir>]\n  node mobile-guard.cjs self-test'
   );
 }
 
@@ -1167,6 +1288,7 @@ if (require.main === module) {
     let targetDir = '.';
     let maxEntries = 200;
     let maxRedFlags = 100;
+    let maxFiles = DEFAULT_MAX_FILES;
     let includeTests = false;
     let failOnRedFlags = false;
     for (let i = 0; i < rest.length; i++) {
@@ -1202,6 +1324,18 @@ if (require.main === module) {
           process.exit(1);
         }
         maxRedFlags = parsed;
+      } else if (arg === '--max-files') {
+        const nextVal = rest[++i];
+        if (nextVal === undefined || nextVal.startsWith('-')) {
+          console.error('Missing value for --max-files.');
+          process.exit(1);
+        }
+        const parsed = Number(nextVal);
+        if (!Number.isInteger(parsed) || parsed < 0) {
+          console.error('Invalid --max-files value (expected non-negative integer).');
+          process.exit(1);
+        }
+        maxFiles = parsed;
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${arg}`);
         printUsage();
@@ -1210,7 +1344,7 @@ if (require.main === module) {
         targetDir = arg;
       }
     }
-    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, includeTests });
+    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
     console.log(JSON.stringify(result, null, 2));
     if (failOnRedFlags && result.total_red_flags > 0) process.exit(2);
   } else if (command === 'validate') {

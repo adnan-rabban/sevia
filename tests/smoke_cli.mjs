@@ -443,6 +443,24 @@ try {
   });
   assert(unknownFlag.status !== 0, "inventory rejects unknown flag");
 
+  // Regression (Fase 67.0): --max-files passthrough before targetDir does not treat value as target path
+  const maxFilesDir = path.join(tmp, "max-files-cap");
+  fs.mkdirSync(maxFilesDir, { recursive: true });
+  fs.writeFileSync(path.join(maxFilesDir, "a.js"), "export const a = 1;\n", "utf8");
+  fs.writeFileSync(path.join(maxFilesDir, "b.js"), "export const b = 2;\n", "utf8");
+  fs.writeFileSync(path.join(maxFilesDir, "c.js"), "export const c = 3;\n", "utf8");
+  const cappedCli = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", "--max-files", "2", maxFilesDir],
+    { encoding: "utf8" }
+  );
+  assert(cappedCli.status === 0, "cli inventory --max-files 2 <dir> succeeds");
+  const cappedCliJson = JSON.parse(cappedCli.stdout);
+  assert(
+    cappedCliJson.total_files_scanned === 2 && cappedCliJson.files_truncated === true,
+    "cli inventory --max-files passes ceiling to guard and reports files_truncated=true"
+  );
+
   const agentsDoc = path.join(workDir, "AGENTS.md");
   fs.writeFileSync(
     agentsDoc,
