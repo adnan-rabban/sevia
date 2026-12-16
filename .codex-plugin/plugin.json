@@ -34,6 +34,8 @@
       "Review this API endpoint for BOLA, SSRF, and injection",
       "Check this desktop/mobile app against sevia security rules"
     ],
+    "logo": "./assets/sevia-icon.png",
+    "composerIcon": "./assets/sevia-icon.png",
     "brandColor": "#38BDF8"
   }
 }

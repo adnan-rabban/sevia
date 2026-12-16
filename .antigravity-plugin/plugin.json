@@ -3,13 +3,26 @@
   "name": "sevia",
   "displayName": "Sevia",
   "version": "1.4.0",
-  "description": "Web, mobile, and desktop security filter with evidence-based audits.",
+  "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
   "logo": "assets/sevia-icon.png",
   "suggestedPrompts": [
     "Audit this web/backend module using sevia in after mode",
     "Review this API endpoint for BOLA, SSRF, and injection",
     "Check this mobile or desktop app against sevia security rules"
   ],
-  "author": "Adnan Rabbani",
-  "repository": "https://github.com/adnan-rabban/sevia"
+  "author": {
+    "name": "Adnan Rabbani",
+    "url": "https://github.com/adnan-rabban/sevia"
+  },
+  "homepage": "https://github.com/adnan-rabban/sevia",
+  "repository": "https://github.com/adnan-rabban/sevia",
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "appsec",
+    "owasp",
+    "web",
+    "mobile",
+    "desktop"
+  ]
 }

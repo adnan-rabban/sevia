@@ -6,7 +6,17 @@
   "author": {
     "name": "Adnan Rabbani"
   },
+  "homepage": "https://github.com/adnan-rabban/sevia",
   "repository": "https://github.com/adnan-rabban/sevia",
   "license": "MIT",
+  "logo": "./assets/sevia-icon.png",
+  "keywords": [
+    "security",
+    "appsec",
+    "owasp",
+    "web",
+    "mobile",
+    "desktop"
+  ],
   "skills": "./skills"
 }

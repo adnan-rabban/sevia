@@ -636,6 +636,122 @@ def check_open_redirect_guidance() -> None:
         err("skills/web-security/resources/06-frontend-client-web.md: safeRedirectPath must fail closed on invalid URLs and reject a normalized '//' pathname")
 
 
+def check_plugin_manifests() -> None:
+    def load_json(rel: str):
+        raw = read_text(rel)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+
+    def check_asset_ref(rel: str, field: str, val) -> None:
+        if not isinstance(val, str) or not val.strip():
+            err(f"{rel}: '{field}' must be a non-empty relative path")
+            return
+        if val.startswith("/") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", val):
+            err(f"{rel}: '{field}' must be a relative local path (got '{val}')")
+            return
+        norm = val[2:] if val.startswith("./") else val
+        full = os.path.realpath(os.path.join(ROOT, norm))
+        root_real = os.path.realpath(ROOT)
+        if not full.startswith(root_real + os.sep) or not os.path.isfile(full):
+            err(f"{rel}: '{field}' target '{val}' does not exist on disk")
+
+    root_agy = load_json("plugin.json")
+    dot_agy = load_json(".antigravity-plugin/plugin.json")
+    for rel, data in (("plugin.json", root_agy), (".antigravity-plugin/plugin.json", dot_agy)):
+        if not isinstance(data, dict):
+            continue
+        if "skills" in data:
+            err(f"{rel}: omit 'skills' when using the default skills/ directory (Antigravity auto-loads skills/)")
+        for req in ("$schema", "displayName", "logo", "suggestedPrompts", "license", "homepage", "keywords"):
+            if req not in data:
+                err(f"{rel}: missing recommended Antigravity manifest field '{req}'")
+        if "logo" in data:
+            check_asset_ref(rel, "logo", data["logo"])
+            if isinstance(data["logo"], str) and data["logo"].startswith("./"):
+                err(f"{rel}: Antigravity 'logo' should use 'assets/...' without leading './'")
+        prompts = data.get("suggestedPrompts")
+        if not isinstance(prompts, list) or not (1 <= len(prompts) <= 3):
+            err(f"{rel}: 'suggestedPrompts' must contain 1 to 3 prompts")
+    if isinstance(root_agy, dict) and isinstance(dot_agy, dict) and root_agy != dot_agy:
+        err("plugin.json and .antigravity-plugin/plugin.json are out of sync")
+
+    codex_mkt = load_json(".agents/plugins/marketplace.json")
+    if isinstance(codex_mkt, dict):
+        if not isinstance(codex_mkt.get("interface"), dict) or not codex_mkt["interface"].get("displayName"):
+            err(".agents/plugins/marketplace.json: missing interface.displayName")
+        for idx, plug in enumerate(codex_mkt.get("plugins", [])):
+            src = plug.get("source")
+            if not isinstance(src, dict) or src.get("source") != "local" or not src.get("path"):
+                err(f".agents/plugins/marketplace.json: plugins[{idx}].source must be object {{source: 'local', path: './'}}")
+            if not isinstance(plug.get("policy"), dict) or not plug.get("category"):
+                err(f".agents/plugins/marketplace.json: plugins[{idx}] missing policy or category")
+
+    strict_plugins = (
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".cursor-plugin/plugin.json",
+        ".cline-plugin/plugin.json",
+        ".kimi-plugin/plugin.json",
+        ".qoder-plugin/plugin.json",
+    )
+    for rel in strict_plugins:
+        data = load_json(rel)
+        if not isinstance(data, dict):
+            continue
+        author = data.get("author")
+        if not isinstance(author, dict) or not author.get("name"):
+            err(f"{rel}: 'author' must be an object with 'name'")
+        skills = data.get("skills")
+        if not isinstance(skills, str) or skills.rstrip("/") != "./skills":
+            err(f"{rel}: 'skills' must be directory string './skills' or './skills/' (got {skills!r})")
+
+    codex = load_json(".codex-plugin/plugin.json")
+    if isinstance(codex, dict):
+        iface = codex.get("interface")
+        if not isinstance(iface, dict):
+            err(".codex-plugin/plugin.json: missing 'interface' block")
+        else:
+            for req in ("displayName", "logo", "composerIcon", "defaultPrompt", "category", "capabilities"):
+                if req not in iface:
+                    err(f".codex-plugin/plugin.json: interface missing '{req}'")
+            for img_field in ("logo", "composerIcon"):
+                if img_field in iface:
+                    check_asset_ref(".codex-plugin/plugin.json", f"interface.{img_field}", iface[img_field])
+
+    cursor = load_json(".cursor-plugin/plugin.json")
+    if isinstance(cursor, dict):
+        for req in ("displayName", "logo", "homepage", "keywords"):
+            if req not in cursor:
+                err(f".cursor-plugin/plugin.json: missing '{req}'")
+        if "logo" in cursor:
+            check_asset_ref(".cursor-plugin/plugin.json", "logo", cursor["logo"])
+
+    gemini = load_json("gemini-extension.json")
+    if isinstance(gemini, dict) and "skills" in gemini:
+        err("gemini-extension.json: 'skills' is not a valid Gemini CLI extension key (skills/ is auto-discovered)")
+
+    claude_mkt = load_json(".claude-plugin/marketplace.json")
+    if isinstance(claude_mkt, dict):
+        for idx, plug in enumerate(claude_mkt.get("plugins", [])):
+            if plug.get("strict") is not True:
+                err(f".claude-plugin/marketplace.json: plugins[{idx}] must set 'strict': true")
+            if "skills" in plug:
+                err(f".claude-plugin/marketplace.json: plugins[{idx}] must not duplicate 'skills' declared in plugin.json")
+
+    omp_mkt = load_json(".omp-plugin/marketplace.json")
+    if isinstance(omp_mkt, dict):
+        for req in ("version", "description", "owner"):
+            if req not in omp_mkt:
+                err(f".omp-plugin/marketplace.json: missing '{req}'")
+        for idx, plug in enumerate(omp_mkt.get("plugins", [])):
+            if plug.get("skills") != ["./skills"]:
+                err(f".omp-plugin/marketplace.json: plugins[{idx}].skills must be ['./skills']")
+
+
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
     mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
@@ -654,6 +770,7 @@ def main() -> int:
     check_no_hardcoded_versions()
     check_budgets_and_stoplines()
     check_open_redirect_guidance()
+    check_plugin_manifests()
     check_version_sync()
 
     if ERRORS:

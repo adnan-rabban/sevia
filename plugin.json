@@ -11,13 +11,18 @@
     "Check this mobile or desktop app against sevia security rules"
   ],
   "author": {
-    "name": "Adnan Rabbani"
+    "name": "Adnan Rabbani",
+    "url": "https://github.com/adnan-rabban/sevia"
   },
+  "homepage": "https://github.com/adnan-rabban/sevia",
   "repository": "https://github.com/adnan-rabban/sevia",
   "license": "MIT",
-  "skills": [
-    "./skills/web-security",
-    "./skills/mobile-security",
-    "./skills/desktop-security"
+  "keywords": [
+    "security",
+    "appsec",
+    "owasp",
+    "web",
+    "mobile",
+    "desktop"
   ]
 }
