@@ -142,6 +142,7 @@ jobs:
 
             const staleWarnings = Array.isArray(base?.stale_warnings) ? base.stale_warnings : [];
             const baseChanges = Array.isArray(base?.changes) ? base.changes : [];
+            const kevUncovered = [];
             const highLeads = [];
             const otherUncovered = [];
 
@@ -150,25 +151,35 @@ jobs:
                 for (const a of data.advisories || []) {
                   if (a.covered_in_skill) continue;
                   const sev = String(a.severity || "UNKNOWN").toUpperCase();
-                  if ((sev === "CRITICAL" || sev === "HIGH") && a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG") {
-                    highLeads.push({ platform, ...a, severity: sev });
+                  const entry = { platform, ...a, severity: sev };
+                  if (entry.in_kev) {
+                    kevUncovered.push(entry);
+                  } else if ((sev === "CRITICAL" || sev === "HIGH") && a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG") {
+                    highLeads.push(entry);
                   } else {
-                    otherUncovered.push({ platform, ...a, severity: sev });
+                    otherUncovered.push(entry);
                   }
                 }
               }
             }
 
             const sevOrder = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, UNKNOWN: 0 };
-            highLeads.sort((a, b) => (sevOrder[b.severity] - sevOrder[a.severity]) || String(b.published || "").localeCompare(String(a.published || "")));
+            const sortByUrgency = (a, b) =>
+              (Number(Boolean(b.in_kev)) - Number(Boolean(a.in_kev))) ||
+              (sevOrder[b.severity] - sevOrder[a.severity]) ||
+              String(b.published || "").localeCompare(String(a.published || ""));
+            kevUncovered.sort(sortByUrgency);
+            highLeads.sort(sortByUrgency);
 
+            const kevVersionNote = radarOk && radar.kev_catalog_version ? `, CISA KEV \`${cleanText(radar.kev_catalog_version, 24)}\`` : "";
             const summaryLines = [
               `## sevia Security Baselines & Radar (${today})`,
               "",
               `- Trigger: \`${cleanText(eventName, 40)}\``,
               `- Baselines status: ${base ? (base.updated ? `**Updated (${baseChanges.length} bumps)**` : `Up to date (last updated \`${cleanText(base.last_updated || "unknown", 20)}\`)`) : "**Unavailable**"}`,
               `- Stale manual baselines (>30d): **${staleWarnings.length}**`,
-              `- Multi-platform radar: ${radarOk ? (radarHealthy ? `OK (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`, sources: \`${(radar.sources || []).join("+")}\`)` : `**Partial / degraded (${radarWarnings.length} feed warning(s))** (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`)`) : "**Degraded / failed**"}`,
+              `- Multi-platform radar: ${radarOk ? (radarHealthy ? `OK (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`, sources: \`${(radar.sources || []).join("+")}\`${kevVersionNote})` : `**Partial / degraded (${radarWarnings.length} feed warning(s))** (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`${kevVersionNote})`) : "**Degraded / failed**"}`,
+              `- Uncovered CISA \`[KEV]\` actively exploited CVEs: **${kevUncovered.length}**`,
               "",
             ];
 
@@ -196,16 +207,28 @@ jobs:
               summaryLines.push(
                 "### Multi-Platform Advisory Radar",
                 "",
-                "| Platform | Watched (pkgs/repos/nvd) | Advisories | Covered | Uncovered | HIGH/CRIT Leads |",
-                "|---|---:|---:|---:|---:|---:|"
+                "| Platform | Watched (pkgs/repos/nvd) | Advisories | `[KEV]` | Covered | Uncovered | HIGH/CRIT Leads |",
+                "|---|---:|---:|---:|---:|---:|---:|"
               );
               for (const [platform, data] of Object.entries(radar.platforms)) {
                 const platHighLeads = highLeads.filter((x) => x.platform === platform).length;
                 summaryLines.push(
-                  `| \`${platform}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | ${data.covered_count} | ${data.uncovered_count} | **${platHighLeads}** |`
+                  `| \`${platform}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | **${data.kev_count || 0}** | ${data.covered_count} | ${data.uncovered_count} | **${platHighLeads}** |`
                 );
               }
               summaryLines.push("");
+
+              if (kevUncovered.length > 0) {
+                summaryLines.push("### Urgent: Uncovered CISA `[KEV]` Actively Exploited CVEs", "");
+                summaryLines.push("| Priority | Platform | Published | ID | Package | Source | Summary |");
+                summaryLines.push("|---|---|---|---|---|---|---|");
+                for (const item of kevUncovered.slice(0, 40)) {
+                  summaryLines.push(
+                    `| **[KEV] ${item.severity}** | \`${item.platform}\` | ${cleanText(item.published, 16)} | \`${cleanText(item.id, 40)}\` | \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\` | \`${cleanText(item.source, 20)}\` | ${cleanText(item.summary, 120)} |`
+                  );
+                }
+                summaryLines.push("");
+              }
 
               if (highLeads.length > 0) {
                 summaryLines.push("### Uncovered HIGH/CRITICAL Pattern & Config Leads", "");
@@ -245,15 +268,29 @@ jobs:
               fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLines.join("\n")}\n`, "utf8");
             }
 
-            const hasIssueItems = highLeads.length > 0 || staleWarnings.length > 0;
+            const hasIssueItems = kevUncovered.length > 0 || highLeads.length > 0 || staleWarnings.length > 0;
             const issueLines = [
               "<!-- sevia-security-radar-rolling-issue -->",
               `> Automated rolling tracker updated in-place by [Check Security Baselines](${runUrl}) on **${today}**.`,
-              "> Covers uncovered `HIGH`/`CRITICAL` pattern or config leads across Web, Mobile, and Desktop plus manual baselines older than 30 days.",
+              "> Covers uncovered CISA `[KEV]` actively exploited CVEs, `HIGH`/`CRITICAL` pattern or config leads across Web, Mobile, and Desktop, plus manual baselines older than 30 days.",
               "",
             ];
 
             if (hasIssueItems) {
+              if (kevUncovered.length > 0) {
+                issueLines.push(`### Urgent: Uncovered CISA \`[KEV]\` Actively Exploited CVEs (${kevUncovered.length})`, "");
+                for (const item of kevUncovered.slice(0, 40)) {
+                  const fix = Array.isArray(item.fixed_versions) && item.fixed_versions.length > 0
+                    ? ` (fix: \`${cleanText(item.fixed_versions.slice(0, 2).join(", "), 40)}\`)`
+                    : "";
+                  const due = item.kev_due_date ? ` due:\`${cleanText(item.kev_due_date, 16)}\`` : "";
+                  issueLines.push(
+                    `- [ ] **[KEV] ${item.severity}** \`${item.platform}\` \`${cleanText(item.id, 40)}\` (${cleanText(item.published, 16)}${due}) — \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`${fix} [\`${cleanText(item.source, 20)}\`]: ${cleanText(item.summary, 140)}`
+                  );
+                }
+                issueLines.push("");
+              }
+
               if (highLeads.length > 0) {
                 issueLines.push(`### Uncovered HIGH/CRITICAL Pattern & Config Leads (${highLeads.length})`, "");
                 for (const item of highLeads.slice(0, 40)) {
@@ -287,7 +324,7 @@ jobs:
               );
             } else {
               issueLines.push(
-                `All clear as of **${today}**: no uncovered \`HIGH\`/\`CRITICAL\` pattern/config leads across Web, Mobile, or Desktop and no stale manual baselines.`,
+                `All clear as of **${today}**: no uncovered CISA \`[KEV]\` CVEs, no uncovered \`HIGH\`/\`CRITICAL\` pattern/config leads across Web, Mobile, or Desktop, and no stale manual baselines.`,
                 "",
                 `Latest workflow run: ${runUrl}`,
                 ""

@@ -25,7 +25,8 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 | New attack variant inside an existing rule | Relevant on-demand file under `skills/<skill>/resources/` (Tell / Why / Fix + checklist), plus at most one short clause in `SKILL.md` |
 | High-signal deterministic sink or config check | Relevant `skills/<skill>/scripts/*-guard.cjs` (`0` prompt tokens added) |
 | New language or framework stack | Conditional resource under `skills/<skill>/resources/stacks/` loaded only when that stack is detected |
-| Multi-stack evaluation cases | `tests/corpus/` (follow [tests/corpus/README.md](tests/corpus/README.md)) |
+| Industry-specific application domain | Conditional resource under `skills/<skill>/resources/domains/` loaded only when that domain is in scope |
+| Multi-stack evaluation cases | `tests/corpus/`, `tests/corpus-mobile/`, or `tests/corpus-desktop/` (follow [tests/corpus/README.md](tests/corpus/README.md)) |
 
 ## Local Checks
 
@@ -33,8 +34,9 @@ Run these commands before opening a pull request:
 
 ```bash
 npm test
-node scripts/check-baselines.mjs --dry-run   # when changing baselines.json or the checker
-npm pack --dry-run                           # when changing cli/, skills/, or package.json
+node scripts/check-baselines.mjs --dry-run                    # when changing baselines.json or the checker
+node scripts/check-advisories.mjs --check-watchlist           # when changing advisory radar watchlists
+npm pack --dry-run                                            # when changing cli/, skills/, or package.json
 ```
 
 `npm test` runs `validate` (`tests/validate_skills.py`), `test:guard` (3-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:smoke` (cross-OS CLI smoke tests), and `test:cli`.
@@ -42,3 +44,18 @@ npm pack --dry-run                           # when changing cli/, skills/, or p
 ## Corpus Contributions
 
 When adding cases to `tests/corpus/`, keep an approximate 1:1 ratio of vulnerable cases to syntactically similar `safe_decoy` counterparts, place each vulnerable case in its own isolated `*_vuln.*` file (`co_located_vulnerable_files: 0`), avoid test/fixture filenames that `audit-guard.cjs` skips by default, and use clearly synthetic placeholder strings instead of real secret key prefixes. Full rules live in [tests/corpus/README.md](tests/corpus/README.md).
+
+## Quarterly Research Curation (Non-CVE & Real-World Patterns)
+
+Automated feeds (`scripts/check-baselines.mjs` and `scripts/check-advisories.mjs` — OSV.dev, Packagist, GitHub Advisories, NVD 2.0, and CISA KEV) catch package CVEs, while non-CVE business-logic and protocol flaws rely on quarterly human curation from high-signal public sources:
+
+- **Web, Supply Chain & Cloud:** PortSwigger Research / *Top 10 Web Hacking Techniques*, Socket.dev Research, Snyk Security Research, OpenSSF, Chromium / WebKit / Mozilla Security Advisories, Cloudflare / AWS / Google Cloud Security Blogs (post-mortems), MITRE ATT&CK (Enterprise/Cloud/SaaS/Mobile), CIS Benchmarks, and OWASP Cheat Sheet Series.
+- **Real-World Bug Bounty Disclosures:** HackerOne Hacktivity, Bugcrowd, Intigriti, YesWeHack, and PentesterLand Writeups.
+- **Mobile (Android & iOS):** Android Security Bulletins (AOSP), Apple Security Releases, Oversecured Blog, NowSecure / Ostorlab Research, and OWASP MASTG / MASWE GitHub.
+- **Desktop (Windows, macOS & Linux):** Microsoft Security Response Center (MSRC), Apple Security Releases, Doyensec Research (Electron/Desktop), Objective-See (macOS), Zero Day Initiative (ZDI), Google Project Zero, Synacktiv, Trail of Bits, Black Hat / DEF CON / USENIX / NDSS, and RustSec / Electron / Tauri Security Advisories.
+
+Apply this strict **3-step curation filter** so skills stay compact and actionable:
+
+1. **Triage:** Confirm the finding is a recurring, generalizable code or config class (skip one-off company bugs, UX quirks, or pure legal paperwork).
+2. **Route:** Place general patterns in `resources/01`–`06`, framework-specific guidance in `resources/stacks/`, and industry-specific patterns in `resources/domains/`.
+3. **Distill (`Tell / Why / Fix`):** Condense writeups into compact `Tell / Why / Fix` entries + checklist items (never auto-scrape into `baselines.json`), surface deterministic sinks in `*-guard.cjs` where appropriate, and verify `npm test` and `SKILL.md` byte budgets pass.

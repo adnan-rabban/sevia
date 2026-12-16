@@ -2,11 +2,12 @@
 /**
  * Multi-platform security advisory radar for sevia (web, mobile, desktop).
  *
- * Combines 4 deterministic primary feeds to eliminate single-feed blind spots:
+ * Combines 5 deterministic primary feeds to eliminate single-feed blind spots:
  *   1. OSV.dev batch API (npm, PyPI, Go, crates.io, Packagist, Maven, Pub)
  *   2. Packagist Security Advisories API (zero-lag PHP ecosystem feed)
  *   3. GitHub Repository Security Advisories API (repo-level GHSAs not yet in OSV)
  *   4. NVD 2.0 CVE API (CNA-assigned mobile/plugin CVEs absent from OSV/GHSA)
+ *   5. CISA KEV JSON Catalog (cisagov/kev-data mirror -> [KEV] active-exploitation priority)
  *
  * Cross-references coverage against skills/<platform>-security/.
  * Dev-only maintainer tool (excluded from npm package; zero runtime dependencies).
@@ -14,7 +15,7 @@
  * Usage:
  *   node scripts/check-advisories.mjs [--platform web|mobile|desktop|all] [--days 180]
  *                                     [--min-severity LOW|MEDIUM|HIGH|CRITICAL]
- *                                     [--uncovered-only] [--no-nvd] [--no-github]
+ *                                     [--uncovered-only] [--no-nvd] [--no-github] [--no-kev]
  *                                     [--json] [--check-watchlist]
  */
 import fs from "node:fs";
@@ -244,7 +245,7 @@ function printUsage() {
       "Usage:",
       "  node scripts/check-advisories.mjs [--platform web|mobile|desktop|all] [--days <N>]",
       "                                    [--min-severity LOW|MEDIUM|HIGH|CRITICAL]",
-      "                                    [--uncovered-only] [--no-nvd] [--no-github]",
+      "                                    [--uncovered-only] [--no-nvd] [--no-github] [--no-kev]",
       "                                    [--json] [--check-watchlist]",
     ].join("\n")
   );
@@ -258,6 +259,7 @@ function parseArgs(argv) {
     uncoveredOnly: false,
     noNvd: false,
     noGithub: false,
+    noKev: false,
     json: false,
     checkWatchlist: false,
   };
@@ -274,6 +276,8 @@ function parseArgs(argv) {
       opts.noNvd = true;
     } else if (arg === "--no-github") {
       opts.noGithub = true;
+    } else if (arg === "--no-kev") {
+      opts.noKev = true;
     } else if (arg === "--check-watchlist") {
       opts.checkWatchlist = true;
     } else if (arg === "--platform") {
@@ -693,6 +697,48 @@ async function queryNvdProbes(probes, cutoffMs) {
   return { byKey, warnings };
 }
 
+const CISA_KEV_URLS = [
+  "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json",
+  "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+];
+
+async function queryCisaKev() {
+  const byCve = new Map();
+  const errors = [];
+  for (const url of CISA_KEV_URLS) {
+    try {
+      const data = await fetchJson(url, {
+        headers: { "User-Agent": "sevia-advisory-radar/1.0", Accept: "application/json" },
+      });
+      if (!data || !Array.isArray(data.vulnerabilities)) {
+        errors.push(`${url}: unexpected payload`);
+        continue;
+      }
+      for (const v of data.vulnerabilities) {
+        const id = String(v?.cveID || "").trim().toUpperCase();
+        if (!id) continue;
+        byCve.set(id, {
+          dateAdded: v.dateAdded || null,
+          dueDate: v.dueDate || null,
+          knownRansomwareCampaignUse: v.knownRansomwareCampaignUse || null,
+        });
+      }
+      return {
+        byCve,
+        catalogVersion: data.catalogVersion || null,
+        warnings: [],
+      };
+    } catch (err) {
+      errors.push(`${url}: ${err.message}`);
+    }
+  }
+  return {
+    byCve,
+    catalogVersion: null,
+    warnings: [`cisa_kev: ${errors.join(" | ")}`],
+  };
+}
+
 async function runRadar(opts) {
   const targetPlatforms = opts.platform === "all" ? VALID_PLATFORMS : [opts.platform];
   const cutoffDate = new Date(Date.now() - opts.days * 86400 * 1000);
@@ -739,7 +785,7 @@ async function runRadar(opts) {
   }
 
   const packagistPkgs = uniquePackages.filter((p) => p.ecosystem === "Packagist").map((p) => p.name);
-  const [vulnDetails, packagistExtra, ghRepoRes, nvdRes] = await Promise.all([
+  const [vulnDetails, packagistExtra, ghRepoRes, nvdRes, kevRes] = await Promise.all([
     fetchVulnsWithConcurrency([...candidateIds], 8),
     queryPackagistAdvisories(packagistPkgs, cutoffMs).catch((err) => {
       warnings.push(`packagist: ${err.message}`);
@@ -751,8 +797,11 @@ async function runRadar(opts) {
     opts.noNvd
       ? Promise.resolve({ byKey: new Map(), warnings: [] })
       : queryNvdProbes([...uniqueNvdMap.values()], cutoffMs),
+    opts.noKev
+      ? Promise.resolve({ byCve: new Map(), catalogVersion: null, warnings: [] })
+      : queryCisaKev(),
   ]);
-  warnings.push(...ghRepoRes.warnings, ...nvdRes.warnings);
+  warnings.push(...ghRepoRes.warnings, ...nvdRes.warnings, ...kevRes.warnings);
 
   const skillTextByPlatform = {};
   for (const platform of targetPlatforms) {
@@ -775,6 +824,15 @@ async function runRadar(opts) {
       const covered = dedupeTokens.some((tok) => skillMentionsToken(skillText, tok));
       if (opts.uncoveredOnly && covered) return;
 
+      let kevHit = null;
+      for (const tok of dedupeTokens) {
+        const hit = kevRes.byCve.get(tok.toUpperCase());
+        if (hit) {
+          kevHit = hit;
+          break;
+        }
+      }
+
       items.push({
         id: entry.id,
         osv_id: entry.osv_id,
@@ -784,6 +842,9 @@ async function runRadar(opts) {
         role: entry.role,
         published: entry.published,
         severity: entry.severity,
+        in_kev: Boolean(kevHit),
+        kev_date_added: kevHit ? kevHit.dateAdded : null,
+        kev_due_date: kevHit ? kevHit.dueDate : null,
         fixed_versions: entry.fixed_versions,
         summary: entry.summary,
         covered_in_skill: covered,
@@ -853,6 +914,8 @@ async function runRadar(opts) {
     }
 
     items.sort((a, b) => {
+      const kDiff = Number(b.in_kev) - Number(a.in_kev);
+      if (kDiff !== 0) return kDiff;
       const rDiff = (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0);
       if (rDiff !== 0) return rDiff;
       return b.published.localeCompare(a.published);
@@ -864,6 +927,8 @@ async function runRadar(opts) {
       watched_repos: (REPO_WATCHLIST[platform] || []).length,
       watched_nvd_probes: (NVD_WATCHLIST[platform] || []).length,
       total_advisories: items.length,
+      kev_count: items.filter((x) => x.in_kev).length,
+      uncovered_kev_count: uncovered.filter((x) => x.in_kev).length,
       covered_count: items.length - uncovered.length,
       uncovered_count: uncovered.length,
       investigate_pattern_count: uncovered.filter((x) => x.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG").length,
@@ -877,7 +942,14 @@ async function runRadar(opts) {
     window_days: opts.days,
     cutoff_date: cutoffDate.toISOString().slice(0, 10),
     min_severity: opts.minSeverity,
-    sources: ["osv", "packagist", ...(opts.noGithub ? [] : ["github_repo"]), ...(opts.noNvd ? [] : ["nvd"])],
+    sources: [
+      "osv",
+      "packagist",
+      ...(opts.noGithub ? [] : ["github_repo"]),
+      ...(opts.noNvd ? [] : ["nvd"]),
+      ...(opts.noKev ? [] : ["cisa_kev"]),
+    ],
+    kev_catalog_version: kevRes.catalogVersion,
     warnings,
     platforms: byPlatform,
   };
@@ -885,8 +957,9 @@ async function runRadar(opts) {
 
 function formatTextReport(report) {
   const lines = [];
+  const kevLabel = report.kev_catalog_version ? `, KEV: ${report.kev_catalog_version}` : "";
   lines.push(
-    `sevia Advisory Radar (window: last ${report.window_days}d since ${report.cutoff_date}, min severity: ${report.min_severity}, sources: ${report.sources.join("+")})`
+    `sevia Advisory Radar (window: last ${report.window_days}d since ${report.cutoff_date}, min severity: ${report.min_severity}, sources: ${report.sources.join("+")}${kevLabel})`
   );
   if (report.warnings.length > 0) {
     lines.push(`Warnings (${report.warnings.length}): ${report.warnings.slice(0, 4).join(" | ")}`);
@@ -894,7 +967,7 @@ function formatTextReport(report) {
   for (const [platform, data] of Object.entries(report.platforms)) {
     lines.push("");
     lines.push(
-      `=== ${platform.toUpperCase()} (${data.watched_packages} pkgs, ${data.watched_repos} repos, ${data.watched_nvd_probes} nvd | ${data.total_advisories} advisories | ${data.covered_count} covered | ${data.uncovered_count} uncovered | ${data.investigate_pattern_count} pattern/config leads) ===`
+      `=== ${platform.toUpperCase()} (${data.watched_packages} pkgs, ${data.watched_repos} repos, ${data.watched_nvd_probes} nvd | ${data.total_advisories} advisories | ${data.kev_count} KEV | ${data.covered_count} covered | ${data.uncovered_count} uncovered | ${data.investigate_pattern_count} pattern/config leads) ===`
     );
     if (data.advisories.length === 0) {
       lines.push("  (no matching advisories)");
@@ -902,9 +975,10 @@ function formatTextReport(report) {
     }
     for (const a of data.advisories) {
       const cov = a.covered_in_skill ? "COVERED" : a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG" ? "LEAD" : "BUMP";
+      const kevTag = a.in_kev ? "[KEV] " : "";
       const fix = a.fixed_versions.length > 0 ? ` fix:${a.fixed_versions.slice(0, 2).join(",")}` : "";
       lines.push(
-        `  [${cov}] ${a.severity.padEnd(8)} ${a.published} ${a.id} [${a.source}] (${a.ecosystem}:${a.package}${fix}) - ${a.summary}`
+        `  ${kevTag}[${cov}] ${a.severity.padEnd(8)} ${a.published} ${a.id} [${a.source}] (${a.ecosystem}:${a.package}${fix}) - ${a.summary}`
       );
     }
   }
