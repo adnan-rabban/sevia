@@ -130,17 +130,23 @@
   });
 
   export function safeRedirectPath(raw: string | null): string {
-    if (!raw || !/^\/(?![/\\])/.test(raw)) return '/dashboard'; // blocks //evil.com and /\evil.com
-    const resolved = new URL(raw, window.location.origin);
-    return resolved.origin === window.location.origin ? resolved.pathname + resolved.search + resolved.hash : '/dashboard';
+    if (!raw || /[\u0000-\u001f\u007f]/.test(raw) || !/^\/(?![/\\])/.test(raw)) return '/dashboard'; // blocks controls (/\t/evil.com), //evil.com, /\evil.com
+    try {
+      const resolved = new URL(raw, window.location.origin);
+      if (resolved.origin !== window.location.origin) return '/dashboard'; // enforces same-origin after WHATWG URL parsing
+      if (resolved.pathname.startsWith('//')) return '/dashboard'; // blocks /.//evil.com (normalizes to //evil.com)
+      return resolved.pathname + resolved.search + resolved.hash;
+    } catch {
+      return '/dashboard'; // fails closed on malformed URLs (e.g., /\t/[::1) or opaque "null" origin
+    }
   }
   ```
 
 ### Open Redirects, Backslash Normalization & `Referer` Secret URL Leakage (`WEB-06`, `WEB-02`, `SEC-29`)
 
 - **Tell:** Redirecting users via `window.location.href = params.get('redirect')` with weak checks (`startsWith('/') && !startsWith('//')` that still permit `/\evil.com`), or placing password-reset, magic-link, or OAuth tokens in URL query parameters on pages that load third-party images/scripts or link externally.
-- **Why:** Backslash normalization turns `/\evil.com` into an external redirect in browsers (phishing and OAuth code theft, `WEB-06`), while tokens in URLs leak to third-party domains via the HTTP `Referer` header and persist in browser history (`WEB-02`).
-- **Fix:** Validate redirect targets with `/^\/(?![/\\])/` plus `new URL(raw, origin).origin === origin` (or an explicit server-side origin allowlist), avoid putting sensitive tokens in query strings (or strip them immediately via `history.replaceState` + `POST` consumption), and set `Referrer-Policy: strict-origin-when-cross-origin` (or `no-referrer` on sensitive token routes) (`WEB-06`, `SEC-29`).
+- **Why:** Backslash normalization turns `/\evil.com` into an external redirect in browsers, tab/CR/LF stripping does the same to `/\t/evil.com`, and dot-segment removal turns a same-origin `/.//evil.com` into the protocol-relative pathname `//evil.com` (phishing and OAuth code theft, `WEB-06`), while tokens in URLs leak to third-party domains via the HTTP `Referer` header and persist in browser history (`WEB-02`).
+- **Fix:** Reject ASCII control characters, resolve redirect targets inside `try/catch` with `new URL(raw, origin)`, require `url.origin === origin` (or an explicit server-side origin allowlist), and reject any resulting `url.pathname` starting with `//` before re-emitting it as a relative path (a regex such as `/^\/(?![/\\])/` is never sufficient alone); keep sensitive tokens out of query strings (or strip immediately via `history.replaceState` + `POST` consumption) and set `Referrer-Policy: strict-origin-when-cross-origin` (or `no-referrer` on sensitive token routes) (`WEB-06`, `SEC-29`).
 
 ### Service Worker Hijacking & Persistent Cache API Leakage (`WEB-01`, `WEB-02`, `WEB-07`)
 
@@ -162,6 +168,6 @@
 - [ ] Cookie-authenticated mutations enforce `SameSite`, HMAC-bound CSRF tokens, exact CORS origins, `COOP`/`CORP` (+ `COEP` where full Cross-Origin Isolation is needed), `Partitioned` (CHIPS) only for explicit third-party embeds, and a pre-auth Fetch Metadata (`Sec-Fetch-Site`) guard with `Vary` (`WEB-04`, `SEC-15`).
 - [ ] Client state avoids DOM-clobberable globals, client parsers block `__proto__`/`constructor`/`prototype`, and client `fetch()` path parameters are regex-validated and `encodeURIComponent`-encoded against CSPT (`WEB-01`, `WEB-04`, `SEC-04`).
 - [ ] `postMessage` handlers verify exact `event.origin` and schemas (never `'*'`), and untrusted iframes never combine `allow-scripts` + `allow-same-origin` on the main origin (`WEB-05`, `WEB-01`).
-- [ ] Redirect targets block `//` and `/\` bypasses via strict same-origin/allowlist checks, tokens stay out of query strings, and `Referrer-Policy` prevents cross-origin leakage (`WEB-06`, `SEC-29`).
+- [ ] Redirect targets reject control chars and block `//`, `/\`, `/\t/`, and `/.//` bypasses via `try/catch` `new URL()` origin checks plus a `//` check on any re-emitted pathname, tokens stay out of query strings, and `Referrer-Policy` prevents cross-origin leakage (`WEB-06`, `SEC-29`).
 - [ ] Service Workers register only hardcoded static same-origin scripts and never cache authenticated API/PII responses across logout (`WEB-01`, `WEB-02`).
 - [ ] Versioned CDN assets use SRI, auth/checkout pages avoid third-party marketing scripts, SSR/RSC client props use minimal DTOs, Session Replay masks PII/secrets, and authorization is enforced server-side (`WEB-07`, `SEC-03`, `SEC-11`).

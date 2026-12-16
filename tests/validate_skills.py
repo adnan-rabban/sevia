@@ -625,6 +625,17 @@ def check_desktop_standards_coverage() -> None:
         err("skills/desktop-security/resources/stacks/rust-native.md: unsafe wry origin prefix check (.starts_with(\"app://...\")) found; use url::Url::parse")
 
 
+def check_open_redirect_guidance() -> None:
+    skill = read_text("skills/web-security/SKILL.md")
+    web06 = next((l for l in skill.splitlines() if l.startswith("- **WEB-06")), "")
+    if "url.origin === origin" not in web06 or ".test(url)" in web06:
+        err("skills/web-security/SKILL.md: WEB-06 must require an origin check on the resolved URL, not a regex-only check")
+
+    res = read_text("skills/web-security/resources/06-frontend-client-web.md")
+    if "resolved.pathname.startsWith('//')" not in res or "catch {" not in res:
+        err("skills/web-security/resources/06-frontend-client-web.md: safeRedirectPath must fail closed on invalid URLs and reject a normalized '//' pathname")
+
+
 def main() -> int:
     web = check_frontmatter("skills/web-security/SKILL.md", "web-security")
     mob = check_frontmatter("skills/mobile-security/SKILL.md", "mobile-security")
@@ -642,6 +653,7 @@ def main() -> int:
     check_desktop_standards_coverage()
     check_no_hardcoded_versions()
     check_budgets_and_stoplines()
+    check_open_redirect_guidance()
     check_version_sync()
 
     if ERRORS:
