@@ -21,15 +21,39 @@ const IGNORE_DIRS = new Set([
   '.next',
   '.nuxt',
   '.svelte-kit',
-  'dist',
-  'build',
   'coverage',
   '__pycache__',
   '.venv',
   'venv',
   'vendor',
-  'target',
 ]);
+const BUILD_OUTPUT_DIRS = new Set(['dist', 'build', 'out', 'target']);
+const PROJECT_MANIFEST_NAMES = new Set([
+  'package.json',
+  'Cargo.toml',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'pyproject.toml',
+  'setup.py',
+  'go.mod',
+  'composer.json',
+  'CMakeLists.txt',
+  'Makefile',
+  'pubspec.yaml',
+  'tsconfig.json',
+  'build.sbt',
+  'wails.json',
+  'tauri.conf.json',
+]);
+function isProjectManifestEntry(entry) {
+  if (PROJECT_MANIFEST_NAMES.has(entry.name)) return true;
+  if (entry.isFile() && /\.(?:csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
+  return false;
+}
 
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 
@@ -116,7 +140,7 @@ const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
 const DOCKER_COMPOSE_RE = /^docker-compose.*\.ya?ml$|^compose.*\.ya?ml$/i;
 const DOCKERFILE_RE = /^Dockerfile(?:\..+)?$|\.Dockerfile$/i;
 const REQUIREMENTS_RE = /^requirements.*\.txt$/i;
-const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const SHELL_SCRIPT_EXTS = new Set(['.sh', '.ps1', '.bat', '.cmd']);
 const INSTALLER_SCRIPT_RE =
   /^(?:install|setup|deploy|bootstrap|entrypoint|start|init|run|release|build)(?:[._-].*)?\.(?:sh|ps1|bat|cmd)$/i;
@@ -994,17 +1018,22 @@ function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES, tracker = null) {
     } catch {
       return;
     }
+    const isProjectRoot = dir === rootDir || entries.some((e) => isProjectManifestEntry(e));
     for (const entry of entries) {
       if (truncated) return;
       const fullPath = path.join(dir, entry.name);
-      if (IGNORE_DIRS.has(entry.name)) {
-        if (entry.isDirectory() && !QUIET_IGNORE_DIRS.has(entry.name)) {
-          recordSkippedDir(tracker, toPosixPath(path.relative(rootDir, fullPath)), 'ignored_dir');
-        }
-        continue;
-      }
       if (entry.isDirectory()) {
         const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        if (IGNORE_DIRS.has(entry.name)) {
+          if (!QUIET_IGNORE_DIRS.has(entry.name)) {
+            recordSkippedDir(tracker, relPosix, 'ignored_dir');
+          }
+          continue;
+        }
+        if (isProjectRoot && BUILD_OUTPUT_DIRS.has(entry.name)) {
+          recordSkippedDir(tracker, relPosix, 'ignored_dir');
+          continue;
+        }
         if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) {
           recordSkippedDir(tracker, relPosix, 'installed_skills_dir');
           continue;
@@ -1241,6 +1270,7 @@ function buildInventory(targetDir = '.', options = {}) {
       entryPoints.push({ file: posixRel, line: 1, categories: ['shell_installer'] });
     }
 
+    const isCandidate = CODE_EXTS.has(ext) || isRedFlagCandidateFile(ext, base, posixRel);
     const scanCode = CODE_EXTS.has(ext) && !isTestFile;
     let applicableRedFlags = [];
     if (isRedFlagCandidateFile(ext, base, posixRel)) {
@@ -1249,6 +1279,9 @@ function buildInventory(targetDir = '.', options = {}) {
       } else {
         applicableRedFlags = RED_FLAG_RULES.filter((r) => r.matchFile(ext, base, posixRel));
       }
+    }
+    if (isTestFile && isCandidate) {
+      recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
     }
 
     if (!scanCode && applicableRedFlags.length === 0) continue;
@@ -2260,6 +2293,42 @@ function runSelfTest() {
     );
     assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
     assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
+
+    // Regression (v1.4.2): nested production paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
+    const prodPathsDir = path.join(tmpCov, 'prod-paths');
+    const prodFiles = [
+      'app/api/spec/route.ts',
+      'src/mocks/client.ts',
+      'app/api/build/route.ts',
+      'src/target/client.ts',
+    ];
+    for (const rel of prodFiles) {
+      const full = path.join(prodPathsDir, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, 'export const agent = new https.Agent({ rejectUnauthorized: false });\n');
+    }
+    const prodInv = buildInventory(prodPathsDir);
+    for (const rel of prodFiles) {
+      assert(
+        prodInv.red_flags.some((rf) => rf.file === rel && rf.id === 'tls_reject_unauthorized_false'),
+        `scans production code under ${rel}`
+      );
+    }
+    assert(prodInv.coverage.complete === true, 'coverage.complete is true when all nested prod paths are scanned');
+
+    // Add a real test file & a sub-project manifest build dir -> both reported in coverage with complete: false
+    fs.mkdirSync(path.join(prodPathsDir, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(prodPathsDir, 'tests', 'tls.test.ts'), 'const a = { rejectUnauthorized: false };\n');
+    fs.mkdirSync(path.join(prodPathsDir, 'packages', 'worker', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(prodPathsDir, 'packages', 'worker', 'package.json'), '{"name":"worker"}\n');
+    fs.writeFileSync(path.join(prodPathsDir, 'packages', 'worker', 'dist', 'bundle.js'), 'const b = { rejectUnauthorized: false };\n');
+    const mixedInv = buildInventory(prodPathsDir);
+    assert(
+      mixedInv.coverage.complete === false &&
+        mixedInv.coverage.skipped_files.some((f) => f.file === 'tests/tls.test.ts' && f.reason === 'test_or_fixture') &&
+        mixedInv.coverage.skipped_dirs.some((d) => d.path === 'packages/worker/dist' && d.reason === 'ignored_dir'),
+      'coverage reports skipped test files and sub-project build output dirs with complete: false'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }

@@ -483,6 +483,94 @@ try {
     "cli inventory --max-files passes ceiling to guard and reports files_truncated=true"
   );
 
+  // Regression (v1.4.2): monorepo auto-detect runs web guard for unclassified backend package.json alongside mobile
+  const monoDir = path.join(tmp, "monorepo-mobile-nest");
+  fs.mkdirSync(path.join(monoDir, "mobile"), { recursive: true });
+  fs.mkdirSync(path.join(monoDir, "backend", "src"), { recursive: true });
+  fs.writeFileSync(path.join(monoDir, "mobile", "package.json"), '{"name":"mobile","dependencies":{"expo":"54.0.0"}}\n', "utf8");
+  fs.writeFileSync(
+    path.join(monoDir, "backend", "package.json"),
+    '{"name":"backend","dependencies":{"@nestjs/core":"11.0.0"}}\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(monoDir, "backend", "src", "db.ts"),
+    "export const tls = { rejectUnauthorized: false };\n",
+    "utf8"
+  );
+  const monoAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", monoDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(monoAuto.status === 2, `monorepo mobile + NestJS backend must exit 2 on red flag (got ${monoAuto.status})`);
+  const monoJson = JSON.parse(monoAuto.stdout);
+  assert(
+    Array.isArray(monoJson.platforms) &&
+      monoJson.platforms.includes("web") &&
+      monoJson.platforms.includes("mobile") &&
+      monoJson.total_red_flags === 1,
+    "monorepo auto-detect runs both web and mobile guards and catches backend red flag"
+  );
+
+  // Virtual workspace root package.json (workspaces only, no deps) stays mobile-only when all members are mobile
+  const wsMobileDir = path.join(tmp, "monorepo-mobile-only-ws");
+  fs.mkdirSync(path.join(wsMobileDir, "apps", "mobile"), { recursive: true });
+  fs.writeFileSync(path.join(wsMobileDir, "package.json"), '{"private":true,"workspaces":["apps/*"]}\n', "utf8");
+  fs.writeFileSync(
+    path.join(wsMobileDir, "apps", "mobile", "package.json"),
+    '{"name":"mobile","dependencies":{"expo":"54.0.0"}}\n',
+    "utf8"
+  );
+  const wsMobileAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", wsMobileDir], {
+    encoding: "utf8",
+  });
+  assert(
+    wsMobileAuto.status === 0 && JSON.parse(wsMobileAuto.stdout).platform === "mobile",
+    "virtual workspace root package.json without backend packages stays mobile-only"
+  );
+
+  // Regression (v1.4.2): nested production paths spec/, mocks/, build/, target/ are scanned; skipped paths set complete: false
+  const prodPathsDir = path.join(tmp, "prod-nested-paths");
+  const prodPaths = [
+    "app/api/spec/route.ts",
+    "src/mocks/client.ts",
+    "app/api/build/route.ts",
+    "src/target/client.ts",
+  ];
+  for (const rel of prodPaths) {
+    const full = path.join(prodPathsDir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, "export const tls = { rejectUnauthorized: false };\n", "utf8");
+  }
+  const prodAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", prodPathsDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(prodAuto.status === 2, `nested prod paths must exit 2 (got ${prodAuto.status})`);
+  const prodAutoJson = JSON.parse(prodAuto.stdout);
+  assert(
+    prodAutoJson.total_red_flags === 4 &&
+      prodPaths.every((p) => prodAutoJson.red_flags.some((rf) => rf.file === p)) &&
+      prodAutoJson.coverage.complete === true,
+    "all 4 nested production paths (spec/, mocks/, build/, target/) are scanned with coverage.complete=true"
+  );
+  fs.mkdirSync(path.join(prodPathsDir, "build"), { recursive: true });
+  fs.writeFileSync(path.join(prodPathsDir, "build", "gen.js"), "const x = 1;\n", "utf8");
+  fs.mkdirSync(path.join(prodPathsDir, "tests"), { recursive: true });
+  fs.writeFileSync(path.join(prodPathsDir, "tests", "tls.test.ts"), "const x = { rejectUnauthorized: false };\n", "utf8");
+  const prodSkipped = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", prodPathsDir], {
+    encoding: "utf8",
+  });
+  const prodSkippedJson = JSON.parse(prodSkipped.stdout);
+  assert(
+    prodSkippedJson.coverage.complete === false &&
+      prodSkippedJson.coverage.skipped_dirs.some((d) => d.path === "build" && d.reason === "ignored_dir") &&
+      prodSkippedJson.coverage.skipped_files.some((f) => f.file === "tests/tls.test.ts" && f.reason === "test_or_fixture"),
+    "root build/ and tests/ files skipped by default appear in coverage with complete=false"
+  );
+
   const agentsDoc = path.join(workDir, "AGENTS.md");
   fs.writeFileSync(
     agentsDoc,

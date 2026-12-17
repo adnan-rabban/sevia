@@ -18,11 +18,7 @@ const path = require('node:path');
 const IGNORE_DIRS = new Set([
   '.git',
   'node_modules',
-  'dist',
-  'build',
-  'out',
   'coverage',
-  'target',
   'Pods',
   'DerivedData',
   '__pycache__',
@@ -31,9 +27,34 @@ const IGNORE_DIRS = new Set([
   'vendor',
   '.dart_tool',
   '.gradle',
-  'bin',
-  'obj',
 ]);
+const BUILD_OUTPUT_DIRS = new Set(['dist', 'build', 'out', 'target', 'bin', 'obj']);
+const PROJECT_MANIFEST_NAMES = new Set([
+  'package.json',
+  'Cargo.toml',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'pyproject.toml',
+  'setup.py',
+  'go.mod',
+  'composer.json',
+  'CMakeLists.txt',
+  'Makefile',
+  'pubspec.yaml',
+  'tsconfig.json',
+  'build.sbt',
+  'wails.json',
+  'tauri.conf.json',
+]);
+function isProjectManifestEntry(entry) {
+  if (PROJECT_MANIFEST_NAMES.has(entry.name)) return true;
+  if (entry.isFile() && /\.(?:csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
+  return false;
+}
 
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -100,7 +121,7 @@ const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
 const ELECTRON_CONTEXT_RE = /\b(?:BrowserWindow|WebContentsView|webPreferences|electron|webviewTag|contextIsolation|nodeIntegration)\b/;
-const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[^/]+(?:Tests|UITests)(?:\/|$)/;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:rs|go)$|(?:Test|Tests)\.(?:cs|swift)$)/;
 
@@ -901,17 +922,22 @@ function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES, tracker = null) {
     } catch {
       return;
     }
+    const isProjectRoot = dir === rootDir || entries.some((e) => isProjectManifestEntry(e));
     for (const entry of entries) {
       if (truncated) return;
       const fullPath = path.join(dir, entry.name);
-      if (IGNORE_DIRS.has(entry.name)) {
-        if (entry.isDirectory() && !QUIET_IGNORE_DIRS.has(entry.name)) {
-          recordSkippedDir(tracker, toPosixPath(path.relative(rootDir, fullPath)), 'ignored_dir');
-        }
-        continue;
-      }
       if (entry.isDirectory()) {
         const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        if (IGNORE_DIRS.has(entry.name)) {
+          if (!QUIET_IGNORE_DIRS.has(entry.name)) {
+            recordSkippedDir(tracker, relPosix, 'ignored_dir');
+          }
+          continue;
+        }
+        if (isProjectRoot && BUILD_OUTPUT_DIRS.has(entry.name)) {
+          recordSkippedDir(tracker, relPosix, 'ignored_dir');
+          continue;
+        }
         if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) {
           recordSkippedDir(tracker, relPosix, 'installed_skills_dir');
           continue;
@@ -1251,6 +1277,9 @@ function buildInventory(targetDir = '.', options = {}) {
     const isCrossOsIosApple =
       APPLE_DESKTOP_EXTS.has(ext) &&
       (IOS_PATH_RE.test(posixRel) || (rootIsIosOnly && !/(?:^|\/)macos\//i.test(posixRel)));
+    const isCandidate =
+      !isCrossOsIosApple &&
+      (CODE_EXTS.has(ext) || TAURI_CONF_RE.test(base) || TAURI_CAP_RE.test(posixRel) || isRedFlagCandidateFile(ext, base, posixRel));
     const scanCode =
       !isCrossOsIosApple &&
       (includeTests || !isTestFile) &&
@@ -1262,6 +1291,9 @@ function buildInventory(targetDir = '.', options = {}) {
       } else {
         applicableRedFlags = RED_FLAG_RULES.filter((r) => r.matchFile(ext, base, posixRel));
       }
+    }
+    if (!includeTests && isTestFile && isCandidate) {
+      recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
     }
 
     if (!scanCode && applicableRedFlags.length === 0) continue;
@@ -2012,6 +2044,33 @@ function runSelfTest() {
     );
     assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
     assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
+
+    // Regression (v1.4.2): nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
+    const prodPathsDir = path.join(tmpCov, 'prod-paths');
+    const prodFiles = [
+      'src/spec/window.ts',
+      'src/mocks/window.ts',
+      'src/build/window.ts',
+      'src/target/window.ts',
+    ];
+    for (const rel of prodFiles) {
+      const full = path.join(prodPathsDir, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, 'new BrowserWindow({ webPreferences: { nodeIntegration: true } });\n');
+    }
+    const prodInv = buildInventory(prodPathsDir);
+    for (const rel of prodFiles) {
+      assert(prodInv.red_flags.some((rf) => rf.file === rel), `scans desktop source under ${rel}`);
+    }
+    assert(prodInv.coverage.complete === true, 'desktop coverage.complete is true when nested source paths are scanned');
+    fs.mkdirSync(path.join(prodPathsDir, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(prodPathsDir, 'tests', 'window.test.ts'), 'new BrowserWindow({ webPreferences: { nodeIntegration: true } });\n');
+    const skipInv = buildInventory(prodPathsDir);
+    assert(
+      skipInv.coverage.complete === false &&
+        skipInv.coverage.skipped_files.some((f) => f.file === 'tests/window.test.ts' && f.reason === 'test_or_fixture'),
+      'desktop coverage reports skipped test files with complete: false'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }

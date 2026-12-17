@@ -23,12 +23,36 @@ const IGNORE_DIRS = new Set([
   '.gradle',
   'Pods',
   'DerivedData',
-  'build',
-  'dist',
   'coverage',
-  'target',
   '__pycache__',
 ]);
+const BUILD_OUTPUT_DIRS = new Set(['dist', 'build', 'target']);
+const PROJECT_MANIFEST_NAMES = new Set([
+  'package.json',
+  'Cargo.toml',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'pyproject.toml',
+  'setup.py',
+  'go.mod',
+  'composer.json',
+  'CMakeLists.txt',
+  'Makefile',
+  'pubspec.yaml',
+  'tsconfig.json',
+  'build.sbt',
+  'wails.json',
+  'tauri.conf.json',
+]);
+function isProjectManifestEntry(entry) {
+  if (PROJECT_MANIFEST_NAMES.has(entry.name)) return true;
+  if (entry.isFile() && /\.(?:csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
+  return false;
+}
 
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -78,7 +102,7 @@ const INFO_PLIST_RE = /(?:^|-)Info\.plist$/i;
 const RES_XML_RE = /(?:^|\/)res\/xml\/[^/]+\.xml$/i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
 const TEST_DIR_RE =
-  /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|androidTest|androidTestDebug|testFixtures|integration_test|__tests__|__mocks__|fixtures?|mocks?|spec|specs|e2e)(?:\/|$)/i;
+  /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|androidTest|androidTestDebug|testFixtures|integration_test|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[A-Za-z0-9_-]+(?:UI)?Tests(?:\/|$)/;
 const TEST_FILE_RE =
   /(?:\.(?:test|spec|e2e)\.[^.]+$|_test(?:\.mocks)?\.dart$|_test\.rs$|(?:Test|Tests|IT)\.(?:kt|java|swift|m|mm)$)/;
@@ -608,17 +632,22 @@ function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES, tracker = null) {
     } catch {
       return;
     }
+    const isProjectRoot = dir === rootDir || entries.some((e) => isProjectManifestEntry(e));
     for (const entry of entries) {
       if (truncated) return;
       const fullPath = path.join(dir, entry.name);
-      if (IGNORE_DIRS.has(entry.name)) {
-        if (entry.isDirectory() && !QUIET_IGNORE_DIRS.has(entry.name)) {
-          recordSkippedDir(tracker, toPosixPath(path.relative(rootDir, fullPath)), 'ignored_dir');
-        }
-        continue;
-      }
       if (entry.isDirectory()) {
         const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        if (IGNORE_DIRS.has(entry.name)) {
+          if (!QUIET_IGNORE_DIRS.has(entry.name)) {
+            recordSkippedDir(tracker, relPosix, 'ignored_dir');
+          }
+          continue;
+        }
+        if (isProjectRoot && BUILD_OUTPUT_DIRS.has(entry.name)) {
+          recordSkippedDir(tracker, relPosix, 'ignored_dir');
+          continue;
+        }
         if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) {
           recordSkippedDir(tracker, relPosix, 'installed_skills_dir');
           continue;
@@ -836,6 +865,7 @@ function buildInventory(targetDir = '.', options = {}) {
     }
 
     const isCrossOsMacApple = MACOS_PATH_RE.test(posixRel) && APPLE_MOBILE_EXTS.has(ext);
+    const isCandidate = !isCrossOsMacApple && (CODE_EXTS.has(ext) || isRedFlagCandidateFile(ext, base, posixRel));
     const scanCode = !isCrossOsMacApple && !isTestFile && CODE_EXTS.has(ext);
     let applicableRedFlags = [];
     if (isRedFlagCandidateFile(ext, base, posixRel)) {
@@ -844,6 +874,9 @@ function buildInventory(targetDir = '.', options = {}) {
       } else {
         applicableRedFlags = RED_FLAG_RULES.filter((r) => r.matchFile(ext, base, posixRel));
       }
+    }
+    if (isTestFile && isCandidate) {
+      recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
     }
 
     if (!scanCode && applicableRedFlags.length === 0) continue;
@@ -1517,6 +1550,33 @@ function runSelfTest() {
     );
     assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
     assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
+
+    // Regression (v1.4.2): nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
+    const prodPathsDir = path.join(tmpCov, 'prod-paths');
+    const prodFiles = [
+      'src/spec/client.ts',
+      'src/mocks/client.ts',
+      'src/build/client.ts',
+      'src/target/client.ts',
+    ];
+    for (const rel of prodFiles) {
+      const full = path.join(prodPathsDir, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, 'const k = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;\n');
+    }
+    const prodInv = buildInventory(prodPathsDir);
+    for (const rel of prodFiles) {
+      assert(prodInv.red_flags.some((rf) => rf.file === rel), `scans mobile source under ${rel}`);
+    }
+    assert(prodInv.coverage.complete === true, 'mobile coverage.complete is true when nested source paths are scanned');
+    fs.mkdirSync(path.join(prodPathsDir, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(prodPathsDir, 'tests', 'app.test.ts'), 'const k = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;\n');
+    const skipInv = buildInventory(prodPathsDir);
+    assert(
+      skipInv.coverage.complete === false &&
+        skipInv.coverage.skipped_files.some((f) => f.file === 'tests/app.test.ts' && f.reason === 'test_or_fixture'),
+      'mobile coverage reports skipped test files with complete: false'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
