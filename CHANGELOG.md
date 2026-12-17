@@ -2,6 +2,21 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [1.4.2] - 2026-12-18
+
+### Fixed
+- **Monorepo backend auto-detection (`cli/index.mjs`):**
+  - Runs `audit-guard.cjs` (web guard) for any `package.json` not classified as mobile (`expo`/`react-native`), desktop (`electron`/`@tauri-apps/*`), or an empty virtual workspace root (`workspaces` / `pnpm-workspace.yaml` with no `dependencies`/`main`/`exports`/`bin`), so Node/TypeScript backends such as NestJS are no longer silently skipped alongside mobile packages.
+  - Scoped `DETECT_BUILD_OUTPUT_DIRS` (`dist`, `build`, `out`, `target`) in `detectTargetPlatforms()` to scan roots and manifest-bearing project roots.
+- **Nested production path scanning & skipped-test `coverage` transparency (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`):**
+  - Scoped `BUILD_OUTPUT_DIRS` (`dist`, `build`, `out`, `target`, plus `bin`/`obj` in `desktop-guard.cjs`) to scan roots and directories containing a project manifest (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, etc.), so production routes/clients under `app/api/build/route.ts` and `src/target/client.ts` are scanned.
+  - Narrowed `TEST_DIR_RE` to remove ambiguous production directory names (`spec`, `specs`, `mock`, `mocks`) while preserving `tests*/`, `__tests__/`, `__mocks__/`, `fixtures/`, `e2e/`, and `*.spec.*` / `*.test.*` file patterns, so `app/api/spec/route.ts` and `src/mocks/client.ts` are scanned.
+  - Recorded skipped test/fixture candidate files in `coverage.skipped_files` (`reason: "test_or_fixture"`) so `coverage.complete` accurately reports `false` whenever test files are excluded (returning `true` when `--include-tests` is passed or no files are skipped).
+- **Removed unsafe `launchMode="singleTask"` recommendation from `MOB-15` (`skills/mobile-security/SKILL.md`):**
+  - Removed `(or \`launchMode="singleTask"\` where appropriate)` (a StrandHogg/task hijacking precondition, not a mitigation), aligning `SKILL.md` with `resources/01-android-platform.md` (`android:taskAffinity=""`) and adding an automated regression check in `tests/validate_skills.py`.
+- **Regression tests (`tests/smoke_cli.mjs`, 3 guard self-tests `281 -> 299`):**
+  - Added end-to-end tests covering the mobile + NestJS backend monorepo repro, virtual mobile-only workspace non-regression, all four nested production paths (`app/api/spec/route.ts`, `src/mocks/client.ts`, `app/api/build/route.ts`, `src/target/client.ts`), and `coverage.complete: false` reporting for skipped `build/` and `tests/` paths.
+
 ## [1.4.1] - 2026-12-17
 
 ### Added

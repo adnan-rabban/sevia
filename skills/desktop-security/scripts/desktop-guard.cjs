@@ -1,5 +1,5 @@
 /**
- * desktop-guard.cjs (sevia v1.4.1)
+ * desktop-guard.cjs (sevia v1.4.2)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency desktop attack-surface inventory and evidence-based findings validator.
  *
