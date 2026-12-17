@@ -72,13 +72,14 @@ function printHelp(themeMode) {
       `${palette.accent("--theme <mode>")}       Color theme: auto | dark | light`,
       `${palette.accent("--update")}             Cleanly replace existing installed skill files`,
       `${palette.accent("--uninstall")}          Remove selected skill(s) from target directory`,
+      `${palette.accent("--force")}              Overwrite/remove skill folders not installed by sevia`,
       `${palette.accent("--doctor")}             Read-only stack & installed skills diagnostics`,
       `${palette.accent("--version, -v")}        Print version`,
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Audit Guard Subcommands"),
       `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --fail-on-red-flags, --include-tests)`,
-      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>)`,
+      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --require-root)`,
       `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, and desktop guards`,
       `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | all (default: auto)`,
     ],
@@ -109,6 +110,7 @@ function parseArgs(argv) {
     theme: "auto",
     update: false,
     uninstall: false,
+    force: false,
     doctor: false,
     help: false,
     version: false,
@@ -129,6 +131,7 @@ function parseArgs(argv) {
     else if (arg === "--global" || arg === "-g") opts.global = true;
     else if (arg === "--update") opts.update = true;
     else if (arg === "--uninstall") opts.uninstall = true;
+    else if (arg === "--force") opts.force = true;
     else if (arg === "--skill" || arg === "--skills") opts.skill = takeValue(arg, ++i);
     else if (arg === "--target") opts.target = takeValue(arg, ++i);
     else if (arg === "--custom-dir") opts.customDir = takeValue(arg, ++i);
@@ -288,7 +291,28 @@ function cleanupPointerOnUninstall(dir, pointerFile, removedSkillKeys, relRoot, 
   return `${sym.warn}  Removed sevia pointer block from ${palette.fg(pointerFile)}`;
 }
 
-function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, appendPointer, palette }) {
+const OWNERSHIP_MARKER = ".sevia.json";
+
+function isSeviaOwned(skillDir) {
+  try {
+    const marker = JSON.parse(fs.readFileSync(path.join(skillDir, OWNERSHIP_MARKER), "utf8"));
+    if (marker && marker.managed_by === "sevia") return true;
+  } catch {
+    // Fall through to legacy banner check for pre-marker installs
+  }
+  try {
+    return /Part of \*\*sevia\*\*/.test(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+function writeOwnershipMarker(skillDir, skillKey) {
+  const marker = { managed_by: "sevia", skill: skillKey, version: PKG.version };
+  fs.writeFileSync(path.join(skillDir, OWNERSHIP_MARKER), `${JSON.stringify(marker, null, 2)}\n`, "utf8");
+}
+
+function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, force = false, appendPointer, palette }) {
   const sym = getSymbols(palette);
   const destinations = customDir
     ? [{ label: "custom", root: path.resolve(dir, expandHome(customDir)), relRoot: null, pointer: null }]
@@ -308,6 +332,8 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
         if (fs.existsSync(dest)) {
           if (!fs.existsSync(path.join(dest, "SKILL.md"))) {
             summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${dest})`)}`);
+          } else if (!force && !isSeviaOwned(dest)) {
+            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${dest} was not installed by sevia; pass --force to remove)`)}`);
           } else {
             fs.rmSync(dest, { recursive: true, force: true });
             summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${dest})`)}`);
@@ -325,7 +351,12 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
         summaryLines.push(`${sym.done}  Exists ${palette.muted(`${skillKey} (pass --update to overwrite)`)}`);
         continue;
       }
+      if (existed && update && !force && !isSeviaOwned(dest)) {
+        summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${dest} was not installed by sevia; pass --force to overwrite)`)}`);
+        continue;
+      }
       copyDir(src, dest, existed && update);
+      writeOwnershipMarker(dest, skillKey);
       const verb = existed ? "Updated" : "Installed";
       summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${dest}`)}`);
     }
@@ -353,7 +384,7 @@ function printGuardHelp() {
     [
       "Usage:",
       "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|all] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
-      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop] [--root <dir>]",
+      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop] [--root <dir>] [--require-root]",
       "  npx sevia self-test [--platform auto|web|mobile|desktop|all]",
     ].join("\n")
   );
@@ -813,6 +844,7 @@ async function main() {
       isGlobal: opts.global,
       update: opts.update,
       uninstall: opts.uninstall,
+      force: opts.force,
       appendPointer: false,
       palette,
     });

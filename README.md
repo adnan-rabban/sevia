@@ -98,6 +98,7 @@ Generic AI security reviews often flood teams with speculative `CRITICAL` warnin
 2. **4-Link Exploit Trace:** Every `EXPLOITABLE` finding requires `entry_point` &rarr; `data_flow` &rarr; `failed_control` &rarr; `impact` fields and a two-pass falsification review.
 3. **Strict triage buckets:** Findings are separated into `EXPLOITABLE`, `UNVERIFIED` (missing runtime/config proof, no severity score), and `HARDENING` (defense-in-depth).
 4. **Offline schema &amp; location validation:** `npx sevia validate findings.json --root .` checks that required evidence fields are populated, rule IDs are valid (`--platform auto|web|mobile|desktop`), and every `file:line` exists on disk. It validates structure and locations rather than proving exploitability; final falsification remains the reviewer's responsibility.
+5. **Coverage report:** every `inventory` run returns a `coverage` block listing skipped directories (`vendor`, `build`, `.<agent>/skills`, ...), oversize/unreadable files, file/line truncation limits, and source languages the guard does not scan (Ruby, C#, Kotlin, Terraform, ...). `coverage.complete: false` means an empty result is not a clean result.
 
 ## Before vs After
 
@@ -134,11 +135,11 @@ With sevia (illustrative):
 | :--- | :--- |
 | **`during` mode** *(default)* | Preventive coding guardrail so vulnerabilities never enter the diff; closes with the Adaptive Delivery Gate (3-line compact gate for small edits, full 5-block gate for auth/payment/AI/multi-file changes). |
 | **`after` mode** *(read-only audit)* | Runs attack-surface inventory, two-pass discovery + adversarial falsification, and waits for your approval before editing code. |
-| `npx sevia inventory [path]` | Maps attack-surface entry points and heuristic `red_flags` (`--platform auto\|web\|mobile\|desktop\|all`, `--fail-on-red-flags`, `--max-entries`, `--max-red-flags`, `--include-tests`). |
-| `npx sevia validate <file>` | Validates structured findings JSON against evidence rules and `--root` file/line bounds (`--platform auto\|web\|mobile\|desktop`). |
+| `npx sevia inventory [path]` | Maps attack-surface entry points, `coverage` gaps, and heuristic `red_flags` (`--platform auto\|web\|mobile\|desktop\|all`, `--fail-on-red-flags`, `--max-entries`, `--max-red-flags`, `--max-files`, `--include-tests`). |
+| `npx sevia validate <file>` | Validates structured findings JSON against evidence rules and `--root` file/line bounds (`--platform auto\|web\|mobile\|desktop`). Rejects blank or comment-only locations and placeholder exploit traces; warns when locations are unverified (no `--root`), and `--require-root` turns that into an error. |
 | `npx sevia self-test` | Runs built-in unit tests across all three standalone offline guard scripts (`web`, `mobile`, `desktop`). |
 | `npx sevia --doctor` | Read-only stack detection and installed skills diagnostics. |
-| `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories. |
+| `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories. Only folders sevia installed (`.sevia.json` marker, or the legacy sevia banner in `SKILL.md`) are touched; pass `--force` to overwrite or remove a same-named skill from another source. |
 
 ## Credits
 

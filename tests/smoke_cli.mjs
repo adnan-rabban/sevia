@@ -62,6 +62,28 @@ try {
   run(["--skill", "web-security", "--target", "agents", "--dir", workDir, "--update"]);
   assert(!fs.existsSync(staleFile), "--update removes stale files");
 
+  const marker = JSON.parse(fs.readFileSync(path.join(workDir, ".agents", "skills", "web-security", ".sevia.json"), "utf8"));
+  assert(marker.managed_by === "sevia" && marker.skill === "web-security", "install writes .sevia.json ownership marker");
+
+  // Same-named skill from another vendor survives --update and --uninstall unless --force is passed.
+  const foreignDir = path.join(workDir, ".cursor", "skills", "web-security");
+  fs.mkdirSync(foreignDir, { recursive: true });
+  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: web-security\n---\nforeign vendor skill\n", "utf8");
+  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--update"]);
+  assert(fs.readFileSync(path.join(foreignDir, "SKILL.md"), "utf8").includes("foreign vendor skill"), "--update leaves foreign skill untouched without --force");
+  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
+  assert(fs.existsSync(path.join(foreignDir, "SKILL.md")), "--uninstall leaves foreign skill untouched without --force");
+
+  // Legacy installs (no .sevia.json) are still recognized via the sevia banner in SKILL.md.
+  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: web-security\n---\n> Part of **sevia** (`v1.0.0`).\n", "utf8");
+  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
+  assert(!fs.existsSync(foreignDir), "--uninstall removes legacy sevia install without marker");
+
+  fs.mkdirSync(foreignDir, { recursive: true });
+  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "foreign vendor skill\n", "utf8");
+  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--uninstall", "--force"]);
+  assert(!fs.existsSync(foreignDir), "--uninstall --force removes foreign skill");
+
   run(["--skill", "all", "--target", "claude", "--dir", workDir]);
   assert(fs.existsSync(path.join(workDir, ".claude", "skills", "mobile-security", "SKILL.md")), "claude mobile-security installed");
   assert(fs.existsSync(path.join(workDir, ".claude", "skills", "mobile-security", "scripts", "mobile-guard.cjs")), "claude mobile-guard.cjs installed");
