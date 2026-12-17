@@ -34,16 +34,39 @@ const DETECT_IGNORE_DIRS = new Set([
   ".gradle",
   "Pods",
   "DerivedData",
-  "dist",
-  "build",
-  "out",
   "coverage",
-  "target",
   "vendor",
   "__pycache__",
   ".venv",
   "venv",
 ]);
+const DETECT_BUILD_OUTPUT_DIRS = new Set(["dist", "build", "out", "target"]);
+const DETECT_MANIFEST_NAMES = new Set([
+  "package.json",
+  "Cargo.toml",
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+  "pyproject.toml",
+  "setup.py",
+  "go.mod",
+  "composer.json",
+  "CMakeLists.txt",
+  "Makefile",
+  "pubspec.yaml",
+  "tsconfig.json",
+  "build.sbt",
+  "wails.json",
+  "tauri.conf.json",
+]);
+function isDetectManifestEntry(entry) {
+  if (DETECT_MANIFEST_NAMES.has(entry.name)) return true;
+  if (entry.isFile() && /\.(?:csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
+  return false;
+}
 const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 const IOS_PATH_RE = /(?:^|\/)(?:ios|src-tauri\/gen\/apple)\//i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
@@ -433,8 +456,10 @@ function detectTargetPlatforms(targetDir) {
     } catch {
       return;
     }
+    const isProjectRoot = dir === root || entries.some((e) => isDetectManifestEntry(e));
     for (const entry of entries) {
-      if (DETECT_IGNORE_DIRS.has(entry.name)) continue;
+      if (entry.isDirectory() && DETECT_IGNORE_DIRS.has(entry.name)) continue;
+      if (entry.isDirectory() && isProjectRoot && DETECT_BUILD_OUTPUT_DIRS.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join("/");
       const inMacosDir = MACOS_PATH_RE.test(rel);
@@ -582,39 +607,45 @@ function detectTargetPlatforms(targetDir) {
           const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
           const depKeys = Object.keys(deps);
           const isRnOrExpo = Boolean(deps.expo || deps["react-native"]);
-          if (isRnOrExpo) found.mobile = true;
-          if (
+          const isDesktopPkg = Boolean(
             deps.electron ||
-            deps["@electron/fuses"] ||
-            deps["@electron-forge/cli"] ||
-            deps["electron-builder"] ||
-            deps["electron-updater"] ||
-            depKeys.some((k) => k.startsWith("@tauri-apps/"))
-          ) {
-            found.desktop = true;
-          }
-          if (
+              deps["@electron/fuses"] ||
+              deps["@electron-forge/cli"] ||
+              deps["electron-builder"] ||
+              deps["electron-updater"] ||
+              depKeys.some((k) => k.startsWith("@tauri-apps/"))
+          );
+          if (isRnOrExpo) found.mobile = true;
+          if (isDesktopPkg) found.desktop = true;
+          const isExplicitWeb = Boolean(
             deps.next ||
-            deps.express ||
-            deps.fastify ||
-            deps.hono ||
-            deps.koa ||
-            deps["react-dom"] ||
-            (deps.react && !isRnOrExpo) ||
-            deps.vue ||
-            deps.svelte ||
-            deps.astro ||
-            deps["@angular/core"] ||
-            deps["solid-js"] ||
-            deps.preact ||
-            deps.nuxt ||
-            deps.stripe ||
-            depKeys.some((k) => k.startsWith("@supabase/"))
-          ) {
+              deps.express ||
+              deps.fastify ||
+              deps.hono ||
+              deps.koa ||
+              deps["react-dom"] ||
+              (deps.react && !isRnOrExpo) ||
+              deps.vue ||
+              deps.svelte ||
+              deps.astro ||
+              deps["@angular/core"] ||
+              deps["solid-js"] ||
+              deps.preact ||
+              deps.nuxt ||
+              deps.stripe ||
+              depKeys.some((k) => k.startsWith("@supabase/"))
+          );
+          const isWorkspaceContainer =
+            Boolean(pkg.workspaces || fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) &&
+            !pkg.main &&
+            !pkg.exports &&
+            !pkg.bin &&
+            Object.keys(pkg.dependencies || {}).length === 0;
+          if (isExplicitWeb || (!isRnOrExpo && !isDesktopPkg && !isWorkspaceContainer)) {
             found.web = true;
           }
         } catch {
-          // ignore malformed package.json
+          found.web = true;
         }
       }
     }
