@@ -507,7 +507,96 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES) {
+const QUIET_IGNORE_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'coverage']);
+const MAX_COVERAGE_LIST = 50;
+const COVERAGE_NOTE =
+  'Empty entry_points/red_flags never prove absence of risk: directories, oversize files, truncated walks/lines, and languages listed here were NOT inspected by this guard. Review them manually or with another tool before reporting a clean result. A language listed here may be covered by another sevia guard (see --platform).';
+const UNSCANNED_LANGUAGE_EXTS = {
+  '.rb': 'Ruby',
+  '.erb': 'Ruby (ERB)',
+  '.cs': 'C#',
+  '.cshtml': 'C# (Razor)',
+  '.vb': 'Visual Basic',
+  '.kt': 'Kotlin',
+  '.kts': 'Kotlin',
+  '.scala': 'Scala',
+  '.groovy': 'Groovy',
+  '.ex': 'Elixir',
+  '.exs': 'Elixir',
+  '.tf': 'Terraform',
+  '.tfvars': 'Terraform',
+  '.swift': 'Swift',
+  '.dart': 'Dart',
+  '.java': 'Java',
+  '.go': 'Go',
+  '.php': 'PHP',
+  '.py': 'Python',
+  '.rs': 'Rust',
+  '.ts': 'TypeScript',
+  '.js': 'JavaScript',
+  '.c': 'C',
+  '.cpp': 'C++',
+};
+
+function createCoverageTracker() {
+  return { skippedDirs: [], skippedDirsTotal: 0, skippedFiles: [], skippedFilesTotal: 0, scannedFiles: 0 };
+}
+
+function recordSkippedDir(tracker, relPath, reason) {
+  if (!tracker) return;
+  tracker.skippedDirsTotal++;
+  if (tracker.skippedDirs.length < MAX_COVERAGE_LIST) tracker.skippedDirs.push({ path: relPath, reason });
+}
+
+function recordSkippedFile(tracker, relPath, reason) {
+  if (!tracker) return;
+  tracker.skippedFilesTotal++;
+  if (tracker.skippedFiles.length < MAX_COVERAGE_LIST) tracker.skippedFiles.push({ file: relPath, reason });
+}
+
+function classifyUnreadable(filePath) {
+  try {
+    return fs.statSync(filePath).size > MAX_FILE_BYTES ? 'oversize' : 'unreadable';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippedOverlongLines = 0 } = {}) {
+  const languages = new Map();
+  for (const file of allFiles) {
+    const ext = path.extname(file).toLowerCase();
+    const language = UNSCANNED_LANGUAGE_EXTS[ext];
+    if (!language || CODE_EXTS.has(ext)) continue;
+    const entry = languages.get(language) || { language, extensions: new Set(), files: 0 };
+    entry.extensions.add(ext);
+    entry.files++;
+    languages.set(language, entry);
+  }
+  const unscannedLanguages = [...languages.values()]
+    .map((e) => ({ language: e.language, extensions: [...e.extensions].sort(), files: e.files }))
+    .sort((a, b) => b.files - a.files || a.language.localeCompare(b.language));
+  return {
+    complete:
+      tracker.skippedDirsTotal === 0 &&
+      tracker.skippedFilesTotal === 0 &&
+      unscannedLanguages.length === 0 &&
+      !filesTruncated &&
+      skippedOverlongLines === 0,
+    files_walked: allFiles.length,
+    files_pattern_scanned: tracker.scannedFiles,
+    files_truncated: Boolean(filesTruncated),
+    skipped_overlong_lines: skippedOverlongLines,
+    skipped_dirs_total: tracker.skippedDirsTotal,
+    skipped_dirs: tracker.skippedDirs,
+    skipped_files_total: tracker.skippedFilesTotal,
+    skipped_files: tracker.skippedFiles,
+    unscanned_languages: unscannedLanguages,
+    note: COVERAGE_NOTE,
+  };
+}
+
+function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES, tracker = null) {
   const files = [];
   let truncated = false;
   const unlimited = maxFiles === 0;
@@ -521,11 +610,19 @@ function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES) {
     }
     for (const entry of entries) {
       if (truncated) return;
-      if (IGNORE_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
+      if (IGNORE_DIRS.has(entry.name)) {
+        if (entry.isDirectory() && !QUIET_IGNORE_DIRS.has(entry.name)) {
+          recordSkippedDir(tracker, toPosixPath(path.relative(rootDir, fullPath)), 'ignored_dir');
+        }
+        continue;
+      }
       if (entry.isDirectory()) {
         const relPosix = toPosixPath(path.relative(rootDir, fullPath));
-        if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) continue;
+        if (INSTALLED_SKILLS_DIR_RE.test(relPosix)) {
+          recordSkippedDir(tracker, relPosix, 'installed_skills_dir');
+          continue;
+        }
         walk(fullPath);
       } else if (entry.isFile()) {
         if (!unlimited && files.length >= maxFiles) {
@@ -719,7 +816,8 @@ function buildInventory(targetDir = '.', options = {}) {
   const maxFiles = Number.isInteger(options.maxFiles) && options.maxFiles >= 0 ? options.maxFiles : DEFAULT_MAX_FILES;
   const includeTests = Boolean(options.includeTests);
   const resolvedRoot = path.resolve(targetDir || '.');
-  const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles);
+  const coverageTracker = createCoverageTracker();
+  const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles, coverageTracker);
   const fileCache = new Map();
   const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
   const entryPoints = [];
@@ -751,7 +849,12 @@ function buildInventory(targetDir = '.', options = {}) {
     if (!scanCode && applicableRedFlags.length === 0) continue;
 
     const content = fileCache.get(filePath) ?? safeReadText(filePath);
+    if (content === null) {
+      recordSkippedFile(coverageTracker, posixRel, classifyUnreadable(filePath));
+      continue;
+    }
     if (!content) continue;
+    coverageTracker.scannedFiles++;
 
     const rawLines = content.split(/\r?\n/);
     const lines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : rawLines;
@@ -815,6 +918,7 @@ function buildInventory(targetDir = '.', options = {}) {
     target: resolvedRoot,
     detected_stacks: stacks,
     total_files_scanned: allFiles.length,
+    coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines }),
     files_truncated: filesTruncated,
     max_files_limit: maxFiles,
     skipped_overlong_lines: skippedOverlongLines,
@@ -846,6 +950,7 @@ function scanRedFlags(targetDir = '.', options = {}) {
     target: inv.target,
     detected_stacks: inv.detected_stacks,
     total_files_scanned: inv.total_files_scanned,
+    coverage: inv.coverage,
     files_truncated: inv.files_truncated,
     skipped_overlong_lines: inv.skipped_overlong_lines,
     red_flags_note: inv.red_flags_note,
@@ -867,7 +972,7 @@ function isValidMobileRule(rule) {
   return num >= 1 && num <= 16;
 }
 
-function verifyLocationOnDisk(rootDir, location, lineCountCache) {
+function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(trimmed);
   if (!match) {
@@ -905,23 +1010,56 @@ function verifyLocationOnDisk(rootDir, location, lineCountCache) {
   if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
-  let totalLines = lineCountCache.get(realTarget);
-  if (totalLines === undefined) {
+  const ext = path.extname(realTarget);
+  const base = path.basename(realTarget);
+  let cached = fileLinesCache.get(realTarget);
+  if (cached === undefined) {
     const content = safeReadText(realTarget);
     if (content === null) return `location "${location}" could not be read under --root.`;
-    totalLines = content.split(/\r?\n/).length;
-    lineCountCache.set(realTarget, totalLines);
+    const rawLines = content.split(/\r?\n/);
+    const maskedLines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : null;
+    cached = { rawLines, maskedLines };
+    fileLinesCache.set(realTarget, cached);
   }
-  if (lineNum > totalLines) {
-    return `location "${location}" line ${lineNum} exceeds file length (${totalLines} lines).`;
+  if (lineNum > cached.rawLines.length) {
+    return `location "${location}" line ${lineNum} exceeds file length (${cached.rawLines.length} lines).`;
+  }
+  const rawLine = cached.rawLines[lineNum - 1];
+  if (!rawLine.trim()) {
+    return `location "${location}" points at a blank line; cite the line that contains the vulnerable code or config.`;
+  }
+  if (
+    options.rejectCommentLine &&
+    (isCommentLine(rawLine, ext, base) || (cached.maskedLines !== null && !cached.maskedLines[lineNum - 1].trim()))
+  ) {
+    return `location "${location}" points at a comment-only line; EXPLOITABLE findings must cite executable code or config.`;
   }
   return null;
+}
+
+const TRACE_LINKS = ['entry_point', 'data_flow', 'failed_control', 'impact'];
+const MIN_TRACE_LINK_CHARS = 8;
+
+function checkTraceQuality(trace) {
+  if (!TRACE_LINKS.every((key) => isNonEmptyString(trace[key]))) return [];
+  const problems = [];
+  const tooShort = TRACE_LINKS.filter((key) => trace[key].trim().length < MIN_TRACE_LINK_CHARS);
+  if (tooShort.length > 0) {
+    problems.push(
+      `exploit_trace links too short (< ${MIN_TRACE_LINK_CHARS} chars): ${tooShort.join(', ')}. Describe the concrete route, sink, missing control, and impact.`
+    );
+  }
+  const normalized = TRACE_LINKS.map((key) => trace[key].trim().toLowerCase().replace(/\s+/g, ' '));
+  if (new Set(normalized).size < TRACE_LINKS.length) {
+    problems.push('exploit_trace links must be distinct (repeated text carries no evidence).');
+  }
+  return problems;
 }
 
 function validateFindings(payload, options = {}) {
   const errors = [];
   const rootDir = options.rootDir ? path.resolve(options.rootDir) : null;
-  const lineCountCache = new Map();
+  const fileLinesCache = new Map();
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.findings)) {
     return { valid: false, errors: ['Root JSON must be an object containing a "findings" array.'] };
   }
@@ -930,6 +1068,9 @@ function validateFindings(payload, options = {}) {
   const exploitableSeverities = new Set(['CRITICAL', 'HIGH', 'MEDIUM']);
   const nonExploitableSeverities = new Set(['LOW', 'INFO', null, undefined]);
   const seenIds = new Set();
+  if (options.requireRoot && !rootDir) {
+    errors.push('--require-root: pass --root <dir> so file:line locations are verified on disk.');
+  }
 
   payload.findings.forEach((item, index) => {
     const prefix = `findings[${index}] (${item && isNonEmptyString(item.id) ? item.id : 'no-id'})`;
@@ -950,7 +1091,9 @@ function validateFindings(payload, options = {}) {
     if (!isNonEmptyString(item.location)) {
       errors.push(`${prefix}: missing "location" (expected "file:line").`);
     } else if (rootDir) {
-      const locErr = verifyLocationOnDisk(rootDir, item.location, lineCountCache);
+      const locErr = verifyLocationOnDisk(rootDir, item.location, fileLinesCache, {
+        rejectCommentLine: item.status === 'EXPLOITABLE',
+      });
       if (locErr) errors.push(`${prefix}: ${locErr}`);
     }
     if (!allowedStatuses.has(item.status)) {
@@ -974,6 +1117,9 @@ function validateFindings(payload, options = {}) {
           `${prefix}: EXPLOITABLE finding requires non-empty 4-link "exploit_trace" strings (entry_point, data_flow, failed_control, impact).`
         );
       }
+      if (trace && typeof trace === 'object') {
+        for (const problem of checkTraceQuality(trace)) errors.push(`${prefix}: ${problem}`);
+      }
       if (item.falsification_checked !== true) {
         errors.push(`${prefix}: EXPLOITABLE finding must set "falsification_checked": true.`);
       }
@@ -993,7 +1139,16 @@ function validateFindings(payload, options = {}) {
     }
   });
 
-  return { valid: errors.length === 0, total_findings: payload.findings.length, errors };
+  const result = {
+    valid: errors.length === 0,
+    total_findings: payload.findings.length,
+    errors,
+    locations_verified: Boolean(rootDir),
+  };
+  if (!rootDir && payload.findings.length > 0) {
+    result.warnings = ['Locations were NOT verified on disk. Re-run with --root <dir> so file:line evidence is checked.'];
+  }
+  return result;
 }
 
 function runSelfTest() {
@@ -1269,12 +1424,109 @@ function runSelfTest() {
     fs.rmSync(webOnlyDir, { recursive: true, force: true });
   }
 
+  // Audit transparency: coverage report + stricter evidence validation
+  const tmpCov = fs.mkdtempSync(path.join(os.tmpdir(), 'sevia-cov-'));
+  try {
+    fs.mkdirSync(path.join(tmpCov, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(tmpCov, 'build'), { recursive: true });
+    fs.mkdirSync(path.join(tmpCov, '.agent-x', 'skills', 'inst'), { recursive: true });
+    fs.writeFileSync(path.join(tmpCov, 'src', 'app.js'), 'const ok = 1;\n');
+    fs.writeFileSync(path.join(tmpCov, 'src', 'app.rb'), 'puts 1\n');
+    fs.writeFileSync(path.join(tmpCov, 'src', 'big.js'), '//' + 'x'.repeat(MAX_FILE_BYTES + 16) + '\n');
+    fs.writeFileSync(path.join(tmpCov, 'build', 'gen.js'), 'const gen = 1;\n');
+    fs.writeFileSync(path.join(tmpCov, '.agent-x', 'skills', 'inst', 'x.js'), 'const hidden = 1;\n');
+    const cov = buildInventory(tmpCov).coverage;
+    assert(cov.complete === false, 'coverage.complete is false when paths were skipped');
+    assert(
+      cov.skipped_dirs.some((d) => d.path === 'build' && d.reason === 'ignored_dir'),
+      'coverage reports ignored build/ directory instead of skipping silently'
+    );
+    assert(
+      cov.skipped_dirs.some((d) => d.path === '.agent-x/skills' && d.reason === 'installed_skills_dir'),
+      'coverage reports skipped .<agent>/skills directory'
+    );
+    assert(
+      cov.skipped_files.some((f) => f.file === 'src/big.js' && f.reason === 'oversize'),
+      'coverage reports oversize file that was not scanned'
+    );
+    assert(
+      cov.unscanned_languages.some((l) => l.language === 'Ruby' && l.files === 1),
+      'coverage reports unscanned Ruby sources'
+    );
+
+    const cleanDir = path.join(tmpCov, 'clean');
+    fs.mkdirSync(path.join(cleanDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(cleanDir, 'node_modules', 'dep'), { recursive: true });
+    fs.writeFileSync(path.join(cleanDir, 'src', 'app.js'), 'const ok = 1;\n');
+    fs.writeFileSync(path.join(cleanDir, 'node_modules', 'dep', 'index.js'), 'module.exports = 1;\n');
+    const cleanCov = buildInventory(cleanDir).coverage;
+    assert(cleanCov.complete === true && cleanCov.skipped_dirs_total === 0, 'coverage stays complete when only dependency/VCS dirs are ignored');
+    const truncDir = path.join(tmpCov, 'trunc');
+    fs.mkdirSync(truncDir, { recursive: true });
+    fs.writeFileSync(path.join(truncDir, 'a.js'), `const s = "${'a'.repeat(MAX_LINE_LENGTH + 32)}";\n`);
+    fs.writeFileSync(path.join(truncDir, 'b.js'), 'const b = 2;\n');
+    const overlongCov = buildInventory(truncDir).coverage;
+    assert(overlongCov.complete === false && overlongCov.skipped_overlong_lines === 1, 'coverage.complete is false when overlong lines are skipped');
+    const maxFilesCov = buildInventory(truncDir, { maxFiles: 1 }).coverage;
+    assert(maxFilesCov.complete === false && maxFilesCov.files_truncated === true, 'coverage.complete is false when walkFiles truncates');
+
+    const valDir = path.join(tmpCov, 'val');
+    fs.mkdirSync(valDir, { recursive: true });
+    fs.writeFileSync(path.join(valDir, 'a.js'), 'const x = 1;\n\n// note\n/*\nconst hidden = true;\n*/\nconst y = 2;\n');
+    const goodTrace = {
+      entry_point: 'Deep link myapp://open handler',
+      data_flow: 'unvalidated URI flows into WebView loadUrl',
+      failed_control: 'no scheme/host allowlist in navigation delegate',
+      impact: 'arbitrary origin executes native JS bridge',
+    };
+    const mkFinding = (over) => ({
+      findings: [
+        Object.assign(
+          { id: 'C-01', rule: 'MOB-05', status: 'EXPLOITABLE', severity: 'HIGH', location: 'a.js:1', falsification_checked: true, exploit_trace: goodTrace },
+          over
+        ),
+      ],
+    });
+    assert(validateFindings(mkFinding({}), { rootDir: valDir }).valid, 'accepts EXPLOITABLE finding on a code line with a concrete trace');
+    const blankRes = validateFindings(mkFinding({ location: 'a.js:2' }), { rootDir: valDir });
+    assert(!blankRes.valid && blankRes.errors.some((e) => /blank line/.test(e)), 'rejects location pointing at a blank line under --root');
+    const commentRes = validateFindings(mkFinding({ location: 'a.js:3' }), { rootDir: valDir });
+    assert(!commentRes.valid && commentRes.errors.some((e) => /comment-only/.test(e)), 'rejects EXPLOITABLE location on a comment-only line');
+    const blockCommentRes = validateFindings(mkFinding({ location: 'a.js:5' }), { rootDir: valDir });
+    assert(!blockCommentRes.valid && blockCommentRes.errors.some((e) => /comment-only/.test(e)), 'rejects EXPLOITABLE location inside multi-line /* ... */ block comment');
+    assert(
+      validateFindings(
+        mkFinding({ location: 'a.js:3', status: 'HARDENING', severity: 'LOW', exploit_trace: undefined, falsification_checked: undefined }),
+        { rootDir: valDir }
+      ).valid,
+      'allows a HARDENING note to cite a comment line'
+    );
+    assert(
+      !validateFindings(mkFinding({ exploit_trace: { entry_point: 'x', data_flow: 'x', failed_control: 'x', impact: 'x' } })).valid,
+      'rejects one-character exploit_trace links'
+    );
+    const dup = 'identical trace text';
+    assert(
+      !validateFindings(mkFinding({ exploit_trace: { entry_point: dup, data_flow: dup, failed_control: dup, impact: dup } })).valid,
+      'rejects duplicated exploit_trace links'
+    );
+    const noRoot = validateFindings(mkFinding({}));
+    assert(
+      noRoot.valid && noRoot.locations_verified === false && Array.isArray(noRoot.warnings) && noRoot.warnings.length === 1,
+      'warns that locations are unverified when --root is omitted'
+    );
+    assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
+    assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
+  } finally {
+    fs.rmSync(tmpCov, { recursive: true, force: true });
+  }
+
   console.log(JSON.stringify({ platform: 'mobile', status: 'ok', tests_passed: assertions.length }, null, 2));
 }
 
 function printUsage() {
   console.error(
-    'Usage:\n  node mobile-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node mobile-guard.cjs validate <findings.json> [--root <dir>]\n  node mobile-guard.cjs self-test'
+    'Usage:\n  node mobile-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node mobile-guard.cjs validate <findings.json> [--root <dir>] [--require-root]\n  node mobile-guard.cjs self-test'
   );
 }
 
@@ -1350,11 +1602,14 @@ if (require.main === module) {
   } else if (command === 'validate') {
     let findingsPath = null;
     let rootDir = null;
+    let requireRoot = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === '--help' || arg === '-h') {
         printUsage();
         process.exit(0);
+      } else if (arg === '--require-root') {
+        requireRoot = true;
       } else if (arg === '--root') {
         const nextVal = rest[++i];
         if (nextVal === undefined || nextVal.startsWith('-')) {
@@ -1386,7 +1641,7 @@ if (require.main === module) {
       console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
       process.exit(1);
     }
-    const result = validateFindings(raw, { rootDir });
+    const result = validateFindings(raw, { rootDir, requireRoot });
     console.log(JSON.stringify(result, null, 2));
     if (!result.valid) process.exit(1);
   } else if (command === 'self-test') {

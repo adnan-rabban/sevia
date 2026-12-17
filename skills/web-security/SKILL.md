@@ -35,7 +35,7 @@ Inspect project manifests and configs (`package.json`, `pyproject.toml`, `go.mod
 
 - **`during` (default on build/edit):** Announce `sevia/web-security active: during (default).` (or `session override`) once before editing. Apply relevant rules while writing code, include negative security tests for sensitive endpoints or fixes (see `resources/05`), and close with the Delivery Gate.
 - **`after` (read-only audit):** Announce `sevia/web-security active: after (session override).` once. Do not edit code or emit the Delivery Gate until the user approves specific items.
-  1. **Inventory:** Run `node <skill_dir>/scripts/audit-guard.cjs inventory <target_path>` (or map routes, actions, webhooks, workers, rules, UI sinks, CI, and Dockerfiles manually).
+  1. **Inventory:** Run `node <skill_dir>/scripts/audit-guard.cjs inventory <target_path>` (or map routes, actions, webhooks, workers, rules, UI sinks, CI, and Dockerfiles manually). Read `coverage`: skipped paths, oversize files, and unscanned languages were NOT inspected, so report them as gaps, never as clean.
   2. **Two-Pass Review (> 10 files):** Pass 1 collects candidate flaws; Pass 2 attempts to disprove each candidate against upstream DTOs, global auth/rate-limit middleware, ORM parameterization, or DB/RLS constraints.
   3. **Finding Statuses:**
      - `EXPLOITABLE`: Verifiably breached trust boundary with priority (`CRITICAL`, `HIGH`, `MEDIUM`) and a **4-Link Exploit Trace** (`entry_point`, `data_flow`, `failed_control`, `impact`).
