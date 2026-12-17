@@ -2,6 +2,35 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [1.4.1] - 2026-12-17
+
+### Added
+- **Inventory `coverage` transparency block across all 3 guards (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`) & `SKILL.md` `after`-mode clauses:**
+  - Reports skipped directories (`ignored_dir`, `installed_skills_dir` such as `.<agent>/skills/`), oversize/unreadable files (`> 2 MB`), truncated file walks (`files_truncated`), skipped overlong lines (`skipped_overlong_lines`), and unscanned source languages (Ruby, C#, Kotlin, Terraform, etc.), keeping dependency/VCS dirs (`.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `coverage`) quiet so empty `entry_points`/`red_flags` never read as "clean".
+- **Stricter evidence validation & `--require-root` (`validate` across all 3 guards):**
+  - Rejects locations pointing at blank lines and rejects `EXPLOITABLE` locations pointing at single-line or multi-line `/* ... */` comment-only lines (`HARDENING`/`UNVERIFIED` notes may still cite comments), enforces `MIN_TRACE_LINK_CHARS = 8` and distinctness across all 4 `exploit_trace` links, emits `locations_verified` + `warnings` when `--root` is omitted, and adds `--require-root` for CI enforcement.
+- **Installer ownership marker (`.sevia.json`) & `--force` flag (`cli/index.mjs`):**
+  - Writes `.sevia.json` (`managed_by`, `skill`, `version`) on install/update; `--update` and `--uninstall` skip same-named skill folders not owned by `sevia` (preserving legacy pre-marker installs recognized via the `Part of **sevia**` banner) unless `--force` is passed.
+- **CISA KEV `[KEV]` Priority Tagging & Quarterly Research Curation (`scripts/check-advisories.mjs`, `.github/workflows/check-baselines.yml`, `CONTRIBUTING.md`):**
+  - Cross-references discovered CVEs against the official CISA Known Exploited Vulnerabilities JSON mirror (`cisagov/kev-data` with fallback and `--no-kev`), surfaces `[KEV]` items first in `$GITHUB_STEP_SUMMARY` and the rolling `security-radar` Issue, and documents quarterly primary research curation across Web, Mobile, and Desktop.
+- **Automated Regression Gates (`tests/validate_skills.py`):**
+  - Added `check_open_redirect_guidance()` and `check_plugin_manifests()` validating all 12 plugin manifests, icon asset paths on disk, Antigravity default `skills/` semantics, Codex/Cursor/Claude/OMP marketplace schemas, and Gemini CLI extension constraints.
+
+### Changed
+- **Hardened offline guards (`+0 B` to `RED_FLAG_RULES` count — `101` rules, `0` FP; self-tests `206 -> 281`):**
+  - Added `MAX_LINE_LENGTH = 4096` and `DEFAULT_MAX_FILES = 15000` (`--max-files <N>` passthrough in `cli/index.mjs`) across all 3 guards, synced `tests_*` / `test_*` directory exclusion (`tests_browser/`, `tests_e2e/`, `tests_integration/` without skipping `contests/`/`attests/`) across all 3 guards, and surfaced root/installer shell scripts (`.sh`, `.ps1`, `.bat`, `.cmd`) as `shell_installer` in `audit-guard.cjs`.
+  - Updated `README.md` CLI documentation for `coverage`, `--max-files`, `--require-root`, `.sevia.json`, and `--force`.
+
+### Fixed
+- **Closed two `WEB-06` open-redirect bypasses (`skills/web-security/SKILL.md`, `resources/06-frontend-client-web.md`):**
+  - Replaced regex-only guidance (bypassed by `/\t/evil.com` via WHATWG URL tab/CR/LF stripping) with `new URL(raw, origin)` + `url.origin === origin`, hardened `safeRedirectPath()` to reject ASCII control characters, fail closed inside `try/catch` (blocking malformed inputs like `/\t/[::1` and opaque `"null"` origins), and reject normalized `//` pathnames (`/.//evil.com`).
+- **Fixed parser & pattern edge cases in `audit-guard.cjs` (and synced block-comment masking to `mobile-guard.cjs` & `desktop-guard.cjs`):**
+  - Fixed trailing `\b` false negative in `SEC-35` `frontend_secret_or_storage` regex so suffixed env names (`NEXT_PUBLIC_STRIPE_SECRET_KEY`, `VITE_JWT_SECRET_TOKEN`) are matched.
+  - Synced inline-comment stripping onto `ENTRY_POINT_PATTERNS`, Rust lifetime ticks (`'a`/`'static`), C# verbatim strings (`@"..."`), HTML/Twig/Vue/Svelte comments, and bounded `maskMultilineBlockComments()` (preserving `MAX_LINE_LENGTH` and PHP `#` comments) across all 3 guards.
+  - Enabled bounded multi-line call matching (`useBlockMatcher`) on `py_yaml_unsafe_load`, `py_torch_load_unrestricted`, `php_unsafe_unserialize`, and `go_exec_shell_invocation`.
+- **Fixed root `plugin.json` Antigravity `skills` semantics & synced plugin icons:**
+  - Removed invalid default-directory `"skills": ["./skills/..."]` array from root `plugin.json`, synced `plugin.json` and `.antigravity-plugin/plugin.json` (`license`, `homepage`, `keywords`, object `author`), and added `assets/sevia-icon.png` + metadata to `.codex-plugin/plugin.json` and `.cursor-plugin/plugin.json`.
+
 ## [1.4.0] - 2026-12-16
 
 ### Added
