@@ -480,6 +480,12 @@ def check_mobile_standards_coverage() -> None:
         if missing:
             err(f"{rel}: missing required mobile standards/CVE markers: {', '.join(missing)}")
 
+    # Regression guard: MOB-15 must not recommend launchMode="singleTask" as a task hijacking mitigation
+    if mob_skill:
+        mob15 = next((l for l in mob_skill.splitlines() if l.startswith("- **MOB-15")), "")
+        if "singleTask" in mob15:
+            err('skills/mobile-security/SKILL.md: MOB-15 must not recommend launchMode="singleTask" (it is a task hijacking precondition, not a mitigation)')
+
     # Regression guard: WebView origin checks must use URL/Uri parsing, never prefix .startsWith('https://...')
     for rel in (
         "skills/mobile-security/resources/stacks/react-native-expo.md",
