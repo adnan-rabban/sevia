@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.vuln">
+  <application android:allowBackup="false">
+    <provider
+      android:name=".DocsProvider"
+      android:authorities="com.example.vuln.docs"
+      android:exported="true"
+      android:readPermission="com.example.perm.READ_DOCS" />
+  </application>
+</manifest>

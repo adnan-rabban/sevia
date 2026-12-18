@@ -1,6 +1,6 @@
 # React Native & Expo Security Delta Pack
 
-> Conditional framework resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
+> Conditional framework resource for [`sevia-mobile-security/SKILL.md`](../../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
 
 **Activation Condition:** Load this module **only** when `package.json` contains `expo` or `react-native` (or `app.json` / `app.config.*` exists). Pair with [`../01-android-platform.md`](../01-android-platform.md) and/or [`../02-ios-platform.md`](../02-ios-platform.md) **only for the OS(es) actually targeted**—this file covers RN/Expo-specific deltas with zero OS duplication.
 
@@ -39,7 +39,7 @@
 
 - **Tell:** Persisting auth slices (access/refresh tokens, PII) through default `redux-persist` or Zustand `persist` backed by `@react-native-async-storage/async-storage` or unencrypted `react-native-mmkv`, or trying to dump oversized JSON blobs into `expo-secure-store`.
 - **Why:** `AsyncStorage` stores unencrypted SQLite/flat files on disk. `expo-secure-store` enforces a ~2048-byte practical limit per value and fails on oversized state trees, tempting developers back into plaintext storage (`MOB-02`).
-- **Fix:** Explicitly exclude tokens/PII from `redux-persist` / Zustand `AsyncStorage` persistence. Store small credentials in **`expo-secure-store`** (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` or `WHEN_UNLOCKED_THIS_DEVICE_ONLY`) or **`react-native-keychain`** (`ACCESS_CONTROL.BIOMETRY_CURRENT_SET` for biometric vaults). For large sensitive offline state, generate a random 256-bit key in `expo-secure-store` and pass it as `encryptionKey` to `react-native-mmkv` (remember iOS Keychain uninstall persistence in `../02-ios-platform.md`) (`MOB-02`, `MOB-08`).
+- **Fix:** Explicitly exclude tokens/PII from `redux-persist` / Zustand `AsyncStorage` persistence. Store small credentials in **`expo-secure-store`** (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` or `WHEN_UNLOCKED_THIS_DEVICE_ONLY`) or **`react-native-keychain`** (`ACCESS_CONTROL.BIOMETRY_CURRENT_SET` for biometric vaults). For large sensitive offline state, generate a random 256-bit key in `expo-secure-store` and pass it to `react-native-mmkv` with explicit **`encryptionType: 'AES-256'`** (MMKV defaults to `'AES-128'` with a 16-byte key limit and throws on 32-byte keys unless `'AES-256'` is set; note MMKV uses AES-CFB without a built-in integrity MAC, so use SQLCipher or AEAD-wrapped blobs when tamper resistance is required, and remember iOS Keychain uninstall persistence in `../02-ios-platform.md`) (`MOB-02`, `MOB-08`).
 
 ### `react-native-webview` Bridge Isolation, `injectedJavaScriptObject` & `onMessage` Origin Checks (`MOB-05`, `MOB-12`, `MOB-16`)
 

@@ -1,6 +1,6 @@
 # Mobile Native FFI Security Delta Pack (Rust & C/C++ NDK / ObjC++)
 
-> Conditional native-library resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
+> Conditional native-library resource for [`sevia-mobile-security/SKILL.md`](../../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
 
 **Activation Condition:** Load this module **only** when the mobile project includes Rust or C/C++ native code (`Cargo.toml`, `CMakeLists.txt`, `Android.mk`, `.rs`, `.c`, `.cpp`, `.mm`, UniFFI, `flutter_rust_bridge`, Android NDK, or Tauri Mobile). Pair with [`../01-android-platform.md`](../01-android-platform.md) and/or [`../02-ios-platform.md`](../02-ios-platform.md) **only for the OS(es) targeted**—this file covers native FFI/Rust/C++ deltas with zero OS duplication.
 
@@ -8,15 +8,24 @@
 
 ### Rust Mobile TLS Bypass & `rustls-platform-verifier` Android JVM Init (`MOB-03`, `MOB-13`)
 
-- **Tell:** Shipping `reqwest` / `rustls` with `danger_accept_invalid_certs(true)` or `danger_accept_invalid_hostnames(true)`, keeping the deprecated `rustls` `ring` crypto provider (or stripping PQC defaults via `default-features = false` on older `rustls`), assuming `webpki-roots` honors Android `network_security_config.xml` / iOS `NSPinnedDomains`, or enabling `rustls-platform-verifier` on Android without calling `init_hosted(&mut env)` from JNI.
+- **Tell:** Shipping `reqwest` / `rustls` with `danger_accept_invalid_certs(true)` or `danger_accept_invalid_hostnames(true)`, keeping the deprecated `rustls` `ring` crypto provider (or stripping PQC defaults via `default-features = false` on older `rustls`), assuming `webpki-roots` honors Android `network_security_config.xml` / iOS `NSPinnedDomains`, or enabling `rustls-platform-verifier` on Android without initializing it via JNI (`init_with_env(env, context)`).
 - **Why:** Rust's standalone TLS stack ignores OS XML/plist trust rules completely. Disabling cert validation opens MitM interception; `ring` lacks hybrid post-quantum key exchange (`X25519MLKEM768`) and is deprecated in current `rustls`; skipping Android JVM initialization panics on the first TLS handshake (`Expect rustls-platform-verifier to be initialized`) because Android trust verification lives inside ART/JVM (`MOB-03`, `MOB-13`).
-- **Fix:** Use current **`rustls` with `aws-lc-rs`** (audit transitive providers via `cargo tree -i rustls -i ring`) paired with **`rustls-platform-verifier`** (`ClientConfig::with_platform_verifier()` -> `SecTrustEvaluateWithError` on iOS; on Android, depend on `com.rustls_platform_verifier:rustls-platform-verifier-android` via Gradle and call `init_hosted(&mut env)` in `Application.onCreate` before any TLS request) or implement explicit SPKI pinning with backup pins in Rust (`MOB-03`, `MOB-13`):
+- **Fix:** Use current **`rustls` with `aws-lc-rs`** (audit transitive providers via `cargo tree -i rustls -i ring`) paired with **`rustls-platform-verifier`** (`ClientConfig::with_platform_verifier()` -> `SecTrustEvaluateWithError` on iOS; on Android, depend on `com.rustls_platform_verifier:rustls-platform-verifier-android` via Gradle and call `init_with_env(env, context)` in `Application.onCreate` before any TLS request) or implement explicit SPKI pinning with backup pins in Rust (`MOB-03`, `MOB-13`):
   ```rust
-  #[unsafe(no_mangle)] // Rust Edition 2024 (use #[no_mangle] on Edition 2021)
-  pub extern "C" fn Java_com_example_app_NativeLib_initTls(mut env: jni::JNIEnv, _cls: jni::objects::JClass) {
-      let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-          rustls_platform_verifier::android::init_hosted(&mut env).ok();
-      }));
+  // rustls-platform-verifier >= 0.7 + jni >= 0.22 — propagate init errors cleanly (no unwrap across FFI)
+  use jni::errors::ThrowRuntimeExAndDefault;
+  use jni::objects::{JClass, JObject};
+  use jni::{jni_mangle, EnvUnowned};
+
+  #[jni_mangle("com.example.app.NativeLib")]
+  pub fn init_tls<'caller>(
+      mut unowned_env: EnvUnowned<'caller>,
+      _cls: JClass<'caller>,
+      context: JObject<'caller>,
+  ) {
+      unowned_env
+          .with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
+          .resolve::<ThrowRuntimeExAndDefault>();
   }
   ```
 
@@ -73,7 +82,7 @@
 
 ## Native FFI (Rust / C++) Mobile Checklist
 
-- [ ] Rust networking uses current `rustls` with `aws-lc-rs` (not deprecated `ring`, audited via `cargo tree`) plus `rustls-platform-verifier` (Android Gradle + JNI `init_hosted` before first TLS request) or explicit SPKI pinning, with zero `danger_accept_invalid_certs(true)` (`MOB-03`, `MOB-13`).
+- [ ] Rust networking uses current `rustls` with `aws-lc-rs` (not deprecated `ring`, audited via `cargo tree`) plus `rustls-platform-verifier` (Android Gradle + JNI `init_with_env(env, context)` before first TLS request) or explicit SPKI pinning, with zero `danger_accept_invalid_certs(true)` (`MOB-03`, `MOB-13`).
 - [ ] Custom FFI entry points wrap logic in `catch_unwind` (or UniFFI / `flutter_rust_bridge`), use Edition 2024 `unsafe extern`/`#[unsafe(no_mangle)]` and unwind-safe `Drop` guards, cap recursion depth and FFI buffer sizes, migrate off unmaintained `bincode` (`RUSTSEC-2025-0141`) and avoid `rkyv` `*_unchecked` (use bounded `postcard`/`prost` or checked `rkyv`), set `[profile.release] overflow-checks = true`, keep `rustc` current, and run `--locked` builds with `cargo audit` / `cargo deny` (`MOB-11`, `MOB-12`).
 - [ ] Zero secrets hardcoded in `.so`/`.xcframework`; runtime secrets use `secrecy`/`zeroize` or `explicit_bzero`/`OPENSSL_cleanse` (never plain `memset`); comparisons use `CRYPTO_memcmp`/`ConstantTimeEq` and OS CSPRNGs (`MOB-01`, `MOB-02`, `MOB-10`).
 - [ ] C/C++ NDK builds preserve `FORTIFY_SOURCE=2`, stack protector, PIE, full RELRO, `noexecstack`, 16 KB ELF alignment (`-Wl,-z,max-page-size=16384`), and `-fvisibility=hidden`, with bounds-checked parsers (MIE/EMTE-safe) and immutable library paths (`MOB-11`, `MOB-12`).

@@ -1,6 +1,6 @@
 # Flutter & Dart Security Delta Pack
 
-> Conditional framework resource for [`mobile-security/SKILL.md`](../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
+> Conditional framework resource for [`sevia-mobile-security/SKILL.md`](../../SKILL.md) (`MOB-01` to `MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**).
 
 **Activation Condition:** Load this module **only** when `pubspec.yaml` (`flutter`) or `.dart` files exist. Pair with [`../01-android-platform.md`](../01-android-platform.md) and/or [`../02-ios-platform.md`](../02-ios-platform.md) **only for the OS(es) actually targeted**—this file covers Flutter/Dart-specific deltas with zero OS duplication.
 
@@ -21,10 +21,14 @@
 
 - **Tell:** Storing tokens or PII in `shared_preferences`, `get_storage`, `hydrated_bloc`, unencrypted `hive` boxes, or plain `sqflite`/`drift` databases; passing removed `encryptedSharedPreferences: true` on `flutter_secure_storage` v11; or upgrading directly from v8/v9 to v11.
 - **Why:** `shared_preferences`, `get_storage`, `hydrated_bloc`, default `hive`, and `sqflite`/`drift` persist **unencrypted plaintext** on disk. `flutter_secure_storage` v11 completely removed `encryptedSharedPreferences` and legacy PKCS1/CBC ciphers; because `resetOnError` defaults to `true`, skipping the v10 bridge silently wipes existing user credentials on upgrade (`MOB-02`).
-- **Fix:** Store tokens and DB master keys in `flutter_secure_storage` (`>= 10` with default `AndroidOptions()` RSA-OAEP + AES-GCM ciphers and `IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device)`). When migrating from v8/v9, ship a **v10 bridge release** (`AndroidOptions(migrateOnAlgorithmChange: true, migrateWithBackup: true)` on v10.1+, triggering `await storage.readAll()` at startup) before moving to v11. Encrypt heavy local state with keys held in `flutter_secure_storage` (`HiveAesCipher`, encrypted `GetStorage`, custom encrypted `HydratedStorage`, or `sqlcipher_flutter_libs`) (`MOB-02`):
+- **Fix:** Store tokens and DB master keys in `flutter_secure_storage` (`>= 10` with default `AndroidOptions()` RSA-OAEP + AES-GCM ciphers and `IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device)`). When migrating from v8/v9, ship a **v10 bridge release** (`AndroidOptions(migrateOnAlgorithmChange: true, migrateWithBackup: true)` on v10.1+, triggering `await storage.readAll()` at startup) before moving to v11. Never store sensitive data in `get_storage` (it writes plaintext JSON with no built-in encryption). Encrypt heavy local state with keys held in `flutter_secure_storage` (`HiveAesCipher`, custom encrypted `HydratedStorage`, or `sqlcipher_flutter_libs`) — creating and persisting the key **only when absent** so transient reads never overwrite an existing vault key (`MOB-02`):
   ```dart
-  final rawKey = await storage.read(key: 'hive_key') ?? base64UrlEncode(Hive.generateSecureKey());
-  await storage.write(key: 'hive_key', value: rawKey);
+  // Write hive_key ONLY on first run; propagate storage exceptions rather than silently regenerating a new key
+  String? rawKey = await storage.read(key: 'hive_key');
+  if (rawKey == null) {
+    rawKey = base64UrlEncode(Hive.generateSecureKey());
+    await storage.write(key: 'hive_key', value: rawKey);
+  }
   final box = await Hive.openBox('vault', encryptionCipher: HiveAesCipher(base64UrlDecode(rawKey)));
   ```
 

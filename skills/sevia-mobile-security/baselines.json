@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-12-20",
+  "freshness_policy": {
+    "stale_after_days": 45,
+    "precedence": [
+      "live_lockfile_audit_command",
+      "baselines_json_minimum_floor"
+    ],
+    "floor_semantics": "Versions below a listed baseline indicate an unpatched line (report UNVERIFIED until confirmed in the live lockfile or build manifest). Versions at or above a baseline are NOT guaranteed CVE-free after last_updated, and newer unlisted major/minor branches are NOT out-of-policy.",
+    "when_stale": "If the current date exceeds last_updated by more than stale_after_days, warn the user that baselines.json may lag upstream advisories and rely on live ecosystem audits (npm audit, dart pub outdated, cargo audit, Gradle verification)."
+  },
+  "ecosystems": {
+    "mobile_os": {
+      "runtime_baselines": {
+        "android_compat_floor_api": "29",
+        "android_active_min": "14",
+        "ios_active_min": "18"
+      },
+      "manual_review_metadata": {
+        "os_security_lines": {
+          "last_reviewed": "2026-12-20",
+          "scope": "Android 14-17 active security lines (Android 13 EOL Mar 2026) and iOS 18/26/27+ active security lines"
+        }
+      }
+    },
+    "react_native_capacitor": {
+      "packages": {
+        "react_native": "0.89.1",
+        "expo": "58.1.4",
+        "react_native_webview": "14.0.1",
+        "capacitor_core": "9.2.0"
+      },
+      "audit_command": "npm audit --json"
+    },
+    "flutter": {
+      "packages": {
+        "flutter_inappwebview": "6.1.5",
+        "file_picker": "13.6.3"
+      },
+      "audit_command": "dart pub outdated --json"
+    },
+    "native_ffi": {
+      "packages": {
+        "rustls_platform_verifier": "0.7.1"
+      },
+      "audit_command": "cargo audit --json"
+    }
+  }
+}

@@ -4,14 +4,15 @@
 
 `package.json` excludes `tests/` from `"files"`, so this directory adds `0 B` to the npm package and `0` agent prompt tokens. It is kept isolated from [`../corpus/`](../corpus/) so `audit-guard.cjs` and `mobile-guard.cjs` never cross-scan each other's fixtures.
 
-## Coverage (`36` Balanced Cases: `18` Vulnerable / `18` Safe Decoy)
+## Coverage (`52` Balanced Cases: `26` Vulnerable / `26` Safe Decoy)
 
 | Stack | Vulnerable | Safe Decoy | Key Classes Covered |
 | :--- | :---: | :---: | :--- |
-| `android` | 4 | 4 | WebView `onReceivedSslError` `.proceed()` vs OkHttp `chain.proceed()`, mutable vs immutable `PendingIntent`, boolean vs `CryptoObject` `BiometricPrompt`, `DISPLAY_NAME` traversal (`CVE-2026-38093`) |
-| `ios` | 4 | 4 | `NSAllowsArbitraryLoadsInWebContent`, `kSecAttrAccessibleAlways*`, boolean `LAContext` vs `.biometryCurrentSet`, Universal Clipboard vs `.localOnly` |
+| `android` | 10 | 10 | WebView `onReceivedSslError` `.proceed()` vs OkHttp `chain.proceed()`, mutable vs immutable `PendingIntent`, boolean vs `CryptoObject` `BiometricPrompt`, `DISPLAY_NAME` traversal (`CVE-2026-38093`), multi-line `allowBackup="true"` without `dataExtractionRules`, unguarded exported `<service>` vs `AppWidgetProvider` + permission-guarded components, dynamic `registerReceiver(..., RECEIVER_EXPORTED)` vs `RECEIVER_NOT_EXPORTED`, `removeLaunchSecurityProtection()`, `AES/ECB` cipher, WebView `allowContentAccess` |
+| `ios` | 5 | 5 | `NSAllowsArbitraryLoadsInWebContent`, `kSecAttrAccessibleAlways*`, boolean `LAContext` vs `.biometryCurrentSet`, Universal Clipboard vs `.localOnly`, `get-task-allow` release entitlements |
 | `react-native` | 4 | 4 | `EXPO_PUBLIC_*_SECRET_KEY` vs `EXPO_PUBLIC_FIREBASE_API_KEY`, JSX shorthand `allowFileAccess` vs `allowFileAccess={false}`, plaintext `AsyncStorage` vs `SecureStore`, `.startsWith()` vs `new URL()` |
 | `flutter` | 4 | 4 | `badCertificateCallback => true` vs `SecurityContext`, deprecated `encryptedSharedPreferences: true`, plaintext `SharedPreferences`, client-side IAP flag |
+| `capacitor` | 1 | 1 | Multi-line `allowNavigation: ['*']` vs hardened `capacitor.config.json` (`androidScheme: https`, `cleartext: false`, explicit origin) |
 | `native-ffi` | 2 | 2 | Unbounded `bincode::deserialize::<T>` (`RUSTSEC-2025-0141`) vs bounded `postcard` + lifetime comment decoy, `rkyv::api::high::from_bytes_unchecked` vs checked `rkyv::from_bytes` |
 
 ## Running the Scorer

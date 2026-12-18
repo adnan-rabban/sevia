@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.safe">
+  <application android:allowBackup="false">
+    <provider
+      android:name=".DocsProvider"
+      android:authorities="com.example.safe.docs"
+      android:exported="true"
+      android:readPermission="com.example.perm.READ_DOCS"
+      android:writePermission="com.example.perm.WRITE_DOCS" />
+  </application>
+</manifest>

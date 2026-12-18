@@ -3,7 +3,7 @@
   "corpus_name": "sevia-mobile-corpus-v1",
   "platform": "mobile",
   "license": "MIT",
-  "provenance": "Balanced multi-stack mobile evaluation corpus (18 vulnerable cases and 18 safe counterparts across all 5 mobile stacks: Android, iOS, React Native/Expo, Flutter, and Native FFI).",
+  "provenance": "Balanced multi-stack mobile evaluation corpus (26 vulnerable cases and 26 safe counterparts across 6 mobile stacks: Android, iOS, React Native/Expo, Flutter, Ionic/Capacitor, and Native FFI).",
   "cases": [
     {
       "id": "android-webview-ssl-proceed",
@@ -370,6 +370,69 @@
       "notes": "Bounded postcard::from_bytes with Rust lifetime 'a and trailing // bincode comment decoy"
     },
     {
+      "id": "android-allow-backup-true",
+      "stack": "android",
+      "file": "android/allow_backup_vuln/AndroidManifest.xml",
+      "line": 4,
+      "rule": "MOB-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_allow_backup_true",
+      "notes": "Multi-line AndroidManifest <application> enables allowBackup=true without dataExtractionRules or fullBackupContent"
+    },
+    {
+      "id": "android-exported-unguarded-service",
+      "stack": "android",
+      "file": "android/exported_service_vuln/AndroidManifest.xml",
+      "line": 5,
+      "rule": "MOB-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_exported_unguarded_component",
+      "notes": "Multi-line AndroidManifest <service> sets exported=true without android:permission protection"
+    },
+    {
+      "id": "android-safe-allow-backup-rules",
+      "stack": "android",
+      "file": "android/safe_manifest/AndroidManifest.xml",
+      "line": 4,
+      "rule": "MOB-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Multi-line <application> with allowBackup=true explicitly configures android:dataExtractionRules (0 FP)"
+    },
+    {
+      "id": "android-safe-exported-components",
+      "stack": "android",
+      "file": "android/safe_manifest/AndroidManifest.xml",
+      "line": 9,
+      "rule": "MOB-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Exported launcher Activity, permission-guarded Service/SMS_RETRIEVED Receiver, and AppWidgetProvider produce 0 FP"
+    },
+    {
+      "id": "capacitor-wildcard-allow-navigation",
+      "stack": "capacitor",
+      "file": "capacitor/capacitor_vuln/capacitor.config.ts",
+      "line": 4,
+      "rule": "MOB-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "capacitor_insecure_server_config",
+      "notes": "Capacitor server.allowNavigation includes wildcard '*' across multiple lines"
+    },
+    {
+      "id": "capacitor-safe-server-config",
+      "stack": "capacitor",
+      "file": "capacitor/capacitor_safe/capacitor.config.json",
+      "line": 6,
+      "rule": "MOB-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Hardened capacitor.config.json enforces https scheme, cleartext=false, allowMixedContent=false, and explicit allowNavigation origin"
+    },
+    {
       "id": "ffi-safe-rkyv-checked",
       "stack": "native-ffi",
       "file": "native-ffi/app_safe.rs",
@@ -378,6 +441,111 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "Checked rkyv::from_bytes with bytecheck validation"
+    },
+    {
+      "id": "android-dynamic-receiver-exported",
+      "stack": "android",
+      "file": "android/dynamic_receiver_exported_vuln.kt",
+      "line": 11,
+      "rule": "MOB-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_dynamic_receiver_exported",
+      "notes": "Multi-line ContextCompat.registerReceiver registers dynamic BroadcastReceiver with RECEIVER_EXPORTED and no broadcastPermission"
+    },
+    {
+      "id": "android-safe-dynamic-receiver",
+      "stack": "android",
+      "file": "android/dynamic_receiver_not_exported_safe.kt",
+      "line": 11,
+      "rule": "MOB-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Dynamic receivers using RECEIVER_NOT_EXPORTED or 5-arg permission-guarded RECEIVER_EXPORTED produce 0 FP"
+    },
+    {
+      "id": "android-provider-read-only-vuln",
+      "stack": "android",
+      "file": "android/provider_read_only_vuln/AndroidManifest.xml",
+      "line": 6,
+      "rule": "MOB-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_exported_unguarded_component",
+      "notes": "Exported <provider> defines android:readPermission without android:writePermission (allows arbitrary writes)"
+    },
+    {
+      "id": "android-safe-provider-rw",
+      "stack": "android",
+      "file": "android/provider_rw_safe/AndroidManifest.xml",
+      "line": 6,
+      "rule": "MOB-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Exported <provider> defines both android:readPermission and android:writePermission (0 FP)"
+    },
+    {
+      "id": "android-debuggable-manifest",
+      "stack": "android",
+      "file": "android/debuggable_vuln/AndroidManifest.xml",
+      "line": 4,
+      "rule": "MOB-11",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_debuggable_true",
+      "notes": "AndroidManifest sets android:debuggable='true' on <application>"
+    },
+    {
+      "id": "android-safe-debuggable-false",
+      "stack": "android",
+      "file": "android/debuggable_safe/AndroidManifest.xml",
+      "line": 4,
+      "rule": "MOB-11",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "AndroidManifest enforces android:debuggable='false'"
+    },
+    {
+      "id": "android-weak-aes-ecb",
+      "stack": "android",
+      "file": "android/weak_aes_ecb_vuln.kt",
+      "line": 4,
+      "rule": "MOB-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mobile_weak_aes_ecb",
+      "notes": "Cipher.getInstance uses unauthenticated AES/ECB mode"
+    },
+    {
+      "id": "android-safe-aes-gcm",
+      "stack": "android",
+      "file": "android/strong_aes_gcm_safe.kt",
+      "line": 4,
+      "rule": "MOB-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Cipher.getInstance uses authenticated AES/GCM/NoPadding"
+    },
+    {
+      "id": "ios-entitlements-get-task-allow",
+      "stack": "ios",
+      "file": "ios/debug_vuln/App.entitlements",
+      "line": 4,
+      "rule": "MOB-11",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "ios_entitlements_get_task_allow",
+      "notes": "iOS entitlements file enables get-task-allow = true"
+    },
+    {
+      "id": "ios-safe-entitlements-release",
+      "stack": "ios",
+      "file": "ios/release_safe/App.entitlements",
+      "line": 4,
+      "rule": "MOB-11",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "iOS entitlements file disables get-task-allow = false"
     }
   ]
 }
