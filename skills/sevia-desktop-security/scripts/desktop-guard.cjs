@@ -1,11 +1,11 @@
 /**
- * desktop-guard.cjs (sevia v1.4.2)
+ * desktop-guard.cjs (sevia v2.0.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency desktop attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
  *   node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]
- *   node desktop-guard.cjs validate <findings.json> [--root <dir>]
+ *   node desktop-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations]
  *   node desktop-guard.cjs self-test
  */
 
@@ -79,6 +79,8 @@ const CODE_EXTS = new Set([
   '.mm',
   '.go',
   '.dart',
+  '.qml',
+  '.py',
   '.entitlements',
   '.plist',
   '.policy',
@@ -89,6 +91,7 @@ const CODE_EXTS = new Set([
 ]);
 
 const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
+const BACKTICK_MULTILINE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.go']);
 const C_STYLE_COMMENT_EXTS = new Set([
   '.ts',
   '.tsx',
@@ -96,6 +99,7 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.json5',
   '.rs',
   '.cs',
   '.c',
@@ -107,20 +111,45 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.mm',
   '.go',
   '.dart',
+  '.qml',
 ]);
 const NATIVE_WIN_EXTS = new Set(['.c', '.cpp', '.h', '.hpp', '.cs', '.rs']);
 const APPLE_DESKTOP_EXTS = new Set(['.entitlements', '.plist', '.swift', '.m', '.mm']);
 const XML_COMMENT_EXTS = new Set(['.entitlements', '.plist', '.policy', '.manifest', '.wxs', '.wixproj']);
-const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml']);
+const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml', '.py', '.toml']);
 const FLATPAK_MANIFEST_RE = /(?:^|\/)flatpak\/.+\.(?:json|ya?ml)$|flatpak[^/]*\.(?:json|ya?ml)$/i;
-const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.json5?$/i;
-const TAURI_CAP_RE = /(?:^|\/)capabilities\/.+\.json$/i;
+const REVERSE_DNS_FLATPAK_RE = /^(?:com|org|io|net|app|dev|me|edu|gov)\.[a-z0-9_-]+\.[a-z0-9_.-]+\.(?:json|ya?ml)$/i;
+const FLATPAK_CONTENT_RE = /["']?(?:app-id|id)["']?\s*:[\s\S]*["']?finish-args["']?\s*:|["']?finish-args["']?\s*:[\s\S]*["']?(?:app-id|id)["']?\s*:/;
+const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.(?:json5?|toml)$/i;
+const TAURI_CAP_RE = /(?:^|\/)(?:capabilities|permissions)\/.+\.(?:json|toml)$/i;
 const IOS_PATH_RE = /(?:^|\/)(?:ios|src-tauri\/gen\/apple)\//i;
 const WIN_MANIFEST_CONTENT_RE = /(?:requestedExecutionLevel|schemas-microsoft-com:asm|<assembly\b)/i;
-const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>/i;
+const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>|<PackageReference\b[^>]*Include\s*=\s*["']Avalonia(?:\.[^"']*)?["']/i;
+const QT_CMAKE_RE = /find_package\s*\(\s*Qt[56]\b|\bQt[56]::(?:Widgets|Quick|WebEngineWidgets|Qml)\b/i;
+const QT_PRO_RE = /^\s*QT\s*\+=/m;
+const QT_PY_DEP_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5)\b/i;
+const PY_DESKTOP_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5|tkinter|customtkinter|PyInstaller|_MEIPASS|wxPython|kivy|flet)\b/i;
+const JVM_DESKTOP_RE = /\b(?:javafx|javax\.swing|org\.jetbrains\.compose|compose\.desktop|org\.cef\.|jcef|jpackage|JSObject)\b/;
+const MCP_DESKTOP_CONFIG_RE = /^(?:\.?mcp\.json|claude_desktop_config\.json)$/i;
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
-const ELECTRON_CONTEXT_RE = /\b(?:BrowserWindow|WebContentsView|webPreferences|electron|webviewTag|contextIsolation|nodeIntegration)\b/;
+const ELECTRON_CONTEXT_RE =
+  /\b(?:BrowserWindow|WebContentsView|webPreferences|electron|webviewTag|contextIsolation|nodeIntegration|preload|webSecurity|allowRunningInsecureContent)\b/;
+const JS_REGEX_PREV_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'new',
+  'else',
+  'do',
+  'yield',
+  'await',
+]);
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[^/]+(?:Tests|UITests)(?:\/|$)/;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:rs|go)$|(?:Test|Tests)\.(?:cs|swift)$)/;
@@ -131,11 +160,11 @@ const RED_FLAGS_NOTE =
 const ENTRY_POINT_PATTERNS = [
   {
     type: 'desktop_ipc_or_preload',
-    regex: /\b(?:ipcMain\.(?:handle|handleOnce|on|once)|ipcRenderer\.(?:invoke|send|sendSync|postMessage|on|once)|contextBridge\.exposeInMainWorld|senderFrame|executeJavaScript|NSXPCConnection|setCodeSigningRequirement|LOCAL_PEERTOKEN|LOCAL_PEERPID|NSDistributedNotificationCenter|CreateNamedPipe[AW]?|SO_PEERCRED|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|WKScriptMessageHandler|with_ipc_handler|with_custom_protocol|register_(?:asynchronous_)?uri_scheme_protocol|TcpListener::bind|BinaryFormatter|TypeNameHandling|XamlReader\.Load|UseShellExecute|bincode::deserialize)\b|#\[tauri::command\]|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\b/,
+    regex: /\b(?:ipcMain\.(?:handle|handleOnce|on|once)|ipcRenderer\.(?:invoke|send|sendSync|postMessage|on|once)|contextBridge\.exposeInMainWorld|utilityProcess|senderFrame|executeJavaScript|NSXPCConnection|setCodeSigningRequirement|LOCAL_PEERTOKEN|LOCAL_PEERPID|NSDistributedNotificationCenter|CreateNamedPipe[AW]?|SO_PEERCRED|send_destination|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|WKScriptMessageHandler|with_ipc_handler|with_custom_protocol|register_(?:asynchronous_)?uri_scheme_protocol|TcpListener::bind|BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|TypeNameHandling|XamlReader\.Load|UseShellExecute|QWebChannel|QProcess|QSettings|QQmlApplicationEngine|AssetServer|BrowserOpenURL|mcpServers|bincode::deserialize)\b|#\[tauri::command\]|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\b/,
   },
   {
     type: 'desktop_webview_or_window',
-    regex: /\b(?:BrowserWindow|WebContentsView|nodeIntegration|contextIsolation|webSecurity|webviewTag|commandLineSwitches|appendSwitch|appendArgument|onHeadersReceived|will-navigate|will-redirect|will-attach-webview|setWindowOpenHandler|setPermissionRequestHandler|setPermissionCheckHandler|setCertificateVerifyProc|certificate-error|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|WEBVIEW2_BROWSER_EXECUTABLE_FOLDER|WEBVIEW2_USER_DATA_FOLDER|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS|CoreWebView2|assetProtocol|withGlobalTauri|scopeRedirects|WebViewBuilder|with_navigation_handler|with_new_window_req_handler|with_devtools|eframe::run_native)\b/,
+    regex: /\b(?:BrowserWindow|WebContentsView|nodeIntegration|contextIsolation|webSecurity|webviewTag|commandLineSwitches|appendSwitch|appendArgument|onHeadersReceived|will-navigate|will-redirect|will-attach-webview|setWindowOpenHandler|setPermissionRequestHandler|setPermissionCheckHandler|setCertificateVerifyProc|certificate-error|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|WEBVIEW2_BROWSER_EXECUTABLE_FOLDER|WEBVIEW2_USER_DATA_FOLDER|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS|CoreWebView2|assetProtocol|withGlobalTauri|scopeRedirects|WebViewBuilder|with_navigation_handler|with_new_window_req_handler|with_devtools|eframe::run_native|QtWebEngine|QWebEngineView|QWebEngineSettings|LocalContentCanAccessRemoteUrls|QTWEBENGINE_DISABLE_SANDBOX|QTWEBENGINE_CHROMIUM_FLAGS|ignoreSslErrors)\b|\.starts_with\(\s*"(?:https?:\/\/[a-z0-9_-]+\.localhost|app:\/\/|tauri:\/\/|wails:\/\/)/,
   },
   {
     type: 'desktop_credential_or_storage',
@@ -147,7 +176,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'desktop_os_sandbox_or_privilege',
-    regex: /\b(?:FuseV1Options|EnableEmbeddedAsarIntegrityValidation|SetDefaultDllDirectories|LOAD_LIBRARY_SEARCH_SYSTEM32|ProcessImageLoadPolicy|FILE_FLAG_OPEN_REPARSE_POINT|GetFinalPathNameByHandleW|ImpersonateLoggedOnUser|SetWindowDisplayAffinity|SMAppService|SMJobBless|com\.apple\.security\.|allow_any|allow_inactive|libloading::Library::new|wasmtime::Engine|cap_std::fs::Dir|Command::new)\b/,
+    regex: /\b(?:FuseV1Options|EnableEmbeddedAsarIntegrityValidation|SetDefaultDllDirectories|LOAD_LIBRARY_SEARCH_SYSTEM32|ProcessImageLoadPolicy|FILE_FLAG_OPEN_REPARSE_POINT|GetFinalPathNameByHandleW|ImpersonateLoggedOnUser|CustomAction|SetWindowDisplayAffinity|SMAppService|SMJobBless|LaunchAgents|com\.apple\.security\.|allow_any|allow_inactive|libloading::Library::new|wasmtime::Engine|cap_std::fs::Dir|Command::new|ProcessStartInfo|OLLAMA_HOST|OLLAMA_ORIGINS)\b/,
   },
 ];
 
@@ -206,7 +235,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    requiresElectronContext: true,
+    requiresElectronRepoOrContext: true,
     regex: /\bcommandLineSwitches\s*:/,
     message: 'Electron webPreferences sets undocumented commandLineSwitches (CVE-2026-34769 renderer sandbox risk)',
   },
@@ -257,7 +286,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /"dangerousDisableAssetCspModification"\s*:\s*true\b/,
+    regex: /(?:"dangerousDisableAssetCspModification"|\bdangerousDisableAssetCspModification)\s*[:=]\s*true\b/,
     message: 'Tauri disables asset CSP modification protection',
   },
   {
@@ -265,7 +294,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /"dangerousInsecureTransportProtocol"\s*:\s*true\b/,
+    regex: /(?:"dangerousInsecureTransportProtocol"|\bdangerousInsecureTransportProtocol)\s*[:=]\s*true\b/,
     message: 'Tauri updater permits insecure HTTP transport protocol',
   },
   {
@@ -284,7 +313,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => TAURI_CAP_RE.test(posixRel),
-    regex: /"(?:path|url)"\s*:\s*"(?:\*\*|\*(?::\/\/\*{1,2})?|http:\/\/\*{1,2}|https:\/\/\*)"|"(?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)"|(?:^|[\[,]\s*)"(?:\*\*|http:\/\/\*{1,2}|https:\/\/\*)"/,
+    regex: /"(?:path|url)"\s*:\s*"(?:\*\*|\*(?::\/\/\*{1,2})?|https?:\/\/\*{1,2})"|"(?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)"|(?:^|[\[,]\s*)"(?:\*\*|https?:\/\/\*{1,2})"/,
     customCheck: (codeLines, idx, match) => checkTauriCapabilityWildcard(codeLines, idx, match),
     message: 'Tauri capability grants wildcard filesystem/URL scope or legacy shell:allow-open (use narrow paths and tauri-plugin-opener)',
   },
@@ -326,8 +355,17 @@ const RED_FLAG_RULES = [
     rule: 'DSK-07',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.cs',
-    regex: /\bDangerousAcceptAnyServerCertificateValidator\b/,
-    message: '.NET desktop HTTP client disables TLS certificate validation',
+    regex:
+      /\bDangerousAcceptAnyServerCertificateValidator\b|\bServerCertificate(?:Custom)?ValidationCallback\s*(?:\+?=)\s*(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>\s*true\b/,
+    message: '.NET desktop HTTP client disables TLS certificate validation (DangerousAcceptAnyServerCertificateValidator or unconditional => true callback)',
+  },
+  {
+    id: 'dotnet_unsafe_deserialization',
+    rule: 'DSK-02',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.cs',
+    regex: /\b(?:new\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)\s*\(|TypeNameHandling\.(?:All|Auto|Objects|Arrays)\b)/,
+    message: '.NET desktop uses unsafe polymorphic/binary deserializer (use System.Text.Json with strict DTOs or allowlisted ISerializationBinder)',
   },
   {
     id: 'macos_dangerous_entitlement',
@@ -368,7 +406,8 @@ const RED_FLAG_RULES = [
     id: 'linux_flatpak_sandbox_hole',
     rule: 'DSK-14',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, _base, posixRel) => FLATPAK_MANIFEST_RE.test(posixRel),
+    matchFile: (_ext, base, posixRel) => FLATPAK_MANIFEST_RE.test(posixRel) || REVERSE_DNS_FLATPAK_RE.test(base),
+    requiresFlatpakContent: true,
     regex: /--(?:filesystem=(?:host(?:-os|-etc)?|home|xdg-config(?:\/autostart)?)|socket=(?:session|system)-bus|allow=devel|device=all|talk-name=org\.freedesktop\.(?:Flatpak|systemd1|secrets))\b/,
     message: 'Flatpak manifest opens broad sandbox escape or keyring hole (prefer XDG Desktop Portals)',
   },
@@ -393,14 +432,16 @@ const RED_FLAG_RULES = [
     rule: 'DSK-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.desktop',
-    regex: /^\s*Exec\s*=.*(?:--no-sandbox|\b(?:sh|bash)\s+-c\b.*%[uUfF]|"%[uUfF]")/,
-    message: 'Linux .desktop Exec disables sandbox, wraps URI field code in shell, or quotes %u/%f field code',
+    regex: /^\s*Exec\s*=\s*(.+)$/,
+    customCheck: (codeLines, idx, match) => checkDesktopExecUnsafe(match[1]),
+    message: 'Linux .desktop Exec disables sandbox, wraps URI field code in shell, quotes %u/%f, or passes %u/%U without a -- end-of-options delimiter',
   },
   {
     id: 'linux_webkit_disable_sandbox',
     rule: 'DSK-14',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base, posixRel) => CODE_EXTS.has(ext) || FLATPAK_MANIFEST_RE.test(posixRel) || base === 'snapcraft.yaml',
+    matchFile: (ext, base, posixRel) =>
+      CODE_EXTS.has(ext) || FLATPAK_MANIFEST_RE.test(posixRel) || REVERSE_DNS_FLATPAK_RE.test(base) || base === 'snapcraft.yaml',
     regex: /\bWEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS\b/,
     message: 'Disables WebKitGTK renderer sandbox via WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS',
   },
@@ -409,9 +450,9 @@ const RED_FLAG_RULES = [
     rule: 'DSK-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs' || JS_TS_EXTS.has(ext),
-    requiresElectronContext: true,
-    regex: /\b(?:TcpListener::bind|Server::http)\s*\(\s*"0\.0\.0\.0:|\.listen\s*\([^)\n]*['"]0\.0\.0\.0['"]/,
-    message: 'Desktop local helper/OAuth server binds to 0.0.0.0 instead of loopback 127.0.0.1 / ::1',
+    requiresElectronRepoOrContext: true,
+    regex: /\b(?:TcpListener::bind|Server::http)\s*\(\s*"(?:0\.0\.0\.0|\[::\]):|\.listen\s*\([^)\n]*['"](?:0\.0\.0\.0|::)['"]/,
+    message: 'Desktop local helper/OAuth server binds to 0.0.0.0 / :: instead of loopback 127.0.0.1 / ::1',
   },
   {
     id: 'rust_desktop_tls_invalid_certs',
@@ -463,6 +504,48 @@ const RED_FLAG_RULES = [
   },
 ];
 
+function checkDesktopExecUnsafe(execValue) {
+  if (!execValue) return false;
+  if (/(?:--no-sandbox|\b(?:sh|bash)\s+-c\b.*%[uUfF]|"%[uUfF]")/.test(execValue)) {
+    return true;
+  }
+  if (/(?:\s|^)%[uU](?:\s|$)/.test(execValue) && !/\s--\s[^\n]*%[uU](?:\s|$)/.test(execValue)) {
+    return true;
+  }
+  return false;
+}
+
+function readJsRegexLiteralEnd(src, startIdx) {
+  if (src[startIdx] !== '/' || src[startIdx + 1] === '/' || src[startIdx + 1] === '*') return -1;
+  let inClass = false;
+  let escaped = false;
+  for (let j = startIdx + 1; j < src.length; j++) {
+    const ch = src[j];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '[' && !inClass) {
+      inClass = true;
+      continue;
+    }
+    if (ch === ']' && inClass) {
+      inClass = false;
+      continue;
+    }
+    if (ch === '/' && !inClass) {
+      let end = j + 1;
+      while (end < src.length && /[a-z]/i.test(src[end])) end++;
+      return end;
+    }
+  }
+  return -1;
+}
+
 function checkTauriCspDataBlob(codeLines, idx, match) {
   const matched = match[0];
   if (/^"csp"/i.test(matched)) {
@@ -506,11 +589,11 @@ function findEnclosingCapArray(codeLines, idx, matchOffset) {
         } else {
           const prefix = text.slice(0, i);
           const keyMatch = /"(allow|deny)"\s*:\s*$/.exec(prefix);
-          if (keyMatch) return keyMatch[1];
+          if (keyMatch) return { kind: keyMatch[1], lineIdx, col: keyMatch.index };
           // Check preceding line if `[` started on its own line
           if (!prefix.trim() && lineIdx > 0) {
             const prevMatch = /"(allow|deny)"\s*:\s*$/.exec(codeLines[lineIdx - 1]);
-            if (prevMatch) return prevMatch[1];
+            if (prevMatch) return { kind: prevMatch[1], lineIdx: lineIdx - 1, col: prevMatch.index };
           }
           return null;
         }
@@ -520,6 +603,67 @@ function findEnclosingCapArray(codeLines, idx, matchOffset) {
   return null;
 }
 
+function findEnclosingCapIdentifier(codeLines, startLine, startCol) {
+  let braceDepth = 0;
+  let objStartLine = -1;
+  let objStartCol = -1;
+  for (let lineIdx = startLine; lineIdx >= Math.max(0, startLine - 15); lineIdx--) {
+    const text = lineIdx === startLine ? codeLines[lineIdx].slice(0, startCol) : codeLines[lineIdx];
+    for (let i = text.length - 1; i >= 0; i--) {
+      const ch = text[i];
+      if (ch === '}') {
+        braceDepth++;
+      } else if (ch === '{') {
+        if (braceDepth > 0) {
+          braceDepth--;
+        } else {
+          objStartLine = lineIdx;
+          objStartCol = i;
+          break;
+        }
+      }
+    }
+    if (objStartLine >= 0) break;
+  }
+  if (objStartLine < 0) return null;
+
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  const parts = [];
+  const endLine = Math.min(codeLines.length, objStartLine + 20);
+  for (let lineIdx = objStartLine; lineIdx < endLine; lineIdx++) {
+    const lineText = codeLines[lineIdx];
+    const colBegin = lineIdx === objStartLine ? objStartCol : 0;
+    for (let i = colBegin; i < lineText.length; i++) {
+      const ch = lineText[i];
+      parts.push(ch);
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          const idMatch = /"identifier"\s*:\s*"([^"]+)"/.exec(parts.join(''));
+          return idMatch ? idMatch[1] : null;
+        }
+      }
+    }
+    parts.push('\n');
+  }
+  const idMatch = /"identifier"\s*:\s*"([^"]+)"/.exec(parts.join(''));
+  return idMatch ? idMatch[1] : null;
+}
+
 function checkTauriCapabilityWildcard(codeLines, idx, match) {
   const matched = match[0];
   if (/"(?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)"/.test(matched)) {
@@ -527,34 +671,94 @@ function checkTauriCapabilityWildcard(codeLines, idx, match) {
   }
   const quoteOffset = match.index + Math.max(0, match[0].indexOf('"'));
   const enclosing = findEnclosingCapArray(codeLines, idx, quoteOffset);
-  if (enclosing === 'deny') return false;
+  if (enclosing && enclosing.kind === 'deny') return false;
   // Bare string shorthand ("**" / "http://*" / "https://*") only flags inside an "allow" array
-  if (!/"(?:path|url)"\s*:/.test(matched) && enclosing !== 'allow') {
+  if (!/"(?:path|url)"\s*:/.test(matched) && (!enclosing || enclosing.kind !== 'allow')) {
     return false;
   }
-  // Allow "https://*" specifically for external browser opener:allow-open-url
-  if (/"https:\/\/\*"/.test(matched)) {
-    const winStart = Math.max(0, idx - 8);
-    const winEnd = Math.min(codeLines.length, idx + 4);
-    for (let k = winStart; k < winEnd; k++) {
-      if (/"opener:allow-open-url"/.test(codeLines[k])) return false;
-    }
+  // Allow "https://*" / "https://**" specifically for external browser opener:allow-open-url
+  if (/"https:\/\/\*{1,2}"/.test(matched)) {
+    const anchorLine = enclosing ? enclosing.lineIdx : idx;
+    const anchorCol = enclosing ? enclosing.col : quoteOffset;
+    const identifier = findEnclosingCapIdentifier(codeLines, anchorLine, anchorCol);
+    if (identifier === 'opener:allow-open-url') return false;
   }
   return true;
 }
 
-function maskMultilineBlockComments(lines, ext) {
-  let inBlock = false;
+function maskMultilineXmlComments(lines) {
+  let inXmlComment = false;
   return lines.map((lineText) => {
     if (lineText.length > MAX_LINE_LENGTH) {
-      if (inBlock && lineText.indexOf('*/') >= 0) inBlock = false;
+      if (inXmlComment) {
+        const end = lineText.indexOf('-->');
+        if (end >= 0) {
+          inXmlComment = false;
+          return lineText.slice(end + 3);
+        }
+        return '';
+      }
       return lineText;
     }
-    if (!inBlock && !lineText.includes('/*')) return lineText;
+    if (!inXmlComment && !lineText.includes('<!--')) return lineText;
+    const out = [];
+    let i = 0;
+    while (i < lineText.length) {
+      if (inXmlComment) {
+        const end = lineText.indexOf('-->', i);
+        if (end < 0) break;
+        inXmlComment = false;
+        out.push(' ');
+        i = end + 3;
+        continue;
+      }
+      if (lineText.startsWith('<!--', i)) {
+        inXmlComment = true;
+        i += 4;
+        continue;
+      }
+      out.push(lineText[i]);
+      i++;
+    }
+    return out.join('');
+  });
+}
+
+function maskMultilineBlockComments(lines, ext) {
+  let inBlock = false;
+  let inBacktick = false;
+  let inCsVerbatim = false;
+  const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
+  const supportsJsRegex = JS_TS_EXTS.has(ext);
+  const goRawBacktick = ext === '.go';
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (inBlock) {
+        const end = lineText.indexOf('*/');
+        if (end >= 0) {
+          inBlock = false;
+          return lineText.slice(end + 2);
+        }
+        return '';
+      }
+      if (inBacktick && lineText.includes('`')) inBacktick = false;
+      if (inCsVerbatim && lineText.includes('"')) inCsVerbatim = false;
+      return lineText;
+    }
+    if (
+      !inBlock &&
+      !inBacktick &&
+      !inCsVerbatim &&
+      !lineText.includes('/*') &&
+      !(supportsBacktick && lineText.includes('`')) &&
+      !(ext === '.cs' && lineText.includes('@'))
+    ) {
+      return lineText;
+    }
     const out = [];
     let quote = null;
-    let verbatim = false;
     let escaped = false;
+    let prevTokenType = 'op';
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
       if (inBlock) {
@@ -565,32 +769,57 @@ function maskMultilineBlockComments(lines, ext) {
         }
         continue;
       }
+      if (inBacktick) {
+        out.push(ch);
+        if (goRawBacktick) {
+          if (ch === '`') {
+            inBacktick = false;
+            prevTokenType = 'value';
+          }
+        } else if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '`') {
+          inBacktick = false;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
+      if (inCsVerbatim) {
+        out.push(ch);
+        if (ch === '"' && lineText[i + 1] === '"') {
+          out.push('"');
+          i++;
+        } else if (ch === '"') {
+          inCsVerbatim = false;
+        }
+        continue;
+      }
       if (quote) {
         out.push(ch);
-        if (verbatim) {
-          if (ch === '"' && lineText[i + 1] === '"') {
-            out.push('"');
-            i++;
-          } else if (ch === '"') {
-            quote = null;
-            verbatim = false;
-          }
-          continue;
-        }
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
-        else if (ch === quote) quote = null;
+        else if (ch === quote) {
+          quote = null;
+          prevTokenType = 'value';
+        }
         continue;
       }
       if (ch === '"') {
-        quote = ch;
-        verbatim =
-          ext === '.cs' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'));
+        const isCsVerbatimOpen =
+          ext === '.cs' &&
+          (lineText[i - 1] === '@' ||
+            (lineText[i - 1] === '$' && lineText[i - 2] === '@') ||
+            (lineText[i - 1] === '@' && lineText[i - 2] === '$'));
+        if (isCsVerbatimOpen) inCsVerbatim = true;
+        else quote = ch;
         out.push(ch);
         continue;
       }
       if (ch === '`') {
-        quote = ch;
+        if (supportsBacktick) inBacktick = true;
+        else quote = ch;
         out.push(ch);
         continue;
       }
@@ -610,10 +839,37 @@ function maskMultilineBlockComments(lines, ext) {
         i++;
         continue;
       }
+      if (supportsJsRegex && ch === '/' && prevTokenType === 'op') {
+        const reEnd = readJsRegexLiteralEnd(lineText, i);
+        if (reEnd > i) {
+          out.push(lineText.slice(i, reEnd));
+          i = reEnd - 1;
+          prevTokenType = 'value';
+          continue;
+        }
+      }
+      if (supportsJsRegex && /[A-Za-z0-9_$]/.test(ch)) {
+        let end = i + 1;
+        while (end < lineText.length && /[A-Za-z0-9_$]/.test(lineText[end])) end++;
+        const word = lineText.slice(i, end);
+        out.push(word);
+        prevTokenType = JS_REGEX_PREV_KEYWORDS.has(word) ? 'op' : 'value';
+        i = end - 1;
+        continue;
+      }
+      if (supportsJsRegex && !/\s/.test(ch)) {
+        prevTokenType = ch === ')' || ch === ']' || ch === '}' ? 'value' : 'op';
+      }
       out.push(ch);
     }
     return out.join('');
   });
+}
+
+function maskFileComments(rawLines, ext) {
+  if (XML_COMMENT_EXTS.has(ext)) return maskMultilineXmlComments(rawLines);
+  if (C_STYLE_COMMENT_EXTS.has(ext)) return maskMultilineBlockComments(rawLines, ext);
+  return rawLines;
 }
 
 function stripInlineComment(lineText, ext, base = '') {
@@ -632,7 +888,7 @@ function stripInlineComment(lineText, ext, base = '') {
         quote = ch;
         continue;
       }
-      if (ch === '#') return lineText.slice(0, i);
+      if (ch === '#' && (i === 0 || /\s/.test(lineText[i - 1]))) return lineText.slice(0, i);
     }
     return lineText;
   }
@@ -671,6 +927,8 @@ function stripInlineComment(lineText, ext, base = '') {
   let quote = null;
   let verbatim = false;
   let escaped = false;
+  const supportsJsRegex = JS_TS_EXTS.has(ext);
+  let prevTokenType = 'op';
   for (let i = 0; i < lineText.length; i++) {
     const ch = lineText[i];
     if (quote) {
@@ -682,19 +940,25 @@ function stripInlineComment(lineText, ext, base = '') {
         } else if (ch === '"') {
           quote = null;
           verbatim = false;
+          prevTokenType = 'value';
         }
         continue;
       }
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
-      else if (ch === quote) quote = null;
+      else if (ch === quote) {
+        quote = null;
+        prevTokenType = 'value';
+      }
       continue;
     }
     if (ch === '"') {
       quote = ch;
       verbatim =
         ext === '.cs' &&
-        (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'));
+        (lineText[i - 1] === '@' ||
+          (lineText[i - 1] === '$' && lineText[i - 2] === '@') ||
+          (lineText[i - 1] === '@' && lineText[i - 2] === '$'));
       out.push(ch);
       continue;
     }
@@ -718,6 +982,27 @@ function stripInlineComment(lineText, ext, base = '') {
       i = end + 1;
       continue;
     }
+    if (supportsJsRegex && ch === '/' && prevTokenType === 'op') {
+      const reEnd = readJsRegexLiteralEnd(lineText, i);
+      if (reEnd > i) {
+        out.push(lineText.slice(i, reEnd));
+        i = reEnd - 1;
+        prevTokenType = 'value';
+        continue;
+      }
+    }
+    if (supportsJsRegex && /[A-Za-z0-9_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < lineText.length && /[A-Za-z0-9_$]/.test(lineText[end])) end++;
+      const word = lineText.slice(i, end);
+      out.push(word);
+      prevTokenType = JS_REGEX_PREV_KEYWORDS.has(word) ? 'op' : 'value';
+      i = end - 1;
+      continue;
+    }
+    if (supportsJsRegex && !/\s/.test(ch)) {
+      prevTokenType = ch === ')' || ch === ']' || ch === '}' ? 'value' : 'op';
+    }
     out.push(ch);
   }
   return out.join('');
@@ -735,14 +1020,39 @@ function isCommentLine(lineText, ext, base = '') {
   if (XML_COMMENT_EXTS.has(ext)) {
     return trimmed.startsWith('<!--') && !stripInlineComment(trimmed, ext, base).trim();
   }
-  if (trimmed.startsWith('//') || /^\*(?:\s|$)/.test(trimmed)) return true;
+  if (trimmed.startsWith('//')) return true;
   if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext, base).trim();
   return false;
+}
+
+function updateBraceDepth(text, state) {
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      state.depth++;
+      state.sawOpen = true;
+    } else if (ch === '}') {
+      state.depth--;
+    }
+  }
 }
 
 function matchesCodeLookahead(codeLines, idx, match, rule) {
   const maxLines = rule.lookaheadMaxLines || 8;
   const end = Math.min(codeLines.length, idx + maxLines);
+  const braceState = { depth: 0, sawOpen: false };
   for (let look = idx; look < end; look++) {
     const segment =
       look === idx ? codeLines[look].slice(match.index + match[0].length) : codeLines[look];
@@ -754,11 +1064,14 @@ function matchesCodeLookahead(codeLines, idx, match, rule) {
       return false;
     }
     if (rule.codeLookaheadRegex.test(segment)) return true;
-    if (!rule.lookaheadStopRegex && look > idx && /^\s*\}\s*\)?\s*;?\s*$/.test(segment)) {
-      return false;
-    }
-    if (!rule.lookaheadStopRegex && look === idx && /(?:\}\s*\)|=>\s*[^{][^;]*\))\s*;?\s*$/.test(segment)) {
-      return false;
+    if (!rule.lookaheadStopRegex) {
+      updateBraceDepth(segment, braceState);
+      if ((braceState.sawOpen && braceState.depth <= 0) || (!braceState.sawOpen && braceState.depth < 0)) {
+        return false;
+      }
+      if (look === idx && !braceState.sawOpen && /(?:\}\s*\)|=>\s*[^{][^;]*\))\s*;?\s*$/.test(segment)) {
+        return false;
+      }
     }
   }
   return false;
@@ -809,12 +1122,21 @@ function isRedFlagCandidateFile(ext, base, posixRel) {
     TAURI_CONF_RE.test(base) ||
     TAURI_CAP_RE.test(posixRel) ||
     FLATPAK_MANIFEST_RE.test(posixRel) ||
+    REVERSE_DNS_FLATPAK_RE.test(base) ||
+    MCP_DESKTOP_CONFIG_RE.test(base) ||
     base === 'snapcraft.yaml'
   );
 }
 
 function toPosixPath(p) {
   return p.split(path.sep).join('/');
+}
+
+function sanitizeOutputPath(p) {
+  return String(p ?? '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '');
 }
 
 function isNonEmptyString(value) {
@@ -859,13 +1181,17 @@ function createCoverageTracker() {
 function recordSkippedDir(tracker, relPath, reason) {
   if (!tracker) return;
   tracker.skippedDirsTotal++;
-  if (tracker.skippedDirs.length < MAX_COVERAGE_LIST) tracker.skippedDirs.push({ path: relPath, reason });
+  if (tracker.skippedDirs.length < MAX_COVERAGE_LIST) {
+    tracker.skippedDirs.push({ path: sanitizeOutputPath(relPath), reason });
+  }
 }
 
 function recordSkippedFile(tracker, relPath, reason) {
   if (!tracker) return;
   tracker.skippedFilesTotal++;
-  if (tracker.skippedFiles.length < MAX_COVERAGE_LIST) tracker.skippedFiles.push({ file: relPath, reason });
+  if (tracker.skippedFiles.length < MAX_COVERAGE_LIST) {
+    tracker.skippedFiles.push({ file: sanitizeOutputPath(relPath), reason });
+  }
 }
 
 function classifyUnreadable(filePath) {
@@ -876,19 +1202,28 @@ function classifyUnreadable(filePath) {
   }
 }
 
-function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippedOverlongLines = 0 } = {}) {
+function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippedOverlongLines = 0, rootDir = null } = {}) {
   const languages = new Map();
   for (const file of allFiles) {
     const ext = path.extname(file).toLowerCase();
     const language = UNSCANNED_LANGUAGE_EXTS[ext];
     if (!language || CODE_EXTS.has(ext)) continue;
-    const entry = languages.get(language) || { language, extensions: new Set(), files: 0 };
+    const entry = languages.get(language) || { language, extensions: new Set(), files: 0, directories: new Set() };
     entry.extensions.add(ext);
     entry.files++;
+    if (rootDir) {
+      const dirRel = toPosixPath(path.dirname(path.relative(rootDir, file)));
+      entry.directories.add(sanitizeOutputPath(dirRel || '.'));
+    }
     languages.set(language, entry);
   }
   const unscannedLanguages = [...languages.values()]
-    .map((e) => ({ language: e.language, extensions: [...e.extensions].sort(), files: e.files }))
+    .map((e) => ({
+      language: e.language,
+      extensions: [...e.extensions].sort(),
+      files: e.files,
+      directories: [...e.directories].sort().slice(0, 10),
+    }))
     .sort((a, b) => b.files - a.files || a.language.localeCompare(b.language));
   return {
     complete:
@@ -920,6 +1255,8 @@ function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES, tracker = null) {
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
+      const relPosix = dir === rootDir ? '.' : toPosixPath(path.relative(rootDir, dir));
+      recordSkippedDir(tracker, relPosix, 'unreadable');
       return;
     }
     const isProjectRoot = dir === rootDir || entries.some((e) => isProjectManifestEntry(e));
@@ -943,6 +1280,9 @@ function walkFiles(rootDir, maxFiles = DEFAULT_MAX_FILES, tracker = null) {
           continue;
         }
         walk(fullPath);
+      } else if (entry.isSymbolicLink()) {
+        const relPosix = toPosixPath(path.relative(rootDir, fullPath));
+        recordSkippedFile(tracker, relPosix, 'symlink');
       } else if (entry.isFile()) {
         if (!unlimited && files.length >= maxFiles) {
           truncated = true;
@@ -1059,6 +1399,13 @@ function isWindowsAssemblyManifest(filePath, fileCache) {
   return Boolean(raw && WIN_MANIFEST_CONTENT_RE.test(raw));
 }
 
+function isFlatpakManifestFile(base, posixRel, fullPath, fileCache) {
+  if (FLATPAK_MANIFEST_RE.test(posixRel)) return true;
+  if (!REVERSE_DNS_FLATPAK_RE.test(base)) return false;
+  const raw = getCachedText(fullPath, fileCache);
+  return Boolean(raw && FLATPAK_CONTENT_RE.test(raw));
+}
+
 function isIosPlistContent(raw) {
   return Boolean(raw && IOS_PLIST_CONTENT_RE.test(raw) && !MACOS_PLIST_CONTENT_RE.test(raw));
 }
@@ -1130,13 +1477,63 @@ function detectStacks(files, fileCache, resolvedRoot) {
     if (!e.base.endsWith('.cs')) return false;
     if (/(?:^|\/)(?:win|win32|windows|desktop|wpf|winui|avalonia|native\/win)(?:\/|$)/i.test(e.rel)) return true;
     const raw = getCachedText(e.full, fileCache);
-    return Boolean(raw && /\b(?:ProtectedData|DataProtectionScope|CoreWebView2|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|DangerousAcceptAnyServerCertificateValidator)\b/.test(raw));
+    return Boolean(raw && /\b(?:ProtectedData|DataProtectionScope|CoreWebView2|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|DangerousAcceptAnyServerCertificateValidator|BinaryFormatter|XamlReader\.Load|Avalonia)\b/.test(raw));
   });
   const hasDesktopCsproj = relEntries.some((e) => {
     if (!e.base.endsWith('.csproj')) return false;
     const raw = getCachedText(e.full, fileCache);
     return Boolean(raw && CSPROJ_DESKTOP_RE.test(raw));
   });
+  if (hasDesktopCs || hasDesktopCsproj) {
+    stacks.add('dotnet_desktop');
+  }
+  const hasQtFiles =
+    relEntries.some((e) => e.base.endsWith('.qml')) ||
+    relEntries.some((e) => {
+      if (e.base === 'CMakeLists.txt') {
+        const raw = getCachedText(e.full, fileCache);
+        return Boolean(raw && QT_CMAKE_RE.test(raw));
+      }
+      if (e.base.endsWith('.pro')) {
+        const raw = getCachedText(e.full, fileCache);
+        return Boolean(raw && QT_PRO_RE.test(raw));
+      }
+      if (e.base === 'pyproject.toml' || /^requirements.*\.txt$/i.test(e.base)) {
+        const raw = getCachedText(e.full, fileCache);
+        return Boolean(raw && QT_PY_DEP_RE.test(raw));
+      }
+      return false;
+    });
+  if (hasQtFiles) {
+    stacks.add('qt');
+  }
+  const hasPythonOrJvmDesktop = relEntries.some((e) => {
+    if (e.base === 'pyproject.toml' || /^requirements.*\.txt$/i.test(e.base) || e.base.endsWith('.py')) {
+      const raw = getCachedText(e.full, fileCache);
+      return Boolean(raw && PY_DESKTOP_RE.test(raw));
+    }
+    if (e.base.endsWith('.spec')) {
+      const raw = getCachedText(e.full, fileCache);
+      return Boolean(raw && /\bAnalysis\s*\(/.test(raw) && /\b(?:EXE|PYZ)\s*\(/.test(raw));
+    }
+    if (
+      e.base === 'pom.xml' ||
+      e.base === 'build.gradle' ||
+      e.base === 'build.gradle.kts' ||
+      e.base.endsWith('.java') ||
+      e.base.endsWith('.kt')
+    ) {
+      const raw = getCachedText(e.full, fileCache);
+      return Boolean(raw && JVM_DESKTOP_RE.test(raw));
+    }
+    return false;
+  });
+  if (hasPythonOrJvmDesktop) {
+    stacks.add('python_jvm_desktop');
+  }
+  if (relEntries.some((e) => MCP_DESKTOP_CONFIG_RE.test(e.base))) {
+    stacks.add('local_ai_mcp');
+  }
   if (
     hasDesktopCs ||
     hasDesktopCsproj ||
@@ -1172,7 +1569,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
         e.base.endsWith('.policy') ||
         e.base.endsWith('.desktop') ||
         /(?:^|\/)linux\/CMakeLists\.txt$/i.test(e.rel) ||
-        FLATPAK_MANIFEST_RE.test(e.rel)
+        isFlatpakManifestFile(e.base, e.rel, e.full, fileCache)
     )
   ) {
     stacks.add('linux');
@@ -1197,9 +1594,10 @@ function isDesktopManifest(base, posixRel, fullPath, fileCache, rootIsIosOnly) {
     base.startsWith('forge.config.') ||
     base.startsWith('electron-builder.') ||
     base === 'wails.json' ||
+    MCP_DESKTOP_CONFIG_RE.test(base) ||
     base.endsWith('.wixproj') ||
     base.endsWith('.nsi') ||
-    FLATPAK_MANIFEST_RE.test(posixRel) ||
+    isFlatpakManifestFile(base, posixRel, fullPath, fileCache) ||
     base === 'snapcraft.yaml' ||
     base.endsWith('.policy') ||
     base.endsWith('.desktop')
@@ -1242,6 +1640,25 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
   return selected;
 }
 
+function computeRecommendedResources(stacks) {
+  const rec = [];
+  const add = (p) => {
+    if (!rec.includes(p)) rec.push(p);
+  };
+  if (stacks.includes('windows')) add('resources/01-windows-platform.md');
+  if (stacks.includes('macos')) add('resources/02-macos-platform.md');
+  if (stacks.includes('linux')) add('resources/03-linux-platform.md');
+  if (stacks.includes('electron')) add('resources/stacks/electron.md');
+  if (stacks.includes('tauri')) add('resources/stacks/tauri.md');
+  if (stacks.includes('rust_native')) add('resources/stacks/rust-native.md');
+  if (stacks.includes('dotnet_desktop')) add('resources/stacks/dotnet-desktop.md');
+  if (stacks.includes('qt')) add('resources/stacks/qt-desktop.md');
+  if (stacks.includes('wails')) add('resources/stacks/wails-go.md');
+  if (stacks.includes('python_jvm_desktop')) add('resources/stacks/python-jvm-desktop.md');
+  if (stacks.includes('local_ai_mcp')) add('resources/domains/local-ai-mcp.md');
+  return rec;
+}
+
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
@@ -1264,14 +1681,17 @@ function buildInventory(targetDir = '.', options = {}) {
   let skippedTestFiles = 0;
   let skippedOverlongLines = 0;
 
+  const repoHasElectron = stacks.includes('electron');
+
   for (const filePath of allFiles) {
-    const ext = path.extname(filePath);
+    const ext = path.extname(filePath).toLowerCase();
     const base = path.basename(filePath);
     const posixRel = toPosixPath(path.relative(resolvedRoot, filePath));
+    const safeRel = sanitizeOutputPath(posixRel);
     const isTestFile = isTestOrFixturePath(posixRel, base);
 
     if (isDesktopManifest(base, posixRel, filePath, fileCache, rootIsIosOnly) && (includeTests || !isTestFile)) {
-      entryPoints.push({ file: posixRel, line: 1, categories: ['desktop_manifest_or_config'] });
+      entryPoints.push({ file: safeRel, line: 1, categories: ['desktop_manifest_or_config'] });
     }
 
     const isCrossOsIosApple =
@@ -1279,11 +1699,14 @@ function buildInventory(targetDir = '.', options = {}) {
       (IOS_PATH_RE.test(posixRel) || (rootIsIosOnly && !/(?:^|\/)macos\//i.test(posixRel)));
     const isCandidate =
       !isCrossOsIosApple &&
-      (CODE_EXTS.has(ext) || TAURI_CONF_RE.test(base) || TAURI_CAP_RE.test(posixRel) || isRedFlagCandidateFile(ext, base, posixRel));
+      (CODE_EXTS.has(ext) ||
+        TAURI_CONF_RE.test(base) ||
+        TAURI_CAP_RE.test(posixRel) ||
+        isRedFlagCandidateFile(ext, base, posixRel));
     const scanCode =
       !isCrossOsIosApple &&
       (includeTests || !isTestFile) &&
-      (CODE_EXTS.has(ext) || TAURI_CONF_RE.test(base) || TAURI_CAP_RE.test(posixRel));
+      (CODE_EXTS.has(ext) || TAURI_CONF_RE.test(base) || TAURI_CAP_RE.test(posixRel) || MCP_DESKTOP_CONFIG_RE.test(base));
     let applicableRedFlags = [];
     if (!isCrossOsIosApple && isRedFlagCandidateFile(ext, base, posixRel)) {
       if (!includeTests && isTestFile) {
@@ -1296,9 +1719,13 @@ function buildInventory(targetDir = '.', options = {}) {
       recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
     }
 
-    if (!scanCode && applicableRedFlags.length === 0) continue;
+    if (!scanCode && applicableRedFlags.length === 0) {
+      fileCache.delete(filePath);
+      continue;
+    }
 
     const content = getCachedText(filePath, fileCache);
+    fileCache.delete(filePath);
     if (content === null) {
       recordSkippedFile(coverageTracker, posixRel, classifyUnreadable(filePath));
       continue;
@@ -1308,8 +1735,9 @@ function buildInventory(targetDir = '.', options = {}) {
     if (ext === '.plist' && isIosPlistContent(content)) continue;
 
     const isWinManifest = ext === '.manifest' ? WIN_MANIFEST_CONTENT_RE.test(content) : false;
+    const isFlatpakManifest = FLATPAK_MANIFEST_RE.test(posixRel) || (REVERSE_DNS_FLATPAK_RE.test(base) && FLATPAK_CONTENT_RE.test(content));
     const rawLines = content.split(/\r?\n/);
-    const lines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : rawLines;
+    const lines = maskFileComments(rawLines, ext);
     const codeLines = lines.map((lineText) => {
       if (lineText.length > MAX_LINE_LENGTH) return '';
       return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
@@ -1331,25 +1759,38 @@ function buildInventory(targetDir = '.', options = {}) {
           if (pat.regex.test(codeLine)) matched.push(pat.type);
         }
         if (matched.length > 0) {
-          entryPoints.push({ file: posixRel, line: idx + 1, categories: matched });
+          entryPoints.push({ file: safeRel, line: idx + 1, categories: matched });
         }
       }
 
       if (applicableRedFlags.length > 0 && codeLine.trim()) {
         for (const rf of applicableRedFlags) {
           if (rf.requiresElectronContext && JS_TS_EXTS.has(ext) && !fileHasElectronContext) continue;
+          if (rf.requiresElectronRepoOrContext && JS_TS_EXTS.has(ext) && !fileHasElectronContext && !repoHasElectron) continue;
           if (rf.requiresWinManifestContent && !isWinManifest) continue;
-          const match = rf.regex.exec(codeLine);
-          if (!match) continue;
-          if (rf.customCheck && !rf.customCheck(codeLines, idx, match)) continue;
-          if (rf.nextLineRegex && !matchesNextLine(lines, codeLines, idx, match, rf.nextLineRegex, ext, base)) continue;
-          if (rf.codeLookaheadRegex && !matchesCodeLookahead(codeLines, idx, match, rf)) continue;
+          if (rf.requiresFlatpakContent && !isFlatpakManifest) continue;
+          const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
+          const lineRe = new RegExp(rf.regex.source, matchFlags);
+          let matchedRule = false;
+          let match;
+          while ((match = lineRe.exec(codeLine)) !== null) {
+            if (
+              (!rf.customCheck || rf.customCheck(codeLines, idx, match)) &&
+              (!rf.nextLineRegex || matchesNextLine(lines, codeLines, idx, match, rf.nextLineRegex, ext, base)) &&
+              (!rf.codeLookaheadRegex || matchesCodeLookahead(codeLines, idx, match, rf))
+            ) {
+              matchedRule = true;
+              break;
+            }
+            if (match[0].length === 0) lineRe.lastIndex++;
+          }
+          if (!matchedRule) continue;
           redFlags.push({
             id: rf.id,
             rule: rf.rule,
             signal: rf.signal,
             requires_falsification: true,
-            file: posixRel,
+            file: safeRel,
             line: idx + 1,
             message: rf.message,
           });
@@ -1376,10 +1817,12 @@ function buildInventory(targetDir = '.', options = {}) {
 
   return {
     platform: 'desktop',
-    target: resolvedRoot,
+    paths_are_untrusted_data: true,
+    target: sanitizeOutputPath(resolvedRoot),
     detected_stacks: stacks,
+    recommended_resources: computeRecommendedResources(stacks),
     total_files_scanned: allFiles.length,
-    coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines }),
+    coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
     files_truncated: filesTruncated,
     max_files_limit: maxFiles,
     skipped_overlong_lines: skippedOverlongLines,
@@ -1408,6 +1851,7 @@ function scanRedFlags(targetDir = '.', options = {}) {
   });
   return {
     platform: 'desktop',
+    paths_are_untrusted_data: true,
     target: inv.target,
     detected_stacks: inv.detected_stacks,
     total_files_scanned: inv.total_files_scanned,
@@ -1459,26 +1903,31 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   if (fullPath !== realRoot && !fullPath.startsWith(rootPrefix)) {
     return `location "${location}" escapes --root directory.`;
   }
-  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
-    return `location "${location}" references a file that does not exist under --root.`;
-  }
   let realTarget;
   try {
     realTarget = fs.realpathSync(fullPath);
   } catch {
-    return `location "${location}" could not be resolved under --root.`;
+    return `location "${location}" references a file that does not exist under --root.`;
   }
   if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
-  const ext = path.extname(realTarget);
+  try {
+    if (!fs.statSync(realTarget).isFile()) {
+      return `location "${location}" references a file that does not exist under --root.`;
+    }
+  } catch {
+    return `location "${location}" references a file that does not exist under --root.`;
+  }
+  const ext = path.extname(realTarget).toLowerCase();
   const base = path.basename(realTarget);
   let cached = fileLinesCache.get(realTarget);
   if (cached === undefined) {
     const content = safeReadText(realTarget);
     if (content === null) return `location "${location}" could not be read under --root.`;
     const rawLines = content.split(/\r?\n/);
-    const maskedLines = C_STYLE_COMMENT_EXTS.has(ext) ? maskMultilineBlockComments(rawLines, ext) : null;
+    const needsMasking = XML_COMMENT_EXTS.has(ext) || C_STYLE_COMMENT_EXTS.has(ext);
+    const maskedLines = needsMasking ? maskFileComments(rawLines, ext) : null;
     cached = { rawLines, maskedLines };
     fileLinesCache.set(realTarget, cached);
   }
@@ -1510,6 +1959,16 @@ function checkTraceQuality(trace) {
       `exploit_trace links too short (< ${MIN_TRACE_LINK_CHARS} chars): ${tooShort.join(', ')}. Describe the concrete route, sink, missing control, and impact.`
     );
   }
+  const lowEntropy = TRACE_LINKS.filter((key) => {
+    const val = trace[key].trim();
+    const compact = val.replace(/\s+/g, '').toLowerCase();
+    return val.length >= MIN_TRACE_LINK_CHARS && (new Set(compact).size < 4 || !/[a-z0-9]{2,}/i.test(val));
+  });
+  if (lowEntropy.length > 0) {
+    problems.push(
+      `exploit_trace links lack meaningful detail (placeholder/repeated chars): ${lowEntropy.join(', ')}.`
+    );
+  }
   const normalized = TRACE_LINKS.map((key) => trace[key].trim().toLowerCase().replace(/\s+/g, ' '));
   if (new Set(normalized).size < TRACE_LINKS.length) {
     problems.push('exploit_trace links must be distinct (repeated text carries no evidence).');
@@ -1530,7 +1989,22 @@ function validateFindings(payload, options = {}) {
   const nonExploitableSeverities = new Set(['LOW', 'INFO', null, undefined]);
   const seenIds = new Set();
   if (options.requireRoot && !rootDir) {
-    errors.push('--require-root: pass --root <dir> so file:line locations are verified on disk.');
+    errors.push(
+      '--root <dir> is required so file:line locations are verified on disk (or pass --allow-unverified-locations to skip disk checks).'
+    );
+  }
+  let rootValid = false;
+  if (rootDir) {
+    try {
+      if (fs.statSync(rootDir).isDirectory()) {
+        fs.realpathSync(rootDir);
+        rootValid = true;
+      } else {
+        errors.push(`invalid --root directory "${options.rootDir}" (not a directory).`);
+      }
+    } catch {
+      errors.push(`invalid --root directory "${options.rootDir}".`);
+    }
   }
 
   payload.findings.forEach((item, index) => {
@@ -1551,7 +2025,7 @@ function validateFindings(payload, options = {}) {
     }
     if (!isNonEmptyString(item.location)) {
       errors.push(`${prefix}: missing "location" (expected "file:line").`);
-    } else if (rootDir) {
+    } else if (rootDir && rootValid) {
       const locErr = verifyLocationOnDisk(rootDir, item.location, fileLinesCache, {
         rejectCommentLine: item.status === 'EXPLOITABLE',
       });
@@ -1604,7 +2078,7 @@ function validateFindings(payload, options = {}) {
     valid: errors.length === 0,
     total_findings: payload.findings.length,
     errors,
-    locations_verified: Boolean(rootDir),
+    locations_verified: Boolean(rootDir && rootValid),
   };
   if (!rootDir && payload.findings.length > 0) {
     result.warnings = ['Locations were NOT verified on disk. Re-run with --root <dir> so file:line evidence is checked.'];
@@ -1669,6 +2143,7 @@ function runSelfTest() {
       'native/win/vault.cs': [
         'ProtectedData.Protect(data, null, DataProtectionScope.LocalMachine);',
         'handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;',
+        'var fmt = new BinaryFormatter();',
       ].join('\n'),
       'native/win/app.manifest': '<requestedExecutionLevel level="requireAdministrator" uiAccess="false" />\n',
       'macos/App.entitlements': '<dict>\n  <key>com.apple.security.get-task-allow</key>\n  <true/>\n</dict>\n',
@@ -1793,6 +2268,7 @@ function runSelfTest() {
     for (const rule of RED_FLAG_RULES) {
       assert(triggered.has(rule.id), `detects rule ${rule.id}`);
     }
+    assert(inv.paths_are_untrusted_data === true, 'inventory marks paths_are_untrusted_data');
     assert(inv.total_red_flags === RED_FLAG_RULES.length, `detects all ${RED_FLAG_RULES.length} desktop red_flags (got ${inv.total_red_flags})`);
     assert(inv.red_flags_skipped_test_files === 2, `skips 2 desktop test files by default (got ${inv.red_flags_skipped_test_files})`);
     assert(invWithTests.total_red_flags === RED_FLAG_RULES.length + 2, 'scans test files when includeTests=true');
@@ -2044,7 +2520,6 @@ function runSelfTest() {
     );
     assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
     assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
-
     // Regression (v1.4.2): nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
     const prodPathsDir = path.join(tmpCov, 'prod-paths');
     const prodFiles = [
@@ -2071,6 +2546,182 @@ function runSelfTest() {
         skipInv.coverage.skipped_files.some((f) => f.file === 'tests/window.test.ts' && f.reason === 'test_or_fixture'),
       'desktop coverage reports skipped test files with complete: false'
     );
+    assert(
+      computeRecommendedResources(['windows', 'tauri']).join(',') ===
+        'resources/01-windows-platform.md,resources/stacks/tauri.md',
+      'emits recommended_resources for detected desktop stacks only'
+    );
+    assert(
+      !computeRecommendedResources(['linux']).includes('resources/01-windows-platform.md'),
+      'omits Windows resource on Linux-only stack'
+    );
+
+    // Regression: unreadable target, empty findings invalid --root, single-line Tauri CSP/capability multi-match, https://** non-opener, .json5 inline comments, XML multiline comments, nested-brace cert-error, IPv6 :: bind
+    const missingDskInv = buildInventory(path.join(tmpCov, 'does-not-exist'));
+    assert(
+      missingDskInv.coverage.complete === false &&
+        missingDskInv.coverage.skipped_dirs.some((d) => d.path === '.' && d.reason === 'unreadable'),
+      'marks missing/unreadable desktop inventory target as incomplete in coverage'
+    );
+    const badRootEmptyDsk = validateFindings({ findings: [] }, { rootDir: path.join(tmpCov, 'does-not-exist'), requireRoot: true });
+    assert(
+      !badRootEmptyDsk.valid && badRootEmptyDsk.locations_verified === false,
+      'rejects nonexistent --root even when desktop findings array is empty'
+    );
+
+    const regDskDir = path.join(tmpCov, 'reg-dsk');
+    fs.mkdirSync(path.join(regDskDir, 'src-tauri', 'capabilities'), { recursive: true });
+    fs.mkdirSync(path.join(regDskDir, 'linux'), { recursive: true });
+    fs.mkdirSync(path.join(regDskDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(regDskDir, 'src-tauri', 'tauri.conf.json'),
+      '{"app":{"security":{"csp":{"default-src":["\'self\'"],"script-src":["\'self\'","blob:"]}}}}\n'
+    );
+    fs.writeFileSync(
+      path.join(regDskDir, 'src-tauri', 'tauri.dev.conf.json5'),
+      '{\n  "app": {} // "csp": null\n}\n'
+    );
+    fs.writeFileSync(
+      path.join(regDskDir, 'src-tauri', 'capabilities', 'main.json'),
+      '{"permissions":[{"identifier":"fs:allow-read-file","deny":[{"path":"**"}],"allow":[{"path":"**"}]}]}\n'
+    );
+    fs.writeFileSync(
+      path.join(regDskDir, 'src-tauri', 'capabilities', 'http.json'),
+      '{"permissions":[{"identifier":"opener:allow-open-url","allow":[{"url":"https://**"}]},{"identifier":"http:default","allow":[{"url":"https://**"}]}]}\n'
+    );
+    fs.writeFileSync(
+      path.join(regDskDir, 'linux', 'com.example.pol.policy'),
+      '<!--\n<defaults><allow_any>yes</allow_any></defaults>\n-->\n'
+    );
+    fs.writeFileSync(
+      path.join(regDskDir, 'src', 'cert.ts'),
+      'const w = new BrowserWindow({});\napp.on("certificate-error", (e, _wc, _u, _err, _c, cb) => {\n  if (!e) {\n    return;\n  }\n  e.preventDefault();\n  cb(true);\n});\nconst css = `\n/*\n`;\nserver.listen(4321, "::");\n'
+    );
+    const regDskInv = buildInventory(regDskDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      regDskInv.red_flags.some((rf) => rf.file === 'src-tauri/tauri.conf.json' && rf.id === 'tauri_csp_data_blob_script'),
+      'detects script-src blob: after default-src on single-line tauri.conf.json'
+    );
+    assert(
+      !regDskInv.red_flags.some((rf) => rf.file === 'src-tauri/tauri.dev.conf.json5'),
+      'strips inline // comments in tauri*.conf.json5'
+    );
+    assert(
+      regDskInv.red_flags.some((rf) => rf.file === 'src-tauri/capabilities/main.json' && rf.id === 'tauri_capability_wildcard_scope'),
+      'detects allow wildcard after deny wildcard on single-line Tauri capabilities JSON'
+    );
+    assert(
+      regDskInv.red_flags.some((rf) => rf.file === 'src-tauri/capabilities/http.json' && rf.id === 'tauri_capability_wildcard_scope'),
+      'flags https://** on http:default even when opener:allow-open-url shares the same line'
+    );
+    assert(
+      !regDskInv.red_flags.some((rf) => rf.file === 'linux/com.example.pol.policy'),
+      'masks multi-line XML comments in Polkit .policy files'
+    );
+    assert(
+      !validateFindings(mkFinding({ rule: 'DSK-08', location: 'linux/com.example.pol.policy:2' }), { rootDir: regDskDir }).valid,
+      'rejects EXPLOITABLE location inside multi-line XML comment in desktop-guard'
+    );
+    assert(
+      regDskInv.red_flags.some((rf) => rf.file === 'src/cert.ts' && rf.id === 'electron_cert_error_bypass'),
+      'detects cb(true) after nested if-block closing brace in certificate-error handler'
+    );
+    assert(
+      regDskInv.red_flags.some((rf) => rf.file === 'src/cert.ts' && rf.id === 'desktop_loopback_bind_all_interfaces'),
+      'handles multi-line template literal /* and flags IPv6 :: wildcard bind'
+    );
+
+    // Regression (Fase 68C): .NET unsafe deserialization (0 FP on XamlReader.Load / TypeNameHandling.None), wry starts_with locator, Qt/Wails/.NET/MCP stack recommendations
+    const reg68cDir = path.join(tmpCov, 'reg-68c');
+    fs.mkdirSync(path.join(reg68cDir, 'dotnet'), { recursive: true });
+    fs.mkdirSync(path.join(reg68cDir, 'qt'), { recursive: true });
+    fs.mkdirSync(path.join(reg68cDir, 'wry'), { recursive: true });
+    fs.writeFileSync(
+      path.join(reg68cDir, 'dotnet', 'App.csproj'),
+      '<Project><ItemGroup><PackageReference Include="Avalonia" Version="11.2.0" /></ItemGroup></Project>\n'
+    );
+    fs.writeFileSync(
+      path.join(reg68cDir, 'dotnet', 'Loader.cs'),
+      'var s1 = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All };\nvar s2 = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None };\nvar theme = XamlReader.Load(embeddedStream);\n'
+    );
+    fs.writeFileSync(path.join(reg68cDir, 'qt', 'Main.qml'), 'import QtQuick\nWindow {}\n');
+    fs.writeFileSync(path.join(reg68cDir, 'wails.json'), '{"name":"demo"}\n');
+    fs.writeFileSync(path.join(reg68cDir, '.mcp.json'), '{"mcpServers":{}}\n');
+    fs.writeFileSync(
+      path.join(reg68cDir, 'wry', 'nav.rs'),
+      'pub fn allow(url: &str) -> bool { url.starts_with("http://app.localhost") }\npub fn plain(s: &str) -> bool { s.starts_with("http://example.com") }\n'
+    );
+    fs.writeFileSync(
+      path.join(reg68cDir, 'package.json'),
+      JSON.stringify({ dependencies: { electron: '45.0.0' } })
+    );
+    fs.writeFileSync(
+      path.join(reg68cDir, 'oauth-helper.ts'),
+      'const re = /\\/\\*not-comment/;\nserver.listen(8765, "0.0.0.0");\n'
+    );
+    fs.writeFileSync(
+      path.join(reg68cDir, 'dotnet', 'TlsLambda.cs'),
+      'string multi = @"\n/* inside verbatim\n";\nhandler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true;\n'
+    );
+    fs.writeFileSync(
+      path.join(reg68cDir, 'com.example.RootApp.yml'),
+      'app-id: com.example.RootApp\nfinish-args:\n  - --filesystem=host\n'
+    );
+    fs.writeFileSync(
+      path.join(reg68cDir, 'no-dash.desktop'),
+      '[Desktop Entry]\nExec=/usr/bin/myapp %u\n'
+    );
+    const inv68c = buildInventory(reg68cDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      inv68c.red_flags.some((rf) => rf.file === 'oauth-helper.ts' && rf.id === 'desktop_loopback_bind_all_interfaces'),
+      'JS regex literal /\\/\\*/ does not blind lines and repo-level electron stack enables multi-file loopback bind check'
+    );
+    assert(
+      inv68c.red_flags.some((rf) => rf.file === 'dotnet/TlsLambda.cs' && rf.id === 'dotnet_tls_cert_bypass'),
+      'multiline C# verbatim @"/* ..." does not blind subsequent ServerCertificateCustomValidationCallback => true'
+    );
+    assert(
+      inv68c.red_flags.some((rf) => rf.file === 'com.example.RootApp.yml' && rf.id === 'linux_flatpak_sandbox_hole'),
+      'detects root reverse-DNS Flathub manifest without flatpak/ parent folder'
+    );
+    assert(
+      inv68c.red_flags.some((rf) => rf.file === 'no-dash.desktop' && rf.id === 'linux_desktop_exec_unsafe'),
+      'flags .desktop Exec=%u without -- delimiter'
+    );
+    assert(
+      inv68c.red_flags.filter((rf) => rf.id === 'dotnet_unsafe_deserialization').length === 1,
+      'flags TypeNameHandling.All without FP on TypeNameHandling.None or XamlReader.Load'
+    );
+    assert(
+      inv68c.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 1 && ep.categories.includes('desktop_webview_or_window')) &&
+        !inv68c.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 2),
+      'narrow wry .starts_with locator flags app.localhost without matching generic http:// strings'
+    );
+    for (const expectedRes of [
+      'resources/stacks/dotnet-desktop.md',
+      'resources/stacks/qt-desktop.md',
+      'resources/stacks/wails-go.md',
+      'resources/domains/local-ai-mcp.md',
+    ]) {
+      assert(
+        inv68c.recommended_resources.includes(expectedRes),
+        `desktop-guard recommends ${expectedRes}`
+      );
+    }
+
+    const pyJvmDir = path.join(tmpCov, 'py-jvm-desktop');
+    fs.mkdirSync(pyJvmDir, { recursive: true });
+    fs.writeFileSync(path.join(pyJvmDir, 'pom.xml'), '<project><dependencies><dependency><groupId>org.openjfx</groupId><artifactId>javafx-controls</artifactId></dependency></dependencies></project>\n');
+    const pyJvmInv = buildInventory(pyJvmDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      pyJvmInv.detected_stacks.includes('python_jvm_desktop') &&
+        pyJvmInv.recommended_resources.includes('resources/stacks/python-jvm-desktop.md'),
+      'recommends resources/stacks/python-jvm-desktop.md on Python/JVM desktop repos'
+    );
+    assert(
+      !computeRecommendedResources(['electron', 'windows']).includes('resources/stacks/python-jvm-desktop.md'),
+      'does not recommend python-jvm-desktop.md on Electron-only repos'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
@@ -2080,7 +2731,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node desktop-guard.cjs validate <findings.json> [--root <dir>] [--require-root]\n  node desktop-guard.cjs self-test'
+    'Usage:\n  node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node desktop-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations]\n  node desktop-guard.cjs self-test'
   );
 }
 
@@ -2092,6 +2743,7 @@ if (require.main === module) {
   }
   if (command === 'inventory') {
     let targetDir = '.';
+    let targetDirSet = false;
     let maxEntries = 200;
     let maxRedFlags = 100;
     let maxFiles = DEFAULT_MAX_FILES;
@@ -2146,9 +2798,24 @@ if (require.main === module) {
         console.error(`Unknown option for inventory: ${arg}`);
         printUsage();
         process.exit(1);
-      } else {
+      } else if (!targetDirSet) {
         targetDir = arg;
+        targetDirSet = true;
+      } else {
+        console.error(`Unexpected extra argument for inventory: ${arg}`);
+        printUsage();
+        process.exit(1);
       }
+    }
+    const resolvedTarget = path.resolve(targetDir || '.');
+    try {
+      if (!fs.statSync(resolvedTarget).isDirectory()) {
+        console.error(`Invalid inventory target "${targetDir}": not a directory.`);
+        process.exit(1);
+      }
+    } catch {
+      console.error(`Invalid inventory target "${targetDir}": directory does not exist or is not accessible.`);
+      process.exit(1);
     }
     const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
     console.log(JSON.stringify(result, null, 2));
@@ -2156,7 +2823,7 @@ if (require.main === module) {
   } else if (command === 'validate') {
     let findingsPath = null;
     let rootDir = null;
-    let requireRoot = false;
+    let requireRoot = true;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === '--help' || arg === '-h') {
@@ -2164,6 +2831,8 @@ if (require.main === module) {
         process.exit(0);
       } else if (arg === '--require-root') {
         requireRoot = true;
+      } else if (arg === '--allow-unverified-locations') {
+        requireRoot = false;
       } else if (arg === '--root') {
         const nextVal = rest[++i];
         if (nextVal === undefined || nextVal.startsWith('-')) {
@@ -2190,6 +2859,10 @@ if (require.main === module) {
     const targetFile = path.resolve(findingsPath);
     let raw;
     try {
+      const st = fs.statSync(targetFile);
+      if (!st.isFile() || st.size > MAX_FILE_BYTES) {
+        throw new Error(`Findings file must be a regular file <= ${MAX_FILE_BYTES} bytes`);
+      }
       raw = JSON.parse(fs.readFileSync(targetFile, 'utf8'));
     } catch (err) {
       console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
@@ -2206,13 +2879,29 @@ if (require.main === module) {
   }
 }
 
+const SHARED_CONTRACT = {
+  MAX_FILE_BYTES,
+  MAX_LINE_LENGTH,
+  DEFAULT_MAX_FILES,
+  MIN_TRACE_LINK_CHARS,
+  MAX_COVERAGE_LIST,
+  QUIET_IGNORE_DIRS: [...QUIET_IGNORE_DIRS].sort(),
+  TRACE_LINKS: [...TRACE_LINKS],
+  COVERAGE_NOTE,
+  UNSCANNED_LANGUAGE_EXTS,
+};
+
 module.exports = {
   buildInventory,
   scanRedFlags,
   validateFindings,
+  computeRecommendedResources,
   isValidDesktopRule,
   isTestOrFixturePath,
   stripInlineComment,
+  maskMultilineBlockComments,
+  checkTraceQuality,
+  SHARED_CONTRACT,
   ENTRY_POINT_PATTERNS,
   RED_FLAG_RULES,
 };

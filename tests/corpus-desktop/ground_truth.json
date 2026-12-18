@@ -3,7 +3,7 @@
   "corpus_name": "sevia-desktop-corpus-v1",
   "platform": "desktop",
   "license": "MIT",
-  "provenance": "Balanced multi-stack desktop evaluation corpus (22 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 22 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
+  "provenance": "Balanced multi-stack desktop evaluation corpus (23 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 23 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
   "cases": [
     {
       "id": "electron-node-integration-true",
@@ -369,6 +369,27 @@
       "expected_tier": "entry_point_only",
       "expected_entry_category": "desktop_ipc_or_preload",
       "notes": "NSXPCConnection authenticates peer via PID instead of setCodeSigningRequirement (Sparkle XPC LPE class)"
+    },
+    {
+      "id": "win-dotnet-binary-formatter",
+      "stack": "windows-macos",
+      "file": "windows-macos/dotnet_deser_vuln.cs",
+      "line": 6,
+      "rule": "DSK-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "dotnet_unsafe_deserialization",
+      "notes": ".NET desktop loader instantiates unsafe BinaryFormatter on untrusted project stream"
+    },
+    {
+      "id": "win-safe-dotnet-deser-and-xaml",
+      "stack": "windows-macos",
+      "file": "windows-macos/VaultSafe.cs",
+      "line": 9,
+      "rule": "DSK-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "TypeNameHandling.None and embedded XamlReader.Load with trailing comment decoy must produce 0 FP"
     },
     {
       "id": "win-safe-dpapi-current-user",

@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-12-20",
+  "freshness_policy": {
+    "stale_after_days": 45,
+    "precedence": [
+      "live_lockfile_audit_command",
+      "baselines_json_minimum_floor"
+    ],
+    "floor_semantics": "Versions below a listed baseline indicate an unpatched line (report UNVERIFIED until confirmed in the live lockfile or packaged runtime). Versions at or above a baseline are NOT guaranteed CVE-free after last_updated, and newer unlisted major/minor branches are NOT out-of-policy.",
+    "when_stale": "If the current date exceeds last_updated by more than stale_after_days, warn the user that baselines.json may lag upstream advisories and rely on live ecosystem audits (npm audit, cargo audit, govulncheck, dotnet list package --vulnerable)."
+  },
+  "ecosystems": {
+    "electron": {
+      "packages": {
+        "electron": "45.8.2",
+        "app_builder_lib": "26.18.0"
+      },
+      "audit_command": "npm audit --json"
+    },
+    "tauri_rust": {
+      "packages": {
+        "tauri": "2.13.1"
+      },
+      "audit_command": "cargo audit --json"
+    },
+    "wails_go": {
+      "packages": {
+        "wails_v2": "2.17.4"
+      },
+      "audit_command": "govulncheck -json ./..."
+    },
+    "updaters": {
+      "packages": {
+        "sparkle": "2.11.0",
+        "velopack": "1.2.161"
+      },
+      "manual_review_metadata": {
+        "native_updaters": {
+          "last_reviewed": "2026-12-20",
+          "scope": "Sparkle 2 (macOS EdDSA/XPC) and Velopack (Windows/cross-platform) verified via GitHub Releases"
+        }
+      }
+    }
+  }
+}
