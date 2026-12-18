@@ -1,6 +1,6 @@
 # Rust Backend Security (`Axum`, `Actix-web`, `SQLx`, `Diesel`, `Reqwest`, `Rustls`)
 
-> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
+> Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Rust backend code (`Cargo.toml` / `.rs` using Axum, Actix-web, Rocket, Tonic, SQLx, Diesel, or Reqwest). All exact minimum patched `rustc` toolchain floors, crate versions, and RustSec advisories live exclusively in `baselines.json` (`ecosystems.rust.runtime_baselines`, `ecosystems.rust.packages`, and `ecosystems.rust.advisories`).
 
@@ -90,20 +90,42 @@
 - **Why:** Disabled TLS exposes outbound traffic to MITM, default redirects bypass initial URL checks to hit internal/metadata IPs (`169.254.169.254`), and attaching stored secrets to a caller-supplied host leaks credentials even over public IPs (`SEC-08`).
 - **Fix:** Keep TLS verification enabled, set `.redirect(reqwest::redirect::Policy::none())` and explicit `.timeout(Duration::from_secs(10))`, attach an `Arc`-wrapped `reqwest::dns::Resolve` implementation that unwraps `Ipv6Addr::to_ipv4_mapped()` and rejects loopback/private/link-local/CGNAT/multicast/metadata IPs before connect (plus pre-validate literal IP hostnames because `reqwest` skips DNS resolution on IP literals), and never attach stored server credentials to user-supplied origins (`SEC-08`, `SEC-33`):
   ```rust
-  use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+  use std::net::{IpAddr, SocketAddr};
   use std::sync::Arc;
   use std::time::Duration;
   use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+  use reqwest::Url;
 
   fn is_blocked_ip(ip: IpAddr) -> bool {
       match ip {
           IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local()
               || v4.is_multicast() || v4.is_unspecified() || v4.is_broadcast()
+              || v4.octets()[0] == 0 // 0.0.0.0/8 ("this network")
               || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64), // CGNAT 100.64.0.0/10
           IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v4| is_blocked_ip(IpAddr::V4(v4)))
-              .unwrap_or_else(|| v6.is_loopback() || v6.is_multicast() || v6.is_unspecified()
-                  || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80),
+              .unwrap_or_else(|| {
+                  let segs = v6.segments();
+                  let is_nat64 = segs[0] == 0x0064 && segs[1] == 0xff9b
+                      && (segs[2..6] == [0, 0, 0, 0] || segs[2] == 0x0001); // 64:ff9b::/96 & 64:ff9b:1::/48
+                  v6.is_loopback() || v6.is_multicast() || v6.is_unspecified() || is_nat64
+                      || (segs[0] & 0xfe00) == 0xfc00 || (segs[0] & 0xffc0) == 0xfe80
+              }),
       }
+  }
+
+  fn validate_outbound_url(raw: &str) -> Result<Url, &'static str> {
+      let url = Url::parse(raw).map_err(|_| "invalid url")?;
+      if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+          return Err("only credential-free https URLs allowed");
+      }
+      // Pre-validate literal IP hosts because reqwest skips custom dns_resolver for IP literals
+      match url.host() {
+          Some(url::Host::Ipv4(v4)) if is_blocked_ip(IpAddr::V4(v4)) => return Err("blocked IPv4 literal"),
+          Some(url::Host::Ipv6(v6)) if is_blocked_ip(IpAddr::V6(v6)) => return Err("blocked IPv6 literal"),
+          None => return Err("missing host"),
+          _ => {}
+      }
+      Ok(url)
   }
 
   struct SafeDnsResolver;
@@ -119,7 +141,7 @@
           })
       }
   }
-  // Client::builder().dns_resolver(Arc::new(SafeDnsResolver)).redirect(Policy::none()).timeout(Duration::from_secs(10)).build()?
+  // Always call validate_outbound_url(raw)? before Client::builder().dns_resolver(Arc::new(SafeDnsResolver)).redirect(Policy::none()).timeout(Duration::from_secs(10)).build()?
   ```
 
 ### Post-Quantum TLS (`rustls` / `rustls-webpki`), Deprecated `ring` Provider & `native-tls` Traps (`SEC-31`, `SEC-08`, `SEC-12`)

@@ -1,6 +1,6 @@
 # Identity, Access, Federation & Session Security
 
-> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-03`–`SEC-07`, `SEC-13`–`SEC-15`, `SEC-21`, `SEC-26`–`SEC-28`, `SEC-34`; **OWASP ASVS 5.0 V6–V11** & **RFC 9700 / BCP 240**).
+> Core surface resource for [`sevia-web-security/SKILL.md`](../SKILL.md) (`SEC-03`–`SEC-07`, `SEC-13`–`SEC-15`, `SEC-21`, `SEC-26`–`SEC-28`, `SEC-34`; **OWASP ASVS 5.0 V6–V11** & **RFC 9700 / BCP 240**).
 
 **Activation Condition:** Load together with `SKILL.md` whenever building or auditing authentication, password/token hashing, JWTs, OAuth 2.0/OIDC, WebAuthn/Passkeys, SAML SSO, BOLA/BFLA/BOPLA authorization, multi-tenant isolation, session cookies, or AEAD cryptography. For stack-specific framework APIs and CVEs, pair with the matching pack in `resources/stacks/` (e.g., `baas-nextjs-payments.md` for Next.js Edge cookies & Supabase `getUser()`, `python.md`, `go.md`, `php.md`, `java.md`, `rust.md`).
 
@@ -21,9 +21,9 @@
 
 ### Weak Password/Token Hashing & Non-Cryptographic PRNGs (`SEC-05`, `SEC-28`)
 
-- **Tell:** Hashing passwords with `md5`, `sha1`, unsalted `sha256`, or `bcrypt` cost `< 10`; storing plaintext password-reset tokens or API keys in the DB; hashing 6-digit OTPs with plain SHA-256; or generating tokens/OTPs with `Math.random()`, `random.randint()`, `math/rand`, or `rand()`/`mt_rand()`.
-- **Why:** Fast hashes crack at billions of guesses per second on GPUs, plain SHA-256 over a 6-digit space reverses in milliseconds, plaintext reset tokens yield instant ATO on read-replica/backup leaks, and non-cryptographic PRNGs have predictable internal state (`SEC-05`, `SEC-28`).
-- **Fix:** Hash passwords with **Argon2id** (`memoryCost >= 19456 KiB`, `timeCost >= 2`, `parallelism >= 1`), **bcrypt** (`cost >= 12`), or zero-dependency Node.js `crypto.scrypt` (`N = 131072`, `r = 8`, `p = 1`, raising `maxmem` above 128 MiB because Node's 32 MiB default fails), and screen new/changed passwords against breached-password corpora (NIST SP 800-63B-4 / ASVS `V6.2.4`, e.g., HIBP k-anonymity 5-char SHA-1 prefix API) rather than forcing brittle complexity rules. Generate reset/API tokens (`>= 128-bit` / 32 bytes) and OTPs exclusively from OS CSPRNGs (`crypto.randomBytes`/`randomInt`, Python `secrets`, Go `crypto/rand`, PHP `random_bytes`/`random_int`, Rust `OsRng`), store reset/API tokens as SHA-256/HMAC digests, and protect short OTPs with Argon2id or HMAC-pepper plus `3–5` max attempts and a `5–10 min` TTL (`SEC-05`, `SEC-28`).
+- **Tell:** Hashing passwords with `md5`, `sha1`, unsalted `sha256`, or `bcrypt` cost `< 10`; feeding passwords `> 72` UTF-8 bytes into `bcrypt` without explicit length enforcement (`CWE-328` silent truncation); storing plaintext password-reset tokens or API keys in the DB; hashing 6-digit OTPs with plain SHA-256; or generating tokens/OTPs with `Math.random()`, `random.randint()`, `math/rand`, or `rand()`/`mt_rand()`.
+- **Why:** Fast hashes crack at billions of guesses per second on GPUs, `bcrypt` silently ignores bytes past byte 72 (causing distinct long passphrases sharing a 72-byte prefix to verify as identical), plain SHA-256 over a 6-digit space reverses in milliseconds, plaintext reset tokens yield instant ATO on read-replica/backup leaks, and non-cryptographic PRNGs have predictable internal state (`SEC-05`, `SEC-28`).
+- **Fix:** Prefer **Argon2id** (`memoryCost >= 19456 KiB`, `timeCost >= 2`, `parallelism >= 1`) or zero-dependency Node.js `crypto.scrypt` (`N = 131072`, `r = 8`, `p = 1`, raising `maxmem` above 128 MiB because Node's 32 MiB default fails); if legacy **bcrypt** (`cost >= 12`) is required, reject or explicitly cap input passwords at `<= 72` UTF-8 bytes (or migrate to Argon2id on login). Screen new/changed passwords against breached-password corpora (NIST SP 800-63B-4 / ASVS `V6.2.4`, e.g., HIBP k-anonymity 5-char SHA-1 prefix API) rather than forcing brittle complexity rules. Generate reset/API tokens (`>= 128-bit` / 32 bytes) and OTPs exclusively from OS CSPRNGs (`crypto.randomBytes`/`randomInt`, Python `secrets`, Go `crypto/rand`, PHP `random_bytes`/`random_int`, Rust `OsRng`), store reset/API tokens as SHA-256/HMAC digests, and protect short OTPs with Argon2id or HMAC-pepper plus `3–5` max attempts and a `5–10 min` TTL (`SEC-05`, `SEC-28`).
 
 ### JWT Forgery & JWE Pitfalls: Algorithm Confusion, `kid`/`jku`/`x5u` Injection, `p2c` DoS & Invalid Curves (`SEC-06`, `SEC-01`, `SEC-08`, `SEC-27`)
 
@@ -67,6 +67,12 @@
   -- If 0 rows returned and token_hash exists with used_at IS NOT NULL:
   -- UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $family_id;
   ```
+
+### TOTP Replay, MFA Recovery Codes & OAuth DCR / Device Flow / RP-Initiated Logout (`SEC-06`, `SEC-14`, `SEC-26`, `SEC-28`)
+
+- **Tell:** Verifying 6-digit TOTP codes without recording the last accepted time-step; storing plaintext or reusable MFA recovery codes without user alerts on use/regeneration; exposing open OAuth 2.0 Dynamic Client Registration (**RFC 7591**) accepting `javascript:`/`data:` or private-network `redirect_uris`/`jwks_uri` (`GHSA-vg67-6p2g-mfhc`); running OAuth 2.0 Device Authorization (**RFC 8628**) without strict polling rate limits or explicit device confirmation; or implementing OIDC **RP-Initiated Logout** with an unvalidated `post_logout_redirect_uri` or missing `id_token_hint`.
+- **Why:** Replaying a shoulder-surfed or phished TOTP code within its 30–90s acceptance window hijacks a second session; plaintext or multi-use backup codes bypass MFA permanently on DB read leaks; unvalidated RFC 7591 DCR URLs trigger stored XSS and SSRF during OAuth redirects/JWKS fetches; unconstrained RFC 8628 Device Flow invites device-code phishing and polling DoS; and unvalidated logout redirects enable open-redirect phishing and forced logout CSRF (`SEC-06`, `SEC-14`, `SEC-26`, ASVS V6/V10).
+- **Fix:** Atomically record and advance `last_used_totp_step` in the database on every successful TOTP login (`UPDATE mfa_devices SET last_used_step = $step WHERE user_id = $uid AND last_used_step < $step`) so each code executes once. Generate 8–10 single-use CSPRNG recovery codes (`>= 64-bit` entropy each), store only SHA-256/HMAC-peppered digests, mark consumed codes atomically, and trigger an immediate out-of-band security alert on use or regeneration. Restrict/authenticate RFC 7591 DCR endpoints and enforce exact `https:` public URL validation (plus SSRF IP pinning on `jwks_uri`/`logo_uri`); enforce RFC 8628 `interval` throttling (`slow_down`), short expiry (`<= 10 min`), and explicit user verification displaying device context; and in OIDC RP-Initiated Logout, verify `id_token_hint` (signature + issuer) and match `post_logout_redirect_uri` strictly against pre-registered exact client URIs (`SEC-06`, `SEC-26`, `SEC-28`).
 
 ### WebAuthn / Passkey Server Verification Pitfalls (`SEC-06`, `SEC-28`, `SEC-34`)
 
@@ -117,45 +123,52 @@
 
 - **Tell:** Setting session cookies without `HttpOnly`, `Secure`, `SameSite`, or `__Host-` prefix; keeping the same session ID across login/privilege escalation; leaving existing sessions active after password reset or MFA change; comparing API keys/HMACs with `===`/`==`; encrypting data at rest with `AES-ECB`, unauthenticated `AES-CBC`, static IVs/nonces, or a single unversioned master key without KMS envelope wrapping or AAD binding.
 - **Why:** Weak cookie flags expose sessions to XSS, CSRF, and subdomain cookie tossing (`Domain=.example.com`); static IDs enable session fixation; non-constant-time equality leaks timing side channels; unauthenticated ciphers allow ciphertext tampering and padding oracles; unversioned keys block emergency rotation, missing AAD allows cross-row ciphertext swapping between records/tenants, and reusing or exceeding `2^32` random 96-bit `AES-256-GCM` nonces under one key breaks GCM authenticity (`SEC-07`, `SEC-21`, `SEC-26`, ASVS V7 / V11 / V14).
-- **Fix:** Name session cookies with `__Host-` (forces `Secure`, `Path=/`, and omits `Domain`) alongside `HttpOnly; SameSite=Lax` (or `Strict`) and bounded idle + absolute TTLs; regenerate session IDs on login/privilege change and revoke active sessions/refresh families on password or MFA changes (`SEC-26`). Compare all secrets/HMACs in constant time (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`, `subtle::ConstantTimeEq`) (`SEC-07`). For application encryption (`SEC-21`), use **AEAD** (`AES-256-GCM` or `ChaCha20-Poly1305`) with a fresh 12-byte CSPRNG nonce per write, prefix every ciphertext with a **versioned `key_id`** for zero-downtime key rotation (decrypt with prior keys, encrypt with active key), use **KMS envelope encryption** (per-record/per-tenant DEK wrapped by a KMS/HSM KEK) so KEK rotation avoids bulk re-encryption, bind record context (`tenant_id|record_id|column`) as **AAD**, and rotate random-nonce `AES-256-GCM` keys well before `2^32` encryptions (or use `XChaCha20-Poly1305` / `AES-GCM-SIV` for high-volume random nonces):
+- **Fix:** Name session cookies with `__Host-` (forces `Secure`, `Path=/`, and omits `Domain`) alongside `HttpOnly; SameSite=Lax` (or `Strict`) and bounded idle + absolute TTLs; regenerate session IDs on login/privilege change and revoke active sessions/refresh families on password or MFA changes (`SEC-26`). Compare all secrets/HMACs in constant time (`crypto.timingSafeEqual`, `hmac.compare_digest`, `subtle.ConstantTimeCompare`, `hash_equals`, `subtle::ConstantTimeEq`) (`SEC-07`). For application encryption (`SEC-21`), use **AEAD** (`AES-256-GCM` or `ChaCha20-Poly1305`) with a fresh 12-byte CSPRNG nonce per write, explicitly enforce a 16-byte authentication tag (`{ authTagLength: 16 }` in Node.js `createDecipheriv` to block `CWE-347` tag-truncation forgery), prefix every ciphertext with a **versioned `key_id`** for zero-downtime key rotation (decrypt with prior keys, encrypt with active key), use **KMS envelope encryption** (per-record/per-tenant DEK wrapped by a KMS/HSM KEK) so KEK rotation avoids bulk re-encryption, bind version + `key_id` + record context (`v2|key_id|tenant_id|record_id|column`) as **AAD**, and rotate random-nonce `AES-256-GCM` keys well before `2^32` encryptions (or use `XChaCha20-Poly1305` / `AES-GCM-SIV` for high-volume random nonces):
   ```ts
-  // Versioned AEAD field encryption with AAD binding (supports zero-downtime key rotation, ASVS V11)
+  // Versioned AEAD field encryption with AAD binding & strict 16-byte GCM tag (ASVS V11, CWE-347)
   import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
   export function encryptField(plaintext: string, keyId: string, dek: Buffer, aadContext: string): string {
+    if (dek.length !== 32) throw new Error('Invalid AES-256 DEK length');
     const iv = randomBytes(12); // rotate DEK well before 2^32 random AES-GCM writes (or use KMS DEK per record)
-    const cipher = createCipheriv('aes-256-gcm', dek, iv);
-    cipher.setAAD(Buffer.from(aadContext, 'utf8')); // e.g. `${tenantId}|${recordId}|ssn` prevents cross-row swap
+    const cipher = createCipheriv('aes-256-gcm', dek, iv, { authTagLength: 16 });
+    cipher.setAAD(Buffer.from(`v2|${keyId}|${aadContext}`, 'utf8')); // binds version, keyId & record/tenant context
     const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
     return `v2:${keyId}:${iv.toString('base64url')}:${ct.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}`;
   }
 
   export function decryptField(envelope: string, keyring: Map<string, Buffer>, aadContext: string): string {
-    const [ver, keyId, ivB64, ctB64, tagB64] = envelope.split(':');
+    const parts = envelope.split(':');
+    if (parts.length !== 5) throw new Error('Invalid ciphertext envelope');
+    const [ver, keyId, ivB64, ctB64, tagB64] = parts;
     const dek = ver === 'v2' ? keyring.get(keyId) : undefined;
-    if (!dek || !ivB64 || !ctB64 || !tagB64) throw new Error('Invalid ciphertext envelope or retired key');
-    const decipher = createDecipheriv('aes-256-gcm', dek, Buffer.from(ivB64, 'base64url'));
-    decipher.setAAD(Buffer.from(aadContext, 'utf8'));
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
-    return Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64url')), decipher.final()]).toString('utf8');
+    if (!dek || dek.length !== 32) throw new Error('Invalid or retired key');
+    const iv = Buffer.from(ivB64, 'base64url');
+    const ct = Buffer.from(ctB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) throw new Error('Invalid GCM IV or authentication tag length');
+    const decipher = createDecipheriv('aes-256-gcm', dek, iv, { authTagLength: 16 });
+    decipher.setAAD(Buffer.from(`${ver}|${keyId}|${aadContext}`, 'utf8'));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
   }
   ```
 
 ### Account Enumeration, OTP/SMS Bombing, Magic-Link `GET` Pre-Consumption & Unicode ATO (`SEC-14`, `SEC-15`, `SEC-27`)
 
-- **Tell:** Returning distinct login/reset errors (`"Email not found"` vs `"Wrong password"`), leaving `/send-otp`, `/magic-link`, or `/invite` uncapped against SMS/email bombing, consuming single-use magic-link or verification tokens on a `GET` request, building reset/magic links from `req.headers.host` / `X-Forwarded-Host`, trusting `X-Forwarded-For` blindly (`trust proxy: true`), validating email syntax **before** Unicode normalization (`CVE-2026-73420` homoglyph `@` bypass) or omitting canonical Unicode normalization (e.g., Turkish `ı`/`İ` or NFKC case-folding mismatch), or checking `if (session)` truthiness when an auth library returns an error-populated object on configuration failure (`CVE-2026-73421`).
+- **Tell:** Returning distinct login/reset errors (`"Email not found"` vs `"Wrong password"`), leaving `/send-otp`, `/magic-link`, or `/invite` uncapped against SMS/email bombing, consuming single-use magic-link or verification tokens on a `GET` request, building reset/magic links from `req.headers.host` / `X-Forwarded-Host`, sending auth emails from domains lacking `SPF`/`DKIM`/`DMARC` (`p=reject`) alignment, trusting `X-Forwarded-For` blindly (`trust proxy: true`), validating email syntax **before** Unicode normalization (`CVE-2026-73420` homoglyph `@` bypass) or omitting canonical Unicode NFKC/confusable checks (e.g., Turkish `ı`/`İ`, Kelvin `K` → `k`, `ß` → `ss`, or Cyrillic/Latin homoglyphs colliding with existing usernames/emails), or checking `if (session)` truthiness when an auth library returns an error-populated object on configuration failure (`CVE-2026-73421`).
 - **Why:** Distinct errors/timing leak valid accounts; uncapped OTP/invite routes rack up massive SMS/email bills (cost DoS); corporate email scanners (Microsoft Safe Links, Proofpoint) pre-fetch `GET` links and burn single-use tokens (or trigger unintended auth state mutations); spoofed `Host` headers hijack reset links to attacker domains; normalizing Unicode *after* email validation allows fullwidth/homoglyph `@` spoofing (`CVE-2026-73420`), and existence-only auth checks fail open when error objects are truthy (`CVE-2026-73421`) (`SEC-14`, `SEC-15`, `SEC-27`, `SEC-34`, ASVS V6.4).
 - **Fix:**
   - Return uniform responses (`"Invalid credentials"`, `"If that account exists, a link was sent"`) with constant-work dummy password verification on unknown accounts, and apply layered per-IP, per-account, and per-phone/email cooldown + exponential backoff (avoiding permanent lockout DoS).
   - **Magic Links, Email Verification & Email Change:** Make `GET /auth/verify?token=...` strictly idempotent/read-only (render a lightweight confirmation page), and consume the single-use hashed token only on explicit **`POST`** submission (`SEC-14`). For email-address changes, require recent re-authentication/MFA, verify ownership of the **new** email via `POST` before cutting over, send an immediate security alert (with rollback/support guidance) to the **old** email, and rotate active sessions (`SEC-14`, `SEC-26`).
-  - **Canonical Identifiers & Fail-Closed Auth Checks:** Normalize Unicode **before** email/domain syntax validation (ASCII lowercase domain via Punycode/IDNA, reject mixed-script/confusable/control characters, and enforce DB-level `UNIQUE` on the canonical normalized column), and guard protected routes by asserting explicit authenticated principal fields (`session?.user?.id && !session.error`) rather than bare object truthiness (`SEC-34`).
+  - **Canonical Identifiers, Email Auth & Fail-Closed Auth Checks:** Normalize Unicode (NFKC + ASCII lowercase domain via Punycode/IDNA) **before** email/username syntax validation, reject mixed-script confusables and control characters, enforce DB-level `UNIQUE` on the canonical normalized column, enforce `SPF` + `DKIM` + `DMARC` (`p=reject`) alignment on transactional auth-sending domains, and guard protected routes by asserting explicit authenticated principal fields (`session?.user?.id && !session.error`) rather than bare object truthiness (`SEC-34`).
   - Construct all absolute auth/reset URLs from a pinned server-side `APP_BASE_URL` env config, and pin exact trusted proxy hop counts or CIDRs (`SEC-15`). Require phishing-resistant MFA (Passkeys/WebAuthn or TOTP with hashed backup codes) on admin/billing accounts.
 
 ## Identity & Access Checklist
 
-- [ ] Passwords use Argon2id, bcrypt (`cost >= 12`), or `crypto.scrypt` (`N = 2^17`, `maxmem > 128 MiB`) with breached-password screening (HIBP k-anonymity / ASVS V6.2.4); high-entropy reset/API tokens are hashed at rest and all tokens/OTPs use OS CSPRNGs (`SEC-05`, `SEC-28`).
+- [ ] Passwords use Argon2id, `crypto.scrypt` (`N = 2^17`, `maxmem > 128 MiB`), or length-capped (`<= 72` UTF-8 bytes) bcrypt (`cost >= 12`) with breached-password screening (HIBP k-anonymity / ASVS V6.2.4); high-entropy reset/API tokens and single-use MFA recovery codes are hashed at rest and all tokens/OTPs use OS CSPRNGs (`SEC-05`, `SEC-28`).
 - [ ] JWTs pin `algorithms`, `iss`, `aud`, `exp`, and `typ` against server-configured keys/JWKS (ignoring `jku`/`x5u`/`jwk` and validating `kid` against a static key map), and JWE caps PBES2 `p2c` iterations and enforces on-curve ECDH validation (`SEC-06`, `SEC-27`).
-- [ ] OAuth/OIDC enforces Auth Code + PKCE (`S256`), exact `redirect_uri`, `state`/`nonce`, `iss` (RFC 9207), refresh-token rotation with reuse-family revocation, and blocks Pre-ATO auto-linking on unverified emails (`SEC-06`).
+- [ ] OAuth/OIDC enforces Auth Code + PKCE (`S256`), exact `redirect_uri`, `state`/`nonce`, `iss` (RFC 9207), refresh-token rotation with reuse-family revocation, blocks Pre-ATO auto-linking on unverified emails, hardens RFC 7591 DCR / RFC 8628 Device Flow / RP-Initiated Logout (`id_token_hint` + exact `post_logout_redirect_uri`), and prevents TOTP time-step replay atomically (`SEC-06`, `SEC-26`, `SEC-28`).
 - [ ] WebAuthn/Passkey verification checks exact `origin`, `type`, `rpIdHash`, server-side `UP` + `UV` flags, atomic single-use `60–120s` challenges, and device-bound `signCount` regression (`SEC-06`, `SEC-28`).
 - [ ] SAML SSO uses a single patched XML parser with DTD disabled, extracts claims only from the verified signed node, and blocks assertion replay (`SEC-06`, `SEC-01`).
 - [ ] Every DAL query enforces `user_id`/`tenant_id` (BOLA), every privileged action enforces role/policy checks (BFLA), DTOs strip/forbid unknown fields (BOPLA), and pooled multi-tenant DB sessions use transaction-local `set_config(..., true)` + fail-closed `current_setting(..., false)` (`SEC-03`, `SEC-04`, `SEC-13`, `SEC-34`).

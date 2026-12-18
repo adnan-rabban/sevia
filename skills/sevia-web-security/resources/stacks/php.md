@@ -1,6 +1,6 @@
 # PHP Backend Security (`Laravel`, `Livewire`, `Symfony`, `Twig`, `Guzzle`, `cURL`)
 
-> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
+> Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains PHP backend code (`composer.json`, `.php`, or `.twig` files using Laravel, Livewire, Symfony, Twig, or Guzzle). All exact minimum patched runtime/Packagist versions and advisories live exclusively in `baselines.json` (`ecosystems.php.runtime_baselines`, `ecosystems.php.packages`, and `ecosystems.php.advisories`).
 
@@ -49,7 +49,7 @@
 ### Symfony Voters (`#[IsGranted]`), `TrustedProxies`, Fragments & `Process` (`SEC-01`, `SEC-03`, `SEC-12`, `SEC-15`)
 
 - **Tell:** Relying on coarse role checks without object-level `#[IsGranted('edit', 'order')]` Symfony Voters, configuring wildcard proxy trust (`trusted_proxies: '*'` or Laravel `$middleware->trustProxies(at: '*')`) on internet-facing apps, invoking `Process::fromShellCommandline("... $arg")` with user data, or running Symfony components below `baselines.json`.
-- **Why:** Wildcard proxy trust permits `X-Forwarded-For`/`X-Forwarded-Host` spoofing (`SEC-15`), `fromShellCommandline` enables shell injection (`SEC-01`), and unpatched Symfony exposes `IpUtils::PRIVATE_SUBNETS` IPv6 transition bypass (`CVE-2026-48736`), `HeaderUtils::split()` ReDoS (`CVE-2026-108082`), Inline Fragment Host/Scheme injection (`CVE-2026-123339`), `X509Authenticator` DN regex spoofing (`CVE-2026-45063`), and skipped `checkPostAuth()` on programmatic logins (`CVE-2026-123746`) (`SEC-12`).
+- **Why:** Wildcard proxy trust permits `X-Forwarded-For`/`X-Forwarded-Host` spoofing (`SEC-15`), `fromShellCommandline` enables shell injection (`SEC-01`), and unpatched Symfony exposes `PdoSessionHandler` dropping PostgreSQL URL TLS options and sending DB passwords in cleartext (`CVE-2026-151726`), crafted multipart `FileBag` pointing `UploadedFile` to arbitrary server files (`CVE-2026-149603`), `UriSigner` parameter-name bypass (`CVE-2026-149628`), Remember-Me cross-provider login (`CVE-2026-149632`), `IpUtils::PRIVATE_SUBNETS` IPv6 transition bypass (`CVE-2026-48736`), `HeaderUtils::split()` ReDoS (`CVE-2026-108082`), Inline Fragment Host/Scheme injection (`CVE-2026-123339`), `X509Authenticator` DN spoofing (`CVE-2026-45063`, `CVE-2026-118513`), and skipped `checkPostAuth()` on programmatic logins (`CVE-2026-123746`) (`SEC-12`).
 - **Fix:** Enforce object-level authorization with `#[IsGranted('edit', 'post')]` + Voters (`SEC-03`), pin exact proxy IPs/CIDRs in Laravel `bootstrap/app.php` (`$middleware->trustProxies(at: ['10.0.0.0/8'])`) and Symfony `framework.trusted_proxies` (`SEC-15`), run subprocesses with array arguments (`new Process(['exiftool', '--', $safePath])`), and keep `symfony/http-foundation`, `symfony/security-http`, and `symfony/http-kernel` >= `baselines.json` (`SEC-01`, `SEC-12`, `SEC-15`):
   ```php
   declare(strict_types=1);
@@ -78,7 +78,7 @@
 ### SSRF IP Pinning (cURL / Guzzle / Laravel `Http`) & Proxy Downgrade (`SEC-08`, `SEC-12`, `SEC-33`)
 
 - **Tell:** Fetching caller-supplied URLs via `file_get_contents($url)`, `Http::withoutVerifying()`, or Guzzle `'verify' => false` / `'allow_redirects' => true`, relying solely on `FILTER_FLAG_NO_PRIV_RANGE` (which misses CGNAT `100.64.0.0/10` and `::ffff:` IPv4-mapped IPv6), forwarding stored secrets to caller-supplied `base_url`s, or running `guzzlehttp/guzzle` below `baselines.json`.
-- **Why:** DNS rebinding, CGNAT/IPv6-mapped addresses, and 3xx redirects reach internal services and `169.254.169.254`, while unpatched Guzzle permits silent HTTPS-proxy downgrade to cleartext (`CVE-2026-55568`) and host-only cookie leakage (`CVE-2026-67355`) (`SEC-08`, `SEC-12`).
+- **Why:** DNS rebinding, CGNAT/IPv6-mapped addresses, and 3xx redirects reach internal services and `169.254.169.254`, while unpatched Guzzle permits `Proxy` HTTP request header hijacking on CLI application servers (`PKSA-m2sm-vwsc-j9wy`, e.g., RoadRunner/FrankenPHP/Swoole), silent HTTPS-proxy downgrade to cleartext (`CVE-2026-55568`), and host-only cookie leakage (`CVE-2026-67355`) (`SEC-08`, `SEC-12`).
 - **Fix:** Validate literal IP hosts directly or resolve DNS, unwrap IPv4-mapped IPv6 (`::ffff:`), reject private/reserved/CGNAT/NAT64 IPs, pin the resolved IP via `CURLOPT_RESOLVE` with `CURLOPT_PROTOCOLS_STR => 'https'` (libcurl `>= 7.85`; never cleartext `HTTP`), `CURLOPT_FOLLOWLOCATION => false`, explicit `CURLOPT_TIMEOUT`, verified TLS, and keep `guzzlehttp/guzzle` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
   ```php
   function resolvePublicIp(string $host): string
@@ -93,7 +93,7 @@
       foreach ($ips as $ip) {
           $packed = @inet_pton($ip);
           if ($packed === false) {
-              continue;
+              throw new \RuntimeException("Unparseable IP address: {$ip}");
           }
           if (strlen($packed) === 16) {
               if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -116,7 +116,7 @@
       return $ips[0];
   }
   ```
-  Pass `["{$host}:443:{$pinnedIp}"]` to `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS_STR => 'https'`, `CURLOPT_FOLLOWLOCATION => false`, `CURLOPT_SSL_VERIFYPEER => true`, `CURLOPT_SSL_VERIFYHOST => 2`, and `CURLOPT_TIMEOUT => 10`.
+  Format `$resolveIp = str_contains($pinnedIp, ':') ? "[{$pinnedIp}]" : $pinnedIp;`, pass `["{$host}:{$port}:{$resolveIp}"]` (using the validated HTTPS URL `$port`, e.g., `443`) to `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS_STR => 'https'`, `CURLOPT_FOLLOWLOCATION => false`, `CURLOPT_SSL_VERIFYPEER => true`, `CURLOPT_SSL_VERIFYHOST => 2`, and `CURLOPT_TIMEOUT => 10`.
 
 ### PHP Production Hardening, Upload Execution & Composer Supply Chain (`SEC-09`, `SEC-11`, `SEC-12`, `SEC-32`)
 

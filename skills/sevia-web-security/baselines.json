@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-12",
+  "last_updated": "2026-12-20",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -25,8 +25,8 @@
         "brotli": "1.2.1"
       },
       "packages": {
-        "next_16": "16.4.5",
-        "next_15": "15.5.29",
+        "next_16": "16.5.2",
+        "next_15": "15.5.31",
         "react_server_dom_webpack": "19.3.1",
         "mcp_sdk": "1.32.2",
         "sharp": "0.35.5",
@@ -52,6 +52,11 @@
       "lockfile_install": "npm ci --ignore-scripts",
       "audit_command": "npm audit --json",
       "advisories": [
+        {
+          "as_of": "2026-12-15",
+          "component": "next",
+          "summary": "Next.js 16.5.2 (Active LTS) & 15.5.31 (Maintenance LTS) fix platform credential disclosure via Server Action redirect chains in App Router (GHSA-4f2j-f7g9-g3gf), unsafe distDir overlapping served static roots exposing build artifacts and Server Action encryption keys (GHSA-rq6j-fh97-5944), cross-origin Link segment-cache prefetch XSS, and middleware/proxy duplicate-query bypass (GHSA-v3w4-h9c5-whmh); Vercel also formally announced Proxy/Middleware is not an authorization boundary (enforce auth in DAL/Server Actions/Route Handlers)."
+        },
         {
           "as_of": "2026-12-11",
           "component": "react_rsc_supabase_and_mcp",
@@ -117,15 +122,23 @@
         "authlib": "1.9.11",
         "urllib3": "2.8.0",
         "python_multipart": "0.0.31",
-        "jinja2": "3.1.6"
+        "jinja2": "3.1.6",
+        "pyjwt": "2.15.0",
+        "mcp_sdk_v2": "2.2.0",
+        "mcp_sdk_v1": "1.30.0"
       },
       "lockfile_install": "uv sync --locked --no-dev || pip install --require-hashes -r requirements.txt",
       "audit_command": "pip-audit --format json",
       "advisories": [
         {
+          "as_of": "2026-12-20",
+          "component": "pyjwt_and_mcp",
+          "summary": "PyJWT 2.15.0 fixes CRITICAL PEM/HMAC key confusion and header/claim validation flaws (CVE-2026-102268, CVE-2026-103001, CVE-2026-102275, CVE-2026-101918); Python mcp 2.2.0 (v2) & 1.30.0 (v1) fix untrusted RFC 9728 OAuth authorization server hijack (CVE-2026-115563), DNS rebinding / cross-origin redirect header leaks, remote JSON Schema $ref SSRF, and OAuth token validation bypasses (CVE-2026-116684/116685/116686, CVE-2026-59951)."
+        },
+        {
           "as_of": "2026-12-11",
-          "component": "cpython_fastapi_and_authlib",
-          "summary": "CPython 3.15.3 & 3.14.11 (2026-12-08) fix http.cookies semicolon injection (CVE-2026-16052), gzip/tarfile/zipfile CLI sys.path[0] shadowing (CVE-2026-115791), and bundled libexpat 2.11.0 (CVE-2026-124317/128241/134703) and zstd 1.6.0 (CVE-2026-124851); FastAPI 0.163.2 fixes quadratic request-parameter DoS (GHSA-f56c-v883-vx8r); Authlib 1.9.11 fixes javascript: URIs in dynamic client registration (GHSA-vg67-6p2g-mfhc), dropped custom ID-token claim validators (GHSA-j9px-qhmf-w8c3), and OAuth2Client.fetch_token() login CSRF fallback (GHSA-2c3j-qwxw-7hg9)."
+          "component": "cpython_django_fastapi_and_authlib",
+          "summary": "CPython 3.15.3 & 3.14.11 (2026-12-08) fix http.cookies semicolon injection (CVE-2026-16052), gzip/tarfile/zipfile CLI sys.path[0] shadowing (CVE-2026-115791), and bundled libexpat 2.11.0 (CVE-2026-124317/128241/134703) and zstd 1.6.0 (CVE-2026-124851); Django 6.1.4 & 5.2.20 fix critical SQL injection in range/in lookups involving percent signs (CVE-2026-132092) and prior _connector dict-expansion SQLi (CVE-2025-64459); FastAPI 0.163.2 fixes quadratic request-parameter DoS (GHSA-f56c-v883-vx8r); Authlib 1.9.11 fixes javascript: URIs in dynamic client registration (GHSA-vg67-6p2g-mfhc), dropped custom ID-token claim validators (GHSA-j9px-qhmf-w8c3), and OAuth2Client.fetch_token() login CSRF fallback (GHSA-2c3j-qwxw-7hg9)."
         },
         {
           "as_of": "2026-11-30",
@@ -199,22 +212,27 @@
       "packages": {
         "laravel_13": "13.46.0",
         "laravel_12": "12.77.0",
-        "symfony_http_foundation_8": "8.1.11",
-        "symfony_http_foundation_7": "7.4.23",
-        "symfony_http_foundation_6_4": "6.4.50",
-        "symfony_security_http_8": "8.1.12",
-        "symfony_security_http_7": "7.4.24",
-        "symfony_http_kernel_8": "8.1.12",
-        "symfony_http_kernel_7": "7.4.24",
+        "symfony_http_foundation_8": "8.1.15",
+        "symfony_http_foundation_7": "7.4.27",
+        "symfony_http_foundation_6_4": "6.4.53",
+        "symfony_security_http_8": "8.1.15",
+        "symfony_security_http_7": "7.4.27",
+        "symfony_http_kernel_8": "8.1.15",
+        "symfony_http_kernel_7": "7.4.27",
         "twig": "3.31.1",
         "livewire_4": "4.4.9",
         "livewire_3": "3.8.12",
-        "guzzle_8": "8.6.4",
-        "guzzle_7": "7.17.4"
+        "guzzle_8": "8.8.1",
+        "guzzle_7": "7.19.1"
       },
       "lockfile_install": "composer install --no-dev --no-interaction --prefer-dist",
       "audit_command": "composer audit --format=json",
       "advisories": [
+        {
+          "as_of": "2026-12-17",
+          "component": "symfony_and_guzzle",
+          "summary": "Symfony 8.1.15/7.4.27/6.4.53 fix UriSigner parameter-name normalization bypass (CVE-2026-149628), PdoSessionHandler dropping PostgreSQL URL TLS options and sending DB passwords in cleartext (CVE-2026-151726), crafted multipart FileBag pointing UploadedFile to arbitrary server files (CVE-2026-149603), remember-me cross-provider login (CVE-2026-149632), and SecurityHttp/HttpKernel patches (CVE-2026-151739/151728/150097/149636); Guzzle 8.8.1/7.19.1 fix Proxy HTTP request header hijacking on CLI application servers (PKSA-m2sm-vwsc-j9wy)."
+        },
         {
           "as_of": "2026-12-11",
           "component": "laravel_symfony_twig_guzzle_livewire",
@@ -260,7 +278,6 @@
         "quinn_proto": "0.11.19",
         "serde_json": "1.0.157",
         "tokio": "1.53.3",
-        "sqlx": "0.8.1",
         "tar": "0.4.46",
         "zip": "9.0.5"
       },

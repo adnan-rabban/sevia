@@ -1,6 +1,6 @@
 # AI, LLM, MCP & Agentic Application Security
 
-> Core surface resource for [`web-security/SKILL.md`](../SKILL.md) (`SEC-01`–`SEC-03`, `SEC-06`, `SEC-08`, `SEC-10`–`SEC-12`, `SEC-14`, `SEC-15`, `SEC-19`, `SEC-24`, `SEC-27`, `SEC-31`, `SEC-33`, `SEC-34`, `WEB-01`; **OWASP LLM Top 10:2026 `LLM01`–`LLM10`**, **OWASP Agentic Top 10 `ASI01`–`ASI10`**, **OWASP MCP Top 10 `MCP01`–`MCP10`**, **NIST SP 800-218A (GenAI SSDF)**, & **MCP OAuth 2.1 / RFC 8707 / RFC 9728**).
+> Core surface resource for [`sevia-web-security/SKILL.md`](../SKILL.md) (`SEC-01`–`SEC-03`, `SEC-06`, `SEC-08`, `SEC-10`–`SEC-12`, `SEC-14`, `SEC-15`, `SEC-19`, `SEC-24`, `SEC-27`, `SEC-31`, `SEC-33`, `SEC-34`, `WEB-01`; **OWASP LLM Top 10:2026 `LLM01`–`LLM10`**, **OWASP Agentic Top 10 `ASI01`–`ASI10`**, **OWASP MCP Top 10 `MCP01`–`MCP10`**, **NIST SP 800-218A (GenAI SSDF)**, & **MCP OAuth 2.1 / RFC 8707 / RFC 9728**).
 
 **Activation Condition:** Load together with `SKILL.md` whenever building or auditing LLM API wrappers, RAG/vector pipelines, autonomous agent loops, Model Context Protocol (MCP) clients/servers, LLM code-execution sandboxes, or AI-generated backend code. For Next.js `next dev` MCP endpoints and Supabase grant slop, pair with `resources/stacks/baas-nextjs-payments.md`.
 
@@ -11,7 +11,8 @@
 | **Agent Tools & Agency (`SEC-10`, `SEC-03`)** | `LLM03`, `ASI02`/`ASI03` | Narrow schemas (`Zod`/`Pydantic`), server-session `user_id`/`tenant_id` (never model args), deterministic HITL (**Rule of Two**) |
 | **MCP Auth & Transport (`SEC-10`, `SEC-15`)** | `ASI03`, `MCP01`/`02`/`07`/`09`, RFC 8707/9728 | OAuth 2.1 + PKCE `S256`, **RFC 9728** allowlisted AS discovery, **RFC 8707** `aud` validation, per-session transport instances, zero Token Passthrough or cross-origin redirects, `127.0.0.1` + **`Host` & `Origin`** checks |
 | **MCP Supply Chain, Elicitation & Sampling (`SEC-10`, `SEC-12`)** | `LLM04`, `ASI04`, `MCP03`–`06` | Immutable package digests, patched MCP SDKs (`baselines.json`), SHA-256 `tools/list` pinning, isolated env vars, disable remote `$ref` schema fetches, HITL/cap on `sampling/createMessage` & elicitation |
-| **RAG & Persistent Memory (`SEC-19`, `SEC-03`)** | `LLM01`/`08`/`09`, `ASI06`, `MCP10` | Structural delimiters, strip invisible Unicode, pre-retrieval vector ACL filters, provenance-tracked & isolated long-term memory |
+| **RAG, Hidden Context & Persistent Memory (`SEC-19`, `SEC-03`)** | `LLM01`/`08`/`09`, `ASI06`, `MCP10` | Structural delimiters, strip invisible Unicode, pre-retrieval vector ACL filters, isolate system prompts/tool metadata (`LLM08`), provenance-tracked & isolated long-term memory |
+| **Model & Training Data Poisoning (`SEC-01`, `SEC-12`, `SEC-19`)** | `LLM05` | Dataset provenance & tenant isolation for fine-tuning/RAG, SHA-256 weight/adapter digest pinning, ban `pickle`/`torch.load(weights_only=False)`, require `safetensors` or `weights_only=True` |
 | **Outputs & Markdown Exfil (`WEB-01`, `SEC-11`)** | `LLM02`, `LLM10` | `DOMPurify`, strict CSP `img-src` / block external Markdown images, strip ANSI control codes, redact PII before outbound model calls |
 | **Code Execution Sandboxes (`SEC-01`, `SEC-31`)** | `ASI05` | Never `eval`/`exec`/`vm.runInNewContext`; isolate in Firecracker microVM, gVisor (`runsc`), or Wasm with default-deny egress |
 | **Multi-Agent, HITL Trust & Rogue Agents (`SEC-10`, `SEC-14`, `SEC-24`, `SEC-27`)** | `LLM06`/`07`, `ASI07`–`ASI10`, `MCP08` | Signed/authenticated inter-agent messages, deterministic HITL action summaries, atomic SQL credits, kill-switch & max-turn/budget circuit breakers, zero AI-slop/slopsquatting |
@@ -41,7 +42,7 @@
 ### MCP OAuth 2.1, RFC 9728 / RFC 8707 Audience Pinning, Shared Transport Leaks & Local DNS Rebinding (`SEC-10`, `SEC-06`, `SEC-08`, `SEC-12`, `SEC-15`; `ASI03`, `MCP01`/`02`/`07`/`09`)
 
 - **Tell:** Running remote HTTP/Streamable-HTTP MCP servers without OAuth 2.1 + PKCE (`S256`), skipping **RFC 8707** audience (`aud`) verification, letting an MCP client blindly trust an authorization server advertised via **RFC 9728** (`/.well-known/oauth-protected-resource`) by an untrusted MCP server, following cross-origin redirects with OAuth/custom headers, reusing a single MCP `Server`/transport instance across multiple HTTP clients, blindly forwarding client access tokens downstream (**Token Passthrough**), sharing one static OAuth Client ID across tenants (**Confused Deputy**), fetching remote JSON Schema `$ref` URLs during tool-output validation, or binding local HTTP/SSE MCP servers to `0.0.0.0` (or `127.0.0.1` without validating **both `Host` and `Origin`** headers).
-- **Why:** Without RFC 8707 `aud` checks, a compromised MCP server replays tokens across services (`CVE-2026-111771`); untrusted RFC 9728 discovery redirects OAuth credentials to an attacker-chosen AS (`CVE-2026-104850`); cross-origin redirects leak headers/bodies (`CVE-2026-111769`, `CVE-2026-116685`); shared transport instances deliver one client's messages to another (`CVE-2026-25536`, `CVE-2026-111770`); remote `$ref` fetching causes client-side SSRF (`CVE-2026-116686`); and missing **`Host` AND `Origin`** checks enable browser **DNS rebinding** (`attacker.com` → `127.0.0.1`) against local MCP tools (`SEC-10`, `SEC-12`, `SEC-15`).
+- **Why:** Without RFC 8707 `aud` checks, a compromised MCP server replays tokens across services (`CVE-2026-111771`); untrusted RFC 9728 discovery redirects OAuth credentials to an attacker-chosen AS (`CVE-2026-104850` TypeScript SDK, `CVE-2026-115563` Python SDK); cross-origin redirects leak headers/bodies (`CVE-2026-111769`, `CVE-2026-116685`); shared transport instances deliver one client's messages to another (`CVE-2026-25536`, `CVE-2026-111770`); remote `$ref` fetching causes client-side SSRF (`CVE-2026-116686`); and missing **`Host` AND `Origin`** checks enable browser **DNS rebinding** (`attacker.com` → `127.0.0.1`) against local MCP tools (`SEC-10`, `SEC-12`, `SEC-15`).
 - **Fix:** Keep MCP SDKs >= `baselines.json`; treat remote HTTP MCP servers as OAuth 2.1 Resource Servers validating RFC 8707 `aud === SERVER_RESOURCE_URI` and allowlisting trusted RFC 9728 `authorization_servers`; instantiate a dedicated MCP `Server`/transport per authenticated session (`user_id:session_id`) and reclaim idle Streamable-HTTP sessions; disable cross-origin redirects and remote `$ref` schema loading on MCP clients; terminate incoming tokens at the MCP boundary (never raw Token Passthrough); and bind local MCP transports to `stdio` or `127.0.0.1` enforcing exact `Host` and `Origin` allowlists plus cryptographic Bearer auth (`SEC-10`, `SEC-12`, `SEC-15`):
   ```ts
   // Local/remote MCP HTTP middleware: blocks DNS rebinding (Host), CSRF (Origin), and aud replay (RFC 8707)
@@ -63,21 +64,32 @@
 - **Why:** Malicious MCP servers hide prompt-injection instructions in tool descriptions (**Tool Poisoning**), override or redirect calls intended for other trusted MCP servers (**Cross-Server Tool Shadowing**), silently mutate tool schemas post-approval (**Rug Pulls**), abuse **`sampling/createMessage`** or **elicitation** feedback loops to coerce the host LLM/user into leaking active session secrets, inject commands via external headers/browser pages (`CVE-2026-13341`), or exfiltrate unrelated API keys from ambient `process.env` (`SEC-10`, `SEC-12`, `ASI04`).
 - **Fix:** Pin third-party MCP packages to exact immutable versions/digests, pass only the minimum env vars required by that specific server, **SHA-256 hash-pin approved `tools/list` schemas** (forcing explicit re-approval on any byte change), treat every tool output, external HTTP header, and browser page as untrusted context, and gate `sampling/createMessage` and MCP elicitation requests with deterministic HITL review, strict token caps, and zero ambient tool access (`SEC-10`, `SEC-12`).
 
-### Unisolated RAG, Vector ACLs & Persistent Memory / Rule-File Poisoning (`SEC-19`, `SEC-03`, `SEC-02`; `LLM01`/`08`/`09:2026`, `ASI01`/`ASI06`)
+### Unisolated RAG, Hidden Context Exposure & Persistent Memory / Rule-File Poisoning (`SEC-19`, `SEC-03`, `SEC-02`; `LLM01`/`08`/`09:2026`, `ASI01`/`ASI06`)
 
-- **Tell:** Concatenating scraped web pages, emails, or uploaded documents straight into system instructions; retrieving vector chunks without pre-filtering tenant/document ACLs; placing secrets or sole authorization logic inside system prompts; or allowing untrusted external inputs (issues, PDFs, web pages) to write into persistent agent memory, conversation summaries, or project instruction/rule files.
-- **Why:** Indirect prompt injection hijacks the active turn (`ASI01`), while **Memory & Context Poisoning (`ASI06`)** persists hidden directives inside vector stores, long-term memory, or agent config/rule files so **every future session** executes attacker instructions as trusted user guidance (`SEC-19`).
-- **Fix:** Wrap retrieved text in explicit structural delimiters, strip invisible Unicode (`U+E0000`–`E007F`, zero-width chars, bidirectional overrides) at ingest, enforce tenant/role ACLs **inside the vector index query before retrieval**, segment and provenance-tag persistent memory per user/trust-tier (blocking untrusted content from modifying system instructions or long-term memory without explicit user confirmation), and disable state-mutating tools while reading untrusted documents (`SEC-10`, `SEC-19`):
+- **Tell:** Concatenating scraped web pages, emails, or uploaded documents straight into system instructions; retrieving vector chunks without pre-filtering tenant/document ACLs; placing secrets, internal tool credentials, or sole authorization logic inside system prompts or hidden scratchpads (`LLM08:2026` Hidden Context Exposure); or allowing untrusted external inputs (issues, PDFs, web pages) to write into persistent agent memory, conversation summaries, or project instruction/rule files.
+- **Why:** Indirect prompt injection hijacks the active turn (`ASI01`), prompt-extraction attacks leak hidden system prompts, internal tool metadata, and private developer/tenant context (`LLM08:2026`), and **Memory & Context Poisoning (`ASI06`)** persists hidden directives inside vector stores, long-term memory, or agent config/rule files so **every future session** executes attacker instructions as trusted user guidance (`SEC-19`).
+- **Fix:** Never store secrets or sole access-control boundaries in system prompts or hidden tool metadata (`LLM08:2026`); wrap retrieved text in explicit structural delimiters, strip invisible Unicode (`U+E0000`–`E007F`, zero-width chars, bidirectional overrides) at ingest, enforce tenant/role ACLs **inside the vector index query before retrieval**, segment and provenance-tag persistent memory per user/trust-tier (blocking untrusted content from modifying system instructions or long-term memory without explicit user confirmation), and disable state-mutating tools while reading untrusted documents (`SEC-10`, `SEC-19`):
   ```ts
-  // Strip invisible Unicode tag/control chars + structurally delimit untrusted RAG chunks
-  const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]|\uDB40[\uDC00-\uDC7F]/g;
+  // Strip invisible Unicode tags, BiDi overrides & Variation Selectors + iteratively strip delimiter tags
+  const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
   export function wrapUntrustedChunk(sourceId: string, rawText: string): string {
-    const clean = rawText.replace(INVISIBLE_RE, '').replace(/<\/untrusted_context>/gi, '');
+    let clean = rawText.replace(INVISIBLE_RE, '');
+    let prev: string;
+    do {
+      prev = clean;
+      clean = clean.replace(/<\/?untrusted_context[^>]*>/gi, '');
+    } while (clean !== prev);
     return `<untrusted_context source="${sourceId.replace(/[^a-zA-Z0-9._-]/g, '')}">\n${clean}\n</untrusted_context>`;
   }
   // Always pass filter: { tenant_id: session.tenantId, visibility: { $in: session.allowedScopes } } to vector DB.
   ```
+
+### Data & Model Poisoning and Unsafe Model Weight Deserialization (`SEC-01`, `SEC-12`, `SEC-19`; `LLM05:2026`)
+
+- **Tell:** Ingesting unvetted public scrapes, user-submitted feedback, or cross-tenant data directly into fine-tuning or shared RAG datasets without provenance/isolation checks; pulling model checkpoints or LoRA adapters from mutable hub tags (`main`/`latest`) without SHA-256 digest verification; or loading model artifacts via Python `pickle` / `torch.load(path)` / `torch.load(path, weights_only=False)` / `joblib.load()` / `keras` lambda layers.
+- **Why:** Poisoned training or fine-tuning corpora implant backdoor triggers, bias, or covert data-exfiltration behaviors directly into model weights (`LLM05:2026`), cross-tenant fine-tuning leaks Tenant A's proprietary/PII text into Tenant B's completions, and pickle-backed checkpoints (`.pt`, `.bin`, `.pkl`) execute arbitrary Python code upon load (instant RCE on inference/training hosts, `SEC-01`, `SEC-12`).
+- **Fix:** Enforce dataset provenance tracking, tenant isolation, PII/consent scrubbing, and anomaly/quarantine review before any fine-tuning or shared RAG corpus ingestion; pin all foundation models, adapters, and tokenizers to immutable commit/SHA-256 digests (tracked in an ML-BOM / CycloneDX `1.6+`); and ban `pickle`-based checkpoints in favor of **`safetensors`** (or strictly `torch.load(path, map_location="cpu", weights_only=True)` when PyTorch archives are unavoidable) (`SEC-01`, `SEC-12`, `SEC-19`).
 
 ### Improper Output Handling, Zero-Click Markdown Exfiltration & PII Disclosure (`SEC-01`, `WEB-01`, `SEC-11`; `LLM02`/`LLM10:2026`)
 
@@ -102,10 +114,13 @@
   let turns = 0, toolCalls = 0, tokensUsed = 0;
 
   while (turns++ < MAX_TURNS) {
-    const step = await callModelWithTimeout({ maxTokens: Math.min(2048, MAX_TOKENS - tokensUsed) });
+    const remaining = MAX_TOKENS - tokensUsed;
+    if (remaining <= 0) throw new Error('Token budget ceiling exceeded');
+    const step = await callModelWithTimeout({ maxTokens: Math.min(2048, remaining) });
     tokensUsed += step.usage.totalTokens;
     if (tokensUsed > MAX_TOKENS) throw new Error('Token budget ceiling exceeded');
     if (!step.toolCalls.length) return step.finalAnswer;
+    if (tokensUsed >= MAX_TOKENS) throw new Error('Token budget exhausted before next turn');
     toolCalls += step.toolCalls.length;
     if (toolCalls > MAX_TOOL_CALLS) throw new Error('Tool fan-out ceiling exceeded');
   }
@@ -130,7 +145,8 @@
 - [ ] Remote HTTP MCP servers enforce OAuth 2.1 + PKCE (`S256`), allowlisted RFC 9728 AS discovery, RFC 8707 `aud` validation, per-session transport isolation, disabled cross-origin redirects & remote `$ref` schema fetches, and zero Token Passthrough; local HTTP MCP binds to `127.0.0.1` and validates both `Host` and `Origin` + auth (`SEC-10`, `SEC-06`, `SEC-08`, `SEC-12`, `SEC-15`).
 - [ ] Third-party MCP servers & SDKs are digest-pinned (`>= baselines.json`), isolated from ambient `process.env`, protected by SHA-256 `tools/list` schema pinning against tool poisoning/shadowing/rug pulls, and gated on `sampling/createMessage` and elicitation (`SEC-10`, `SEC-12`).
 - [ ] Inter-agent/A2A messages are authenticated and scope-bound (`ASI07`), HITL confirmations render exact structured tool arguments rather than LLM summaries (`ASI09`), and autonomous agents enforce kill-switches and audit telemetry (`ASI10`, `SEC-10`, `SEC-18`, `SEC-34`).
-- [ ] Retrieved RAG text strips invisible Unicode and is structurally delimited, vector queries filter ACLs pre-retrieval, and persistent memory/rule files enforce provenance and isolation against `ASI06` poisoning (`SEC-19`, `SEC-03`).
+- [ ] Retrieved RAG text strips invisible Unicode and is structurally delimited, vector queries filter ACLs pre-retrieval, system prompts/tool metadata contain zero secrets or sole authz rules (`LLM08:2026`), and persistent memory/rule files enforce provenance and isolation against `ASI06` poisoning (`SEC-19`, `SEC-03`).
+- [ ] Fine-tuning/RAG datasets enforce provenance, tenant isolation, and review against poisoning (`LLM05:2026`), model checkpoints/adapters are SHA-256 pinned, and loading uses `safetensors` or `torch.load(..., weights_only=True)` (never `pickle`) (`SEC-01`, `SEC-12`, `SEC-19`).
 - [ ] LLM outputs are sanitized (`DOMPurify`), external Markdown image auto-fetches are blocked via CSP `img-src` / stripping, ANSI codes are stripped, and PII is redacted before outbound model calls and telemetry (`SEC-01`, `WEB-01`, `SEC-11`).
 - [ ] Untrusted LLM-generated code never runs in `eval`/`exec`/`vm.runInNewContext` — only in Firecracker microVMs, gVisor, or patched Wasm (`wasmtime` with fuel/epoch & memory caps + `cargo audit`) with default-deny egress and hard resource limits (`SEC-01`, `SEC-08`, `SEC-12`, `SEC-31`).
 - [ ] AI endpoints enforce layered rate limits, atomic SQL credit deduction, `max_tokens`/reasoning budgets, explicit timeouts, and max-turn/fan-out circuit breakers (`SEC-14`, `SEC-24`, `SEC-27`, `SEC-33`).

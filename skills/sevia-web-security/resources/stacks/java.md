@@ -1,6 +1,6 @@
 # Java & Spring Boot Security (`Spring Boot`, `Spring Security 6/7`, `JPA/Hibernate`, `Jackson`, `Tomcat`)
 
-> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
+> Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Java backend code (`pom.xml`, `build.gradle*`, `.java` using Spring Boot, Jakarta EE, JPA/Hibernate, Jackson, or Tomcat). All exact minimum patched Maven versions and advisories live exclusively in `baselines.json` (`ecosystems.java.packages` and `ecosystems.java.advisories`).
 
@@ -83,9 +83,31 @@
 - **Fix:** Canonicalize every archive target (`realDest` prefix check), enforce Gradle `dependencyLocking { lockAllConfigurations() }` (or Maven Enforcer + pinned BOMs), and run OWASP `dependency-check` against `baselines.json` (`SEC-09`, `SEC-12`, `SEC-32`):
   ```java
   Path realDest = destDir.toRealPath();
-  Path target = realDest.resolve(entry.getName()).normalize();
-  if (!target.startsWith(realDest)) {
-      throw new SecurityException("Zip Slip blocked: " + entry.getName());
+  long totalBytes = 0;
+  final long maxTotalBytes = 50L * 1024 * 1024;
+  byte[] buf = new byte[8192];
+  for (ZipEntry entry; (entry = zis.getNextEntry()) != null; ) {
+      Path target = realDest.resolve(entry.getName()).normalize();
+      if (!target.startsWith(realDest)) {
+          throw new SecurityException("Zip Slip blocked: " + entry.getName());
+      }
+      if (entry.isDirectory()) {
+          Files.createDirectories(target);
+          continue;
+      }
+      Files.createDirectories(target.getParent());
+      if (Files.isSymbolicLink(target) || !target.getParent().toRealPath().startsWith(realDest)) {
+          throw new SecurityException("Symlink escape blocked: " + entry.getName());
+      }
+      try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+          for (int n; (n = zis.read(buf)) != -1; ) {
+              totalBytes += n;
+              if (totalBytes > maxTotalBytes) {
+                  throw new SecurityException("Archive exceeds decompression cap");
+              }
+              out.write(buf, 0, n);
+          }
+      }
   }
   ```
 

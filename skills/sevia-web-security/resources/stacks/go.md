@@ -1,6 +1,6 @@
 # Go Backend Security (`net/http`, `Gin`, `Echo`, `Chi`, `Fiber`, `GORM`)
 
-> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
+> Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Go backend code (`go.mod` or `.go` files using `net/http`, Gin, Echo, Chi, Fiber, or GORM). All exact minimum patched runtime/module versions and advisories live exclusively in `baselines.json` (`ecosystems.go.runtime_baselines`, `ecosystems.go.packages`, and `ecosystems.go.advisories`).
 

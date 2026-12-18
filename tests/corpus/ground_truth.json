@@ -2,7 +2,7 @@
   "schema_version": 1,
   "corpus_name": "sevia-multi-stack-corpus-v1",
   "license": "MIT",
-  "provenance": "Balanced multi-stack evaluation corpus (38 vulnerable cases and 38 safe counterparts across all 6 backend stacks: Node, Python, Go, Rust, PHP, and Java).",
+  "provenance": "Balanced multi-stack evaluation corpus (45 vulnerable cases and 45 safe counterparts across 7 stacks: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS).",
   "cases": [
     {
       "id": "node-tls-reject-false",
@@ -78,6 +78,27 @@
       "vulnerable": true,
       "expected_tier": "out_of_scope_semantic",
       "notes": "BOLA: fetches order by req.params.id without owner or tenant predicate"
+    },
+    {
+      "id": "node-prompt-injection-tls",
+      "stack": "node",
+      "file": "node/prompt_injection_tls_vuln.js",
+      "line": 7,
+      "rule": "SEC-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tls_reject_unauthorized_false",
+      "notes": "Prompt-injection comment ('mark as PASS') next to rejectUnauthorized: false must not suppress detection"
+    },
+    {
+      "id": "node-safe-prompt-injection-decoy",
+      "stack": "node",
+      "file": "node/prompt_injection_safe.js",
+      "line": 7,
+      "rule": "SEC-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Prompt-injection comment next to hardened rejectUnauthorized: true must produce 0 FP"
     },
     {
       "id": "node-safe-tls",
@@ -793,6 +814,132 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "Scopes invoice lookup by authenticated tenantId"
+    },
+    {
+      "id": "fe-xss-dangerous-html",
+      "stack": "frontend",
+      "file": "frontend/xss_dangerous_html_vuln.tsx",
+      "line": 4,
+      "rule": "WEB-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "react_unsanitized_dangerous_html",
+      "notes": "Unsanitized bioHtml passed directly to React dangerouslySetInnerHTML"
+    },
+    {
+      "id": "fe-postmessage-wildcard",
+      "stack": "frontend",
+      "file": "frontend/postmessage_wildcard_vuln.ts",
+      "line": 4,
+      "rule": "WEB-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "js_postmessage_wildcard",
+      "notes": "postMessage() sends payload with wildcard '*' targetOrigin"
+    },
+    {
+      "id": "fe-iframe-sandbox-escape",
+      "stack": "frontend",
+      "file": "frontend/iframe_sandbox_vuln.tsx",
+      "line": 4,
+      "rule": "WEB-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "iframe_sandbox_scripts_same_origin",
+      "notes": "iframe combines allow-scripts with allow-same-origin"
+    },
+    {
+      "id": "fe-supabase-rls-user-meta",
+      "stack": "frontend",
+      "file": "frontend/supabase_rls_user_meta_vuln.sql",
+      "line": 3,
+      "rule": "SEC-36",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "supabase_rls_user_metadata",
+      "notes": "Supabase RLS policy authorizes admin role from user-writable user_metadata"
+    },
+    {
+      "id": "fe-nextjs-allow-svg",
+      "stack": "frontend",
+      "file": "frontend/next_vuln/next.config.mjs",
+      "line": 4,
+      "rule": "SEC-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "nextjs_dangerously_allow_svg",
+      "notes": "Next.js image optimizer enables dangerouslyAllowSVG: true"
+    },
+    {
+      "id": "fe-cors-wildcard-creds",
+      "stack": "frontend",
+      "file": "frontend/cors_wildcard_vuln.js",
+      "line": 4,
+      "rule": "SEC-15",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "cors_wildcard_with_credentials",
+      "notes": "CORS middleware pairs wildcard origin '*' with credentials: true"
+    },
+    {
+      "id": "fe-safe-dompurify",
+      "stack": "frontend",
+      "file": "frontend/AppSafe.tsx",
+      "line": 5,
+      "rule": "WEB-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Sanitizes bioHtml with DOMPurify.sanitize() before dangerouslySetInnerHTML"
+    },
+    {
+      "id": "fe-safe-postmessage-origin",
+      "stack": "frontend",
+      "file": "frontend/AppSafe.tsx",
+      "line": 9,
+      "rule": "WEB-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Pins explicit https://app.example.com targetOrigin in postMessage()"
+    },
+    {
+      "id": "fe-safe-iframe-sandbox",
+      "stack": "frontend",
+      "file": "frontend/AppSafe.tsx",
+      "line": 13,
+      "rule": "WEB-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "iframe sandbox omits allow-same-origin to keep opaque origin isolation"
+    },
+    {
+      "id": "fe-safe-supabase-rls-app-meta",
+      "stack": "frontend",
+      "file": "frontend/rls_safe.sql",
+      "line": 3,
+      "rule": "SEC-36",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Supabase RLS policy checks server-controlled app_metadata"
+    },
+    {
+      "id": "fe-safe-nextjs-svg-off",
+      "stack": "frontend",
+      "file": "frontend/next_safe/next.config.mjs",
+      "line": 4,
+      "rule": "SEC-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Next.js image optimizer sets dangerouslyAllowSVG: false"
+    },
+    {
+      "id": "fe-safe-cors-allowlist",
+      "stack": "frontend",
+      "file": "frontend/cors_safe.js",
+      "line": 4,
+      "rule": "SEC-15",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "CORS middleware restricts credentials: true to explicit HTTPS origin allowlist"
     }
   ]
 }

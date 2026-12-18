@@ -1,6 +1,6 @@
 # Python Backend Security (`FastAPI`, `Starlette`, `Django`, `Flask/Werkzeug`, `SQLAlchemy`, `httpx`, `PyTorch`)
 
-> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (paired with `baselines.json`).
+> Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project contains Python backend code (`pyproject.toml`, `requirements*.txt`, `.py` using FastAPI, Starlette, Django, Flask, SQLAlchemy, or `httpx`). All exact minimum patched runtime/PyPI versions and advisories live exclusively in `baselines.json` (`ecosystems.python.runtime_baselines`, `ecosystems.python.packages`, and `ecosystems.python.advisories`).
 
@@ -28,13 +28,24 @@
           for info in zf.infolist():
               if (info.external_attr >> 16) & 0o170000 == 0o120000:  # reject symlinks
                   raise ValueError("Symlink entry blocked")
-              total += info.file_size
-              if total > max_total_bytes:
-                  raise ValueError("Archive exceeds decompression cap")
               target = (real_dest / info.filename).resolve()
               if not target.is_relative_to(real_dest):
                   raise ValueError(f"Zip Slip blocked: {info.filename}")
-              zf.extract(info, real_dest)
+              if info.is_dir():
+                  target.mkdir(parents=True, exist_ok=True)
+                  continue
+              target.parent.mkdir(parents=True, exist_ok=True)
+              if target.is_symlink():
+                  raise ValueError("Existing target symlink blocked")
+              # Stream and count actual decompressed bytes (never trust spoofable info.file_size headers)
+              with zf.open(info) as src, target.open("wb") as dst:
+                  while chunk := src.read(65_536):
+                      total += len(chunk)
+                      if total > max_total_bytes:
+                          dst.close()
+                          target.unlink(missing_ok=True)
+                          raise ValueError("Archive exceeds decompression cap")
+                      dst.write(chunk)
   ```
 
 ### Unsafe Deserialization: `pickle`, `yaml.load()` & `torch.load()` (`SEC-01`, `SEC-04`)
@@ -69,11 +80,16 @@
       return safe
 
   def fetch_pinned_https(host: str, path: str, port: int = 443) -> httpx.Response:
+      if not path.startswith("/") or path.startswith("//") or any(c in path for c in ("\r", "\n", "@", "\\")):
+          raise ValueError("invalid request path")
+      if not (1 <= port <= 65535):
+          raise ValueError("invalid port")
       pinned_ip = resolve_public_ips(host, port)[0]
       ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+      host_header = host if port == 443 else f"{host}:{port}"
       return httpx.get(
           f"https://{ip_host}:{port}{path}",
-          headers={"Host": host},
+          headers={"Host": host_header},
           extensions={"sni_hostname": host},
           follow_redirects=False,
           timeout=10.0,
@@ -82,9 +98,9 @@
 
 ### Django Production Hardening, `RawSQL`/`extra()` & `mark_safe()` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-15`, `WEB-01`)
 
-- **Tell:** Deploying Django with `DEBUG = True`, `ALLOWED_HOSTS = ["*"]`, a hardcoded `SECRET_KEY`, string-interpolated `RawSQL(...)` / `.extra(where=...)`, `mark_safe(user_input)`, or Django versions below `baselines.json`.
-- **Why:** `DEBUG = True` leaks settings and tracebacks (`SEC-11`), `ALLOWED_HOSTS = ["*"]` allows Host header poisoning (`SEC-15`), interpolated `RawSQL`/`extra()` causes SQLi (`SEC-01`), `mark_safe()` disables template autoescaping (`WEB-01`), and unpatched Django suffers `RasterField` file-write and `truncatechars_html` XSS CVEs (`SEC-12`).
-- **Fix:** Enforce `DEBUG = False`, explicit `ALLOWED_HOSTS`, env-loaded `SECRET_KEY`, `SECURE_SSL_REDIRECT = True`, `SESSION_COOKIE_SECURE = True`, pass user values only via `params` tuples (never string interpolation in `RawSQL`/`.extra()`), avoid `mark_safe()` on untrusted strings, and keep `Django` >= `baselines.json` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-12`, `SEC-15`).
+- **Tell:** Deploying Django with `DEBUG = True`, `ALLOWED_HOSTS = ["*"]`, a hardcoded `SECRET_KEY`, string-interpolated `RawSQL(...)` / `.extra(where=...)`, unpacking untrusted dicts directly into `.filter(**params)` / `Q(**params)` (exposing `_connector` or relational filter leaks), `mark_safe(user_input)`, or Django versions below `baselines.json`.
+- **Why:** `DEBUG = True` leaks settings and tracebacks (`SEC-11`), `ALLOWED_HOSTS = ["*"]` allows Host header poisoning (`SEC-15`), interpolated `RawSQL`/`extra()` causes SQLi (`SEC-01`), `mark_safe()` disables template autoescaping (`WEB-01`), and unpatched Django exposes critical SQL injection in `range`/`in` lookups involving percent signs (`CVE-2026-132092`) and `_connector` dict-expansion SQLi (`CVE-2025-64459`) alongside `RasterField` file-write and `truncatechars_html` XSS CVEs (`SEC-01`, `SEC-12`).
+- **Fix:** Enforce `DEBUG = False`, explicit `ALLOWED_HOSTS`, env-loaded `SECRET_KEY`, `SECURE_SSL_REDIRECT = True`, `SESSION_COOKIE_SECURE = True`, pass user values only via explicit allowlisted filter keys and `params` tuples (never `**request.GET` dict expansion or string interpolation in `RawSQL`/`.extra()`), avoid `mark_safe()` on untrusted strings, and keep `Django` >= `baselines.json` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-12`, `SEC-15`).
 
 ### FastAPI / Starlette Middleware, `Depends()` & Request Limits (`SEC-03`, `SEC-04`, `SEC-11`, `SEC-15`, `SEC-27`)
 
@@ -119,9 +135,9 @@
 
 ### PyPI Supply Chain, `.pth` Persistence & Auth/Image Packages (`SEC-12`, `SEC-32`)
 
-- **Tell:** Installing unpinned PyPI dependencies in CI without hashes/lockfiles, ignoring unexpected `.pth` files in `site-packages`, or running `Authlib` / `Pillow` below `baselines.json`.
-- **Why:** Compromised PyPI packages plant `.pth` files that auto-execute on every Python startup without an explicit `import`, while unpatched `Authlib` (`CVE-2026-27962` JWK header injection) and `Pillow` (`CVE-2026-42310`/`112900` parser DoS/heap flaws) compromise authentication and image pipelines (`SEC-06`, `SEC-09`, `SEC-12`).
-- **Fix:** Install deterministically with `uv sync --locked --no-dev` or `pip install --require-hashes -r requirements.txt`, run `pip-audit --format json`, and keep `Authlib` and `Pillow` >= `baselines.json` (`SEC-12`, `SEC-32`).
+- **Tell:** Installing unpinned PyPI dependencies in CI without hashes/lockfiles, ignoring unexpected `.pth` files in `site-packages`, reusing a shared mutable `options` dict across `PyJWT` `jwt.decode()` calls or mixing HMAC with asymmetric algorithms, or running `Authlib` / `PyJWT` / `Pillow` below patched versions in `baselines.json` / `pip-audit`.
+- **Why:** Compromised PyPI packages plant `.pth` files that auto-execute on every Python startup without an explicit `import`, while unpatched `PyJWT` suffers algorithm confusion with mutated PEM keys (`CVE-2026-102268`) and mutable `options` dict pollution leaving `exp`/`aud` checks permanently disabled (`CVE-2026-103001`), and unpatched `Authlib` (`CVE-2026-27962` JWK header injection) and `Pillow` (`CVE-2026-42310`/`112900` parser DoS/heap flaws) compromise authentication and image pipelines (`SEC-06`, `SEC-09`, `SEC-12`).
+- **Fix:** Install deterministically with `uv sync --locked --no-dev` or `pip install --require-hashes -r requirements.txt`, pass fresh immutable `options` dicts and single-family `algorithms` lists to `jwt.decode()`, run `pip-audit --format json`, and keep `Authlib`, `PyJWT`, and `Pillow` patched (`SEC-06`, `SEC-12`, `SEC-32`).
 
 ## Python Backend Security Checklist
 

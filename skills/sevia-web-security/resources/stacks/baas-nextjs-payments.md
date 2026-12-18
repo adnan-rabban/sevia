@@ -1,6 +1,6 @@
 # BaaS, Next.js, Supabase, Firebase & Payments Security
 
-> Conditional stack pack for [`web-security/SKILL.md`](../SKILL.md) (`SEC-03`, `SEC-04`, `SEC-06`, `SEC-07`, `SEC-12`, `SEC-13`, `SEC-18`, `SEC-20`, `SEC-24`, `SEC-25`, `SEC-34`–`SEC-37`, paired with `baselines.json`).
+> Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (`SEC-03`, `SEC-04`, `SEC-06`, `SEC-07`, `SEC-12`, `SEC-13`, `SEC-18`, `SEC-20`, `SEC-24`, `SEC-25`, `SEC-34`–`SEC-37`, paired with `baselines.json`).
 
 **Activation Condition:** Load this module **only** when the project uses Node.js/Next.js, Supabase, Firebase, or payment gateway webhooks (`Stripe`, `Midtrans`, `Xendit`). All exact minimum patched version numbers and per-release CVE lists live exclusively in `baselines.json` (`ecosystems.node.runtime_baselines`, `ecosystems.node.packages`, and `ecosystems.node.advisories`). This resource focuses on **source-detectable vulnerable sinks and remediation patterns**.
 
@@ -17,9 +17,9 @@
 
 ### Next.js Middleware Bypass, RSC Flight / `"use cache"`, `/_next/image` & Response Injection (`SEC-03`, `SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-26`)
 
-- **Tell:** Relying on Next.js `middleware.ts` / `proxy.ts` as the sole authentication/authorization gate without DAL checks; running React (`react-server-dom-*`), Next.js, or `sharp` below `ecosystems.node.packages` in `baselines.json`; passing binary args (`Blob`, `Uint8Array`, `ArrayBuffer`) into or returning `TypedArray`s from `"use cache"` functions; mixing `"use cache"` with `unstable_cache()`; setting `HttpOnly` cookies via `NextResponse.cookies.set()` in unpatched Edge handlers; returning raw upstream `fetch()` `Response` objects from Route Handlers; enabling `images.dangerouslyAllowSVG: true`; or exposing `next dev` MCP endpoints to untrusted networks.
-- **Why:** Architectural middleware-only auth failed catastrophically under header-spoofing bypasses (`CVE-2025-29927`, CVSS 9.1); unpatched React Server Components (RSC) Flight protocol deserialization yielded critical unauthenticated RCE across Next.js, React Router, Waku, and Vite/Parcel RSC (`CVE-2025-55182`, formerly `CVE-2025-66478`, CVSS 10.0; and `CVE-2026-126187` / `GHSA-xqc2-xf4c-x3h3`); unpatched Next.js/`sharp` sinks also expose SVG-as-AVIF bypasses (`/_next/image`), `"use cache"` key collisions/poisoning, Edge `HttpOnly` cookie leaks (`x-middleware-set-cookie`), and cross-client HTTP/1.1 response injection (see `baselines.json`).
-- **Fix:** Enforce auth and ownership inside every DAL function, Route Handler, and Server Action (treat `middleware.ts`/`proxy.ts` strictly as optimistic routing, never the sole security boundary); keep `react-server-dom-*`, Next.js, `sharp`, `librsvg`, `@modelcontextprotocol/sdk`, and `@netlify/plugin-nextjs` >= `baselines.json`; keep `images.dangerouslyAllowSVG: false` with strict `images.remotePatterns`; pass/return only plain JSON DTOs in `"use cache"`; and construct fresh `NextResponse` objects in Route Handlers (`SEC-03`, `SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-26`).
+- **Tell:** Relying on Next.js `middleware.ts` / `proxy.ts` as the sole authentication/authorization gate without DAL checks; configuring a custom `distDir` overlapping a publicly served static root; running React (`react-server-dom-*`), Next.js, or `sharp` below `ecosystems.node.packages` in `baselines.json`; passing binary args (`Blob`, `Uint8Array`, `ArrayBuffer`) into or returning `TypedArray`s from `"use cache"` functions; mixing `"use cache"` with `unstable_cache()`; setting `HttpOnly` cookies via `NextResponse.cookies.set()` in unpatched Edge handlers; returning raw upstream `fetch()` `Response` objects from Route Handlers; enabling `images.dangerouslyAllowSVG: true`; or exposing `next dev` MCP endpoints to untrusted networks.
+- **Why:** Architectural middleware-only auth failed under header-spoofing and duplicate-query bypasses (`CVE-2025-29927`, `GHSA-v3w4-h9c5-whmh`)—and Vercel formally announced in December 2026 that **Proxy/Middleware is not an authorization boundary** (bypasses are treated as regular bugs, not security advisories). Unpatched Next.js builds also expose Server Action redirect-chain platform credential disclosure (`GHSA-4f2j-f7g9-g3gf`), unsafe `distDir` leakage of build artifacts and Server Action encryption keys (`GHSA-rq6j-fh97-5944`), cross-origin `<Link>` prefetch XSS, SVG-as-AVIF bypasses (`/_next/image`), `"use cache"` key collisions/poisoning, Edge `HttpOnly` cookie leaks (`x-middleware-set-cookie`), and cross-client HTTP/1.1 response injection (see `baselines.json`). Unpatched React Server Components (RSC) Flight protocol deserialization yielded critical unauthenticated RCE across Next.js, React Router, Waku, and Vite/Parcel RSC (`CVE-2025-55182`, formerly `CVE-2025-66478`, CVSS 10.0; and `CVE-2026-126187` / `GHSA-xqc2-xf4c-x3h3`).
+- **Fix:** Enforce auth and ownership inside every DAL function, Server Component, Route Handler, and Server Action (treat `middleware.ts`/`proxy.ts` strictly as optimistic routing, never an authorization boundary); keep default `.next` `distDir` isolated outside served static roots; validate `<Link>` targets and Server Action redirect destinations strictly (`WEB-06`); keep `react-server-dom-*`, Next.js, `sharp`, `librsvg`, `@modelcontextprotocol/sdk`, and `@netlify/plugin-nextjs` >= `baselines.json`; keep `images.dangerouslyAllowSVG: false` with strict `images.remotePatterns`; pass/return only plain JSON DTOs in `"use cache"`; and construct fresh `NextResponse` objects in Route Handlers (`SEC-03`, `SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-26`).
 
 ### Secret Keys Inside Public Frontend Env Prefixes (`SEC-35`, `SEC-02`)
 
@@ -46,7 +46,7 @@
   CREATE POLICY "Users manage own projects"
     ON public.projects FOR ALL TO authenticated
     USING ((SELECT auth.uid()) = user_id OR (((SELECT auth.jwt()) -> 'app_metadata') ->> 'role') = 'admin')
-    WITH CHECK ((SELECT auth.uid()) = user_id);
+    WITH CHECK ((SELECT auth.uid()) = user_id OR (((SELECT auth.jwt()) -> 'app_metadata') ->> 'role') = 'admin');
 
   -- Views exposed via PostgREST MUST set security_invoker = true to respect table RLS
   CREATE VIEW public.project_summaries WITH (security_invoker = true) AS
@@ -116,19 +116,29 @@
   // 1. Stripe: MUST read unparsed raw body (`await req.text()`), never `req.json()` before verification
   // const event = stripe.webhooks.constructEvent(rawBody, sigHeader, process.env.STRIPE_WEBHOOK_SECRET!);
 
-  // 2. Midtrans: SHA-512(order_id + status_code + gross_amount + server_key) + amount & fraud_status check
-  export function verifyMidtrans(body: { order_id: string; status_code: string; gross_amount: string; signature_key: string; transaction_status: string; fraud_status?: string }) {
+  // 2. Midtrans: fail-closed env check, SHA-512 signature, exact amount string, & settlement status
+  export function verifyMidtrans(
+    body: { order_id: string; status_code: string; gross_amount: string; signature_key: string; transaction_status: string; fraud_status?: string },
+    expectedGrossAmount: string // exact decimal string from DB (e.g. "150000.00"), never float Number()
+  ): boolean {
+    const serverKey = process.env.MIDTRANS_SERVER_KEY;
+    if (!serverKey) throw new Error('Missing MIDTRANS_SERVER_KEY');
     const expected = createHash('sha512')
-      .update(`${body.order_id}${body.status_code}${body.gross_amount}${process.env.MIDTRANS_SERVER_KEY!}`)
+      .update(`${body.order_id}${body.status_code}${body.gross_amount}${serverKey}`)
       .digest('hex');
     if (!safeEqual(expected, String(body.signature_key))) throw new Error('Invalid Midtrans signature');
-    // Also verify Number(body.gross_amount) === expectedOrderAmount && body.fraud_status !== 'deny' + idempotent DB insert
+    if (body.gross_amount !== expectedGrossAmount) throw new Error('Midtrans amount mismatch');
+    // Fulfill ONLY on settled payment (plus idempotent DB event insert on order_id + transaction_status)
+    return body.transaction_status === 'settlement'
+      || (body.transaction_status === 'capture' && body.fraud_status === 'accept');
   }
 
-  // 3. Xendit: constant-time compare `x-callback-token` header against env secret + deduplicate event id
+  // 3. Xendit: fail-closed env check + constant-time `x-callback-token` compare + deduplicate event id
   export function verifyXendit(req: Request) {
+    const expected = process.env.XENDIT_CALLBACK_TOKEN;
+    if (!expected) throw new Error('Missing XENDIT_CALLBACK_TOKEN');
     const token = req.headers.get('x-callback-token') ?? '';
-    if (!safeEqual(token, process.env.XENDIT_CALLBACK_TOKEN!)) throw new Error('Invalid Xendit token');
+    if (!safeEqual(token, expected)) throw new Error('Invalid Xendit token');
   }
   ```
 

@@ -9,7 +9,7 @@
 | Suite | Role | What it measures |
 | :--- | :--- | :--- |
 | `tests/benchmark_guard.mjs` | Per-rule contract benchmark | Every signature rule fires on its authored positive fixture (`100%`) and stays clean on authored safe fixtures (`0%` FP). |
-| `tests/corpus/` + `tests/score_corpus.mjs` | Multi-stack evaluation corpus | Balanced precision, recall (`TPR`), `FPR`, Youden's J (`TPR - FPR`), and locator coverage (`red_flags` plus `entry_points`) across all 6 backend stacks (Node, Python, Go, Rust, PHP, and Java), while tracking known gaps transparently. |
+| `tests/corpus/` + `tests/score_corpus.mjs` | Multi-stack evaluation corpus | Balanced precision, recall (`TPR`), `FPR`, Youden's J (`TPR - FPR`), and locator coverage (`red_flags` plus `entry_points`) across 7 web stacks (`90` cases: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS), while tracking known gaps transparently. |
 
 ## Running the Scorer
 
@@ -20,7 +20,11 @@ node tests/score_corpus.mjs --platform mobile --json
 node tests/score_corpus.mjs --corpus path/to/custom-corpus --platform web
 ```
 
-> Mobile fixtures live in the isolated sibling directory [`../corpus-mobile/`](../corpus-mobile/) (`36` balanced cases across Android, iOS, React Native/Expo, Flutter, and Native FFI) so `audit-guard.cjs` and `mobile-guard.cjs` never cross-scan each other's files.
+> Isolated sibling corpora cover all remaining platforms (`294` balanced cases total across all 5 guards, `0` FP) so platform guards never cross-scan each other's fixtures:
+> - [`../corpus-mobile/`](../corpus-mobile/): `52` cases (`26` vulnerable / `26` safe decoy)
+> - [`../corpus-desktop/`](../corpus-desktop/): `46` cases (`23` vulnerable / `23` safe decoy)
+> - [`../corpus-cloud/`](../corpus-cloud/): `60` cases (`30` vulnerable / `30` safe decoy)
+> - [`../corpus-data/`](../corpus-data/): `46` cases (`23` vulnerable / `23` safe decoy)
 
 ## `ground_truth.json` Classification (`expected_tier`)
 
