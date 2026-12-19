@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 /**
- * Checks upstream Node.js release index and OSV.dev advisories against
- * skills/web-security/baselines.json. Updates baselines.json only when a
- * newer patched version is available. Zero external dependencies (Node >= 20).
+ * Checks upstream Node.js release index, Packagist, and OSV.dev advisories across
+ * all 5 standalone platform baselines (`skills/sevia-*-security/baselines.json`).
+ * Updates baselines.json only when a newer patched version is available.
+ * Zero external dependencies (Node >= 22).
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BASELINES_PATH = path.resolve(__dirname, "..", "skills", "web-security", "baselines.json");
+const ROOT = path.resolve(__dirname, "..");
+const BASELINES_PATH = path.resolve(ROOT, "skills", "sevia-web-security", "baselines.json");
+const PLATFORM_BASELINES = {
+  web: BASELINES_PATH,
+  mobile: path.resolve(ROOT, "skills", "sevia-mobile-security", "baselines.json"),
+  desktop: path.resolve(ROOT, "skills", "sevia-desktop-security", "baselines.json"),
+  cloud: path.resolve(ROOT, "skills", "sevia-cloud-security", "baselines.json"),
+  data: path.resolve(ROOT, "skills", "sevia-data-security", "baselines.json"),
+};
 const SUMMARY_PATH = process.env.BASELINE_SUMMARY_PATH || path.resolve(__dirname, "..", ".baseline-summary.md");
 const REPORT_PATH = process.env.BASELINE_REPORT_PATH || "";
 const DRY_RUN = process.argv.includes("--dry-run");
@@ -39,9 +48,44 @@ function cmpSemver(a, b) {
   return 0;
 }
 
+const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
+
+async function readBoundedText(res, url, maxBytes = MAX_RESPONSE_BYTES) {
+  const cl = Number(res.headers.get("content-length"));
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    throw new Error(`Response too large (${cl} bytes > ${maxBytes}) from ${url}`);
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error(`Response exceeded ${maxBytes} bytes from ${url}`);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`Response exceeded ${maxBytes} bytes from ${url}`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
 async function fetchJson(url, options = {}) {
   const res = await fetch(url, {
     ...options,
+    redirect: options.redirect || "error",
     signal: AbortSignal.timeout(15000),
     headers: {
       "User-Agent": "sevia-baselines/1.0",
@@ -51,7 +95,88 @@ async function fetchJson(url, options = {}) {
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} from ${url}`);
   }
-  return res.json();
+  const text = await readBoundedText(res, url);
+  return JSON.parse(text);
+}
+
+function escapeGoModulePath(modPath) {
+  return String(modPath).replace(/[A-Z]/g, (ch) => `!${ch.toLowerCase()}`);
+}
+
+const registryVerifyCache = new Map();
+
+async function verifyVersionExistsInRegistry(ecosystem, pkgName, version) {
+  const cacheKey = `${ecosystem}:${pkgName}:${version}`;
+  if (registryVerifyCache.has(cacheKey)) return registryVerifyCache.get(cacheKey);
+  let exists = false;
+  try {
+    if (ecosystem === "npm") {
+      const encoded = pkgName.startsWith("@") ? `@${encodeURIComponent(pkgName.slice(1))}`.replace(/%2F/i, "/") : encodeURIComponent(pkgName);
+      const res = await fetch(`https://registry.npmjs.org/${encoded}/${encodeURIComponent(version)}`, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        headers: { "User-Agent": "sevia-baselines/1.0", Accept: "application/json" },
+      });
+      exists = res.ok;
+    } else if (ecosystem === "crates.io") {
+      const res = await fetch(`https://crates.io/api/v1/crates/${encodeURIComponent(pkgName)}/${encodeURIComponent(version)}`, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        headers: { "User-Agent": "sevia-baselines/1.0", Accept: "application/json" },
+      });
+      exists = res.ok;
+    } else if (ecosystem === "PyPI") {
+      const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(pkgName)}/${encodeURIComponent(version)}/json`, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        headers: { "User-Agent": "sevia-baselines/1.0", Accept: "application/json" },
+      });
+      exists = res.ok;
+    } else if (ecosystem === "Go") {
+      if (pkgName === "stdlib") {
+        const list = await fetchJson("https://go.dev/dl/?mode=json&include=all");
+        exists = Array.isArray(list) && list.some((r) => r?.version === `go${version}`);
+      } else {
+        const mod = escapeGoModulePath(pkgName);
+        const res = await fetch(`https://proxy.golang.org/${mod}/@v/v${encodeURIComponent(version)}.info`, {
+          method: "GET",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
+          headers: { "User-Agent": "sevia-baselines/1.0" },
+        });
+        exists = res.ok;
+      }
+    } else if (ecosystem === "Packagist") {
+      const data = await fetchJson(`https://repo.packagist.org/p2/${pkgName.toLowerCase()}.json`);
+      const entries = data?.packages?.[pkgName.toLowerCase()] || data?.packages?.[pkgName] || [];
+      exists = Array.isArray(entries) && entries.some((e) => e?.version === version || e?.version === `v${version}`);
+    } else if (ecosystem === "Maven") {
+      const [group, artifact] = String(pkgName).split(":");
+      if (group && artifact) {
+        const groupPath = group.split(".").map(encodeURIComponent).join("/");
+        const art = encodeURIComponent(artifact);
+        const ver = encodeURIComponent(version);
+        const res = await fetch(`https://repo1.maven.org/maven2/${groupPath}/${art}/${ver}/${art}-${ver}.pom`, {
+          method: "HEAD",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
+          headers: { "User-Agent": "sevia-baselines/1.0" },
+        });
+        exists = res.ok;
+      }
+    } else if (ecosystem === "Pub") {
+      const data = await fetchJson(`https://pub.dev/api/packages/${encodeURIComponent(pkgName)}`);
+      const versions = Array.isArray(data?.versions) ? data.versions : [];
+      exists = versions.some((v) => v?.version === version);
+    }
+  } catch {
+    exists = false;
+  }
+  registryVerifyCache.set(cacheKey, exists);
+  return exists;
 }
 
 async function checkNodeReleases(baselines, changes) {
@@ -116,6 +241,10 @@ async function checkOsvPackage(pkgName, currentVersion, majorPin, ecosystem = "n
   }
 
   if (cmpSemver(highestFix, currentVersion) > 0) {
+    const verified = await verifyVersionExistsInRegistry(ecosystem, pkgName, highestFix);
+    if (!verified) {
+      throw new Error(`candidate fixed version ${highestFix} could not be confirmed in ${ecosystem} registry`);
+    }
     return { fixed: highestFix, ids: [...new Set(ids)].slice(0, 4) };
   }
   return null;
@@ -165,7 +294,6 @@ async function checkRustCrates(baselines, changes, fetchWarnings) {
     { key: "quinn_proto", pkg: "quinn-proto", majorPin: 0, minorPin: 11 },
     { key: "serde_json", pkg: "serde_json", majorPin: 1, minorPin: null },
     { key: "tokio", pkg: "tokio", majorPin: 1, minorPin: null },
-    { key: "sqlx", pkg: "sqlx", majorPin: 0, minorPin: 8 },
     { key: "tar", pkg: "tar", majorPin: 0, minorPin: 4 },
     { key: "zip", pkg: "zip", majorPin: 9, minorPin: null },
   ];
@@ -232,6 +360,9 @@ async function checkPypiPackages(baselines, changes, fetchWarnings) {
     { key: "urllib3", pkg: "urllib3", majorPin: 2, minorPin: null },
     { key: "python_multipart", pkg: "python-multipart", majorPin: 0, minorPin: 0 },
     { key: "jinja2", pkg: "Jinja2", majorPin: 3, minorPin: 1 },
+    { key: "pyjwt", pkg: "PyJWT", majorPin: 2, minorPin: null },
+    { key: "mcp_sdk_v2", pkg: "mcp", majorPin: 2, minorPin: null },
+    { key: "mcp_sdk_v1", pkg: "mcp", majorPin: 1, minorPin: null },
   ];
 
   const pkgs = baselines?.ecosystems?.python?.packages;
@@ -408,6 +539,15 @@ async function checkPackagistPackages(baselines, changes, fetchWarnings) {
     }
 
     if (cmpSemver(bestFix, current) > 0) {
+      const verified = await verifyVersionExistsInRegistry("Packagist", item.pkg, bestFix);
+      if (!verified) {
+        emitWarning(
+          `skipped unconfirmed Packagist candidate ${item.pkg}@${bestFix}`,
+          "Upstream Fetch Warning",
+          fetchWarnings
+        );
+        continue;
+      }
       pkgs[item.key] = bestFix;
       const uniqueIds = [...new Set(ids)].slice(0, 4);
       const ref = uniqueIds.length > 0 ? ` (${uniqueIds.join(", ")})` : "";
@@ -416,7 +556,7 @@ async function checkPackagistPackages(baselines, changes, fetchWarnings) {
   }
 }
 
-function checkManualReviewStaleness(baselines) {
+function checkManualReviewStaleness(baselines, label = "sevia-web-security/baselines.json") {
   const nowMs = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
   const maxAgeDays = 30;
@@ -425,16 +565,16 @@ function checkManualReviewStaleness(baselines) {
   const staleAfterDays = baselines?.freshness_policy?.stale_after_days ?? 45;
   const lastUpdated = typeof baselines?.last_updated === "string" ? Date.parse(baselines.last_updated) : NaN;
   if (Number.isNaN(lastUpdated)) {
-    const msg = "baselines.json is missing a valid last_updated date.";
+    const msg = `${label} is missing a valid last_updated date.`;
     emitWarning(msg, "Stale Security Baseline");
-    staleWarnings.push({ target: "baselines.json", last_reviewed: null, age_days: null, message: msg });
+    staleWarnings.push({ target: label, last_reviewed: null, age_days: null, message: msg });
   } else {
     const fileAgeDays = Math.floor((nowMs - lastUpdated) / dayMs);
     if (fileAgeDays > staleAfterDays) {
-      const msg = `baselines.json last_updated is ${fileAgeDays} days old (${baselines.last_updated}, policy stale_after_days=${staleAfterDays}); review upstream runtimes and advisories.`;
+      const msg = `${label} last_updated is ${fileAgeDays} days old (${baselines.last_updated}, policy stale_after_days=${staleAfterDays}); review upstream runtimes and advisories.`;
       emitWarning(msg, "Stale Security Baseline");
       staleWarnings.push({
-        target: "baselines.json",
+        target: label,
         last_reviewed: baselines.last_updated,
         age_days: fileAgeDays,
         message: msg,
@@ -446,10 +586,10 @@ function checkManualReviewStaleness(baselines) {
     const meta = eco?.manual_review_metadata;
     if (!meta || typeof meta !== "object") continue;
     for (const [key, entry] of Object.entries(meta)) {
-      const target = `${ecoName}.${key}`;
+      const target = `${label}:${ecoName}.${key}`;
       const reviewed = entry && typeof entry.last_reviewed === "string" ? Date.parse(entry.last_reviewed) : NaN;
       if (Number.isNaN(reviewed)) {
-        const msg = `ecosystems.${ecoName}.manual_review_metadata.${key} is missing a valid last_reviewed date.`;
+        const msg = `${target} is missing a valid last_reviewed date.`;
         emitWarning(msg, "Stale Manual Baseline");
         staleWarnings.push({ target, last_reviewed: null, age_days: null, message: msg });
         continue;
@@ -471,6 +611,71 @@ function checkManualReviewStaleness(baselines) {
   return staleWarnings;
 }
 
+const MULTI_PLATFORM_OSV_TRACKERS = {
+  mobile: [
+    { section: "react_native_capacitor", key: "react_native", eco: "npm", pkg: "react-native", majorPin: 0, minorPin: null },
+    { section: "react_native_capacitor", key: "expo", eco: "npm", pkg: "expo", majorPin: null, minorPin: null },
+    { section: "react_native_capacitor", key: "react_native_webview", eco: "npm", pkg: "react-native-webview", majorPin: null, minorPin: null },
+    { section: "react_native_capacitor", key: "capacitor_core", eco: "npm", pkg: "@capacitor/core", majorPin: null, minorPin: null },
+    { section: "flutter", key: "flutter_inappwebview", eco: "Pub", pkg: "flutter_inappwebview", majorPin: null, minorPin: null },
+    { section: "flutter", key: "file_picker", eco: "Pub", pkg: "file_picker", majorPin: null, minorPin: null },
+    { section: "native_ffi", key: "rustls_platform_verifier", eco: "crates.io", pkg: "rustls-platform-verifier", majorPin: 0, minorPin: null },
+  ],
+  desktop: [
+    { section: "electron", key: "electron", eco: "npm", pkg: "electron", majorPin: null, minorPin: null },
+    { section: "electron", key: "app_builder_lib", eco: "npm", pkg: "app-builder-lib", majorPin: null, minorPin: null },
+    { section: "tauri_rust", key: "tauri", eco: "crates.io", pkg: "tauri", majorPin: 2, minorPin: null },
+    { section: "wails_go", key: "wails_v2", eco: "Go", pkg: "github.com/wailsapp/wails/v2", majorPin: 2, minorPin: null },
+  ],
+  cloud: [
+    { section: "iac_and_gitops", key: "opentofu", eco: "Go", pkg: "github.com/opentofu/opentofu", majorPin: 1, minorPin: null },
+    { section: "iac_and_gitops", key: "helm_v4", eco: "Go", pkg: "helm.sh/helm/v4", majorPin: 4, minorPin: null },
+    { section: "iac_and_gitops", key: "helm_v3", eco: "Go", pkg: "helm.sh/helm/v3", majorPin: 3, minorPin: null },
+    { section: "iac_and_gitops", key: "argo_cd_v3", eco: "Go", pkg: "github.com/argoproj/argo-cd/v3", majorPin: 3, minorPin: null },
+    { section: "iac_and_gitops", key: "aws_cdk_lib", eco: "npm", pkg: "aws-cdk-lib", majorPin: 2, minorPin: null },
+    { section: "iac_and_gitops", key: "pulumi", eco: "npm", pkg: "@pulumi/pulumi", majorPin: 3, minorPin: null },
+    { section: "container_runtimes", key: "runc", eco: "Go", pkg: "github.com/opencontainers/runc", majorPin: 1, minorPin: null },
+    { section: "container_runtimes", key: "containerd_v2", eco: "Go", pkg: "github.com/containerd/containerd/v2", majorPin: 2, minorPin: null },
+  ],
+  data: [
+    { section: "drivers_node", key: "pg", eco: "npm", pkg: "pg", majorPin: null, minorPin: null },
+    { section: "drivers_node", key: "mysql2", eco: "npm", pkg: "mysql2", majorPin: 3, minorPin: null },
+    { section: "drivers_node", key: "mongodb", eco: "npm", pkg: "mongodb", majorPin: 7, minorPin: null },
+    { section: "drivers_node", key: "ioredis", eco: "npm", pkg: "ioredis", majorPin: null, minorPin: null },
+    { section: "drivers_node", key: "prisma", eco: "npm", pkg: "prisma", majorPin: 7, minorPin: null },
+    { section: "drivers_node", key: "drizzle_orm", eco: "npm", pkg: "drizzle-orm", majorPin: 0, minorPin: null },
+    { section: "drivers_python_rust", key: "psycopg", eco: "PyPI", pkg: "psycopg", majorPin: 3, minorPin: null },
+    { section: "drivers_python_rust", key: "pymongo", eco: "PyPI", pkg: "pymongo", majorPin: 4, minorPin: null },
+    { section: "drivers_python_rust", key: "sqlx", eco: "crates.io", pkg: "sqlx", majorPin: 0, minorPin: null },
+  ],
+};
+
+async function checkPlatformBaselineOsv(platform, baselines, changes, fetchWarnings) {
+  const tracked = MULTI_PLATFORM_OSV_TRACKERS[platform] || [];
+  let updated = false;
+  for (const item of tracked) {
+    const pkgs = baselines?.ecosystems?.[item.section]?.packages;
+    const current = pkgs?.[item.key];
+    if (!current) continue;
+    try {
+      const result = await checkOsvPackage(item.pkg, current, item.majorPin, item.eco, item.minorPin);
+      if (result) {
+        pkgs[item.key] = result.fixed;
+        updated = true;
+        const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
+        changes.push(`- [${platform}] \`${item.pkg}\` (\`${item.section}.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+      }
+    } catch (err) {
+      emitWarning(
+        `skipped OSV check for [${platform}] ${item.eco}/${item.pkg}: ${err.message}`,
+        "Upstream Fetch Warning",
+        fetchWarnings
+      );
+    }
+  }
+  return updated;
+}
+
 function writeReport(payload) {
   if (!REPORT_PATH) return;
   fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
@@ -489,8 +694,9 @@ async function main() {
   const fetchWarnings = [];
   const today = new Date().toISOString().slice(0, 10);
 
-  const staleWarnings = checkManualReviewStaleness(baselines);
+  const staleWarnings = checkManualReviewStaleness(baselines, "sevia-web-security/baselines.json");
 
+  const webBefore = changes.length;
   try {
     await checkNodeReleases(baselines, changes);
   } catch (err) {
@@ -503,12 +709,27 @@ async function main() {
   await checkPypiPackages(baselines, changes, fetchWarnings);
   await checkGoModules(baselines, changes, fetchWarnings);
   await checkPackagistPackages(baselines, changes, fetchWarnings);
+  const webUpdated = changes.length > webBefore;
+
+  const updatedFiles = [];
+  if (webUpdated) updatedFiles.push({ filePath: BASELINES_PATH, data: baselines });
+
+  for (const plat of ["mobile", "desktop", "cloud", "data"]) {
+    const filePath = PLATFORM_BASELINES[plat];
+    if (!fs.existsSync(filePath)) continue;
+    const platData = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const label = `sevia-${plat}-security/baselines.json`;
+    staleWarnings.push(...checkManualReviewStaleness(platData, label));
+    const platUpdated = await checkPlatformBaselineOsv(plat, platData, changes, fetchWarnings);
+    if (platUpdated) updatedFiles.push({ filePath, data: platData });
+  }
 
   if (changes.length === 0) {
     console.log("All security baselines are up to date.");
     writeReport({
       checked_at: new Date().toISOString(),
       last_updated: baselines.last_updated || null,
+      platforms_checked: Object.keys(PLATFORM_BASELINES),
       updated: false,
       changes: [],
       stale_warnings: staleWarnings,
@@ -522,10 +743,12 @@ async function main() {
     return;
   }
 
-  baselines.last_updated = today;
+  for (const entry of updatedFiles) {
+    entry.data.last_updated = today;
+  }
 
   const summary = [
-    "Updated minimum patched versions in `skills/web-security/baselines.json`:",
+    "Updated minimum patched versions in `skills/sevia-*-security/baselines.json`:",
     "",
     ...changes,
     "",
@@ -533,13 +756,16 @@ async function main() {
   ].join("\n");
 
   if (!DRY_RUN) {
-    fs.writeFileSync(BASELINES_PATH, `${JSON.stringify(baselines, null, 2)}\n`, "utf8");
+    for (const entry of updatedFiles) {
+      fs.writeFileSync(entry.filePath, `${JSON.stringify(entry.data, null, 2)}\n`, "utf8");
+    }
     fs.writeFileSync(SUMMARY_PATH, `${summary}\n`, "utf8");
   }
 
   writeReport({
     checked_at: new Date().toISOString(),
-    last_updated: baselines.last_updated,
+    last_updated: today,
+    platforms_checked: Object.keys(PLATFORM_BASELINES),
     updated: true,
     changes,
     stale_warnings: staleWarnings,

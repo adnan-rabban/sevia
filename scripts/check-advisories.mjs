@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Multi-platform security advisory radar for sevia (web, mobile, desktop).
+ * Multi-platform security advisory radar for sevia (web, mobile, desktop, cloud, data).
  *
  * Combines 5 deterministic primary feeds to eliminate single-feed blind spots:
  *   1. OSV.dev batch API (npm, PyPI, Go, crates.io, Packagist, Maven, Pub)
@@ -13,7 +13,7 @@
  * Dev-only maintainer tool (excluded from npm package; zero runtime dependencies).
  *
  * Usage:
- *   node scripts/check-advisories.mjs [--platform web|mobile|desktop|all] [--days 180]
+ *   node scripts/check-advisories.mjs [--platform web|mobile|desktop|cloud|data|all] [--days 180]
  *                                     [--min-severity LOW|MEDIUM|HIGH|CRITICAL]
  *                                     [--uncovered-only] [--no-nvd] [--no-github] [--no-kev]
  *                                     [--json] [--check-watchlist]
@@ -25,19 +25,22 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
-const VALID_PLATFORMS = ["web", "mobile", "desktop"];
+const VALID_PLATFORMS = ["web", "mobile", "desktop", "cloud", "data"];
 const VALID_ECOSYSTEMS = new Set(["npm", "PyPI", "Go", "crates.io", "Packagist", "Maven", "Pub"]);
+const VALID_NVD_ECOSYSTEMS = new Set([...VALID_ECOSYSTEMS, "Database"]);
 const SEVERITY_RANK = { UNKNOWN: 0, LOW: 1, MODERATE: 2, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
 const SKILL_DIRS = {
-  web: path.join(ROOT, "skills", "web-security"),
-  mobile: path.join(ROOT, "skills", "mobile-security"),
-  desktop: path.join(ROOT, "skills", "desktop-security"),
+  web: path.join(ROOT, "skills", "sevia-web-security"),
+  mobile: path.join(ROOT, "skills", "sevia-mobile-security"),
+  desktop: path.join(ROOT, "skills", "sevia-desktop-security"),
+  cloud: path.join(ROOT, "skills", "sevia-cloud-security"),
+  data: path.join(ROOT, "skills", "sevia-data-security"),
 };
 
 /**
  * Curated watchlist covering Layer 3 (Core Frameworks) and Layer 4 (High-Risk
- * Plugins & Bridges) across all 3 standalone skills.
+ * Plugins & Bridges) across all 5 standalone skills.
  */
 export const WATCHLIST = {
   web: [
@@ -122,6 +125,8 @@ export const WATCHLIST = {
     { ecosystem: "npm", name: "react-native-mmkv", role: "plugin" },
     { ecosystem: "npm", name: "react-native-pure-jwt", role: "plugin" },
     { ecosystem: "npm", name: "@capacitor/core", role: "core" },
+    { ecosystem: "npm", name: "@capacitor/android", role: "plugin" },
+    { ecosystem: "npm", name: "@capacitor/ios", role: "plugin" },
     // Flutter / Dart (Pub)
     { ecosystem: "Pub", name: "flutter_secure_storage", role: "plugin" },
     { ecosystem: "Pub", name: "flutter_inappwebview", role: "plugin" },
@@ -178,6 +183,36 @@ export const WATCHLIST = {
     { ecosystem: "crates.io", name: "wasmtime", role: "plugin" },
     { ecosystem: "Go", name: "github.com/wailsapp/wails/v2", role: "core" },
   ],
+  cloud: [
+    // IaC, Kubernetes, Container Runtime, GitOps & Policy Engines
+    { ecosystem: "Go", name: "github.com/opentofu/opentofu", role: "core" },
+    { ecosystem: "Go", name: "github.com/argoproj/argo-cd/v2", role: "core" },
+    { ecosystem: "Go", name: "github.com/kyverno/kyverno", role: "plugin" },
+    { ecosystem: "Go", name: "github.com/containerd/containerd", role: "core" },
+    { ecosystem: "Go", name: "github.com/opencontainers/runc", role: "core" },
+    { ecosystem: "Go", name: "helm.sh/helm/v3", role: "core" },
+    { ecosystem: "Go", name: "github.com/external-secrets/external-secrets", role: "plugin" },
+    { ecosystem: "npm", name: "aws-cdk-lib", role: "core" },
+    { ecosystem: "npm", name: "@pulumi/pulumi", role: "core" },
+    { ecosystem: "PyPI", name: "kubernetes", role: "plugin" },
+  ],
+  data: [
+    // Database Drivers, ORMs, Caches & Workers
+    { ecosystem: "npm", name: "pg", role: "core" },
+    { ecosystem: "npm", name: "mysql2", role: "core" },
+    { ecosystem: "npm", name: "mongodb", role: "core" },
+    { ecosystem: "npm", name: "ioredis", role: "plugin" },
+    { ecosystem: "npm", name: "redis", role: "plugin" },
+    { ecosystem: "npm", name: "prisma", role: "core" },
+    { ecosystem: "npm", name: "drizzle-orm", role: "core" },
+    { ecosystem: "PyPI", name: "celery", role: "plugin" },
+    { ecosystem: "PyPI", name: "pymongo", role: "core" },
+    { ecosystem: "PyPI", name: "psycopg", role: "core" },
+    { ecosystem: "PyPI", name: "sqlalchemy", role: "core" },
+    { ecosystem: "Go", name: "github.com/redis/go-redis/v9", role: "plugin" },
+    { ecosystem: "Go", name: "go.mongodb.org/mongo-driver", role: "core" },
+    { ecosystem: "crates.io", name: "sqlx", role: "core" },
+  ],
 };
 
 /**
@@ -203,6 +238,7 @@ export const REPO_WATCHLIST = {
     "facebook/react-native",
     "expo/expo",
     "flutter/flutter",
+    "ionic-team/capacitor",
   ],
   desktop: [
     "electron/electron",
@@ -214,6 +250,23 @@ export const REPO_WATCHLIST = {
     "sparkle-project/Sparkle",
     "velopack/velopack",
     "wailsapp/wails",
+  ],
+  cloud: [
+    "opentofu/opentofu",
+    "kubernetes/kubernetes",
+    "kubernetes/ingress-nginx",
+    "argoproj/argo-cd",
+    "fluxcd/flux2",
+    "kyverno/kyverno",
+    "containerd/containerd",
+    "opencontainers/runc",
+    "helm/helm",
+  ],
+  data: [
+    "redis/redis",
+    "valkey-io/valkey",
+    "mongodb/mongo",
+    "prisma/prisma",
   ],
 };
 
@@ -234,6 +287,14 @@ export const NVD_WATCHLIST = {
     { keyword: "tauri", pkg: "tauri-apps/plugins-workspace", ecosystem: "crates.io", matchRe: /\btauri(?:-plugin-[a-z-]+|\s+(?:http|dialog|updater|shell|opener|fs|deep-link|sql|store|stronghold)\s+plugin)\b/i },
     { keyword: "electron-updater", pkg: "electron-updater", ecosystem: "npm" },
   ],
+  cloud: [
+    { keyword: "ingress-nginx", pkg: "kubernetes/ingress-nginx", ecosystem: "Go" },
+    { keyword: "argocd", pkg: "argoproj/argo-cd", ecosystem: "Go" },
+  ],
+  data: [
+    { keyword: "postgresql", pkg: "postgresql/postgresql", ecosystem: "Database" },
+    { keyword: "valkey", pkg: "valkey-io/valkey", ecosystem: "Database" },
+  ],
 };
 
 const PATTERN_TRIAGE_RE =
@@ -243,7 +304,7 @@ function printUsage() {
   console.error(
     [
       "Usage:",
-      "  node scripts/check-advisories.mjs [--platform web|mobile|desktop|all] [--days <N>]",
+      "  node scripts/check-advisories.mjs [--platform web|mobile|desktop|cloud|data|all] [--days <N>]",
       "                                    [--min-severity LOW|MEDIUM|HIGH|CRITICAL]",
       "                                    [--uncovered-only] [--no-nvd] [--no-github] [--no-kev]",
       "                                    [--json] [--check-watchlist]",
@@ -283,7 +344,7 @@ function parseArgs(argv) {
     } else if (arg === "--platform") {
       const val = argv[++i];
       if (!val || (!VALID_PLATFORMS.includes(val) && val !== "all")) {
-        console.error(`Invalid --platform "${val}". Expected web, mobile, desktop, or all.`);
+        console.error(`Invalid --platform "${val}". Expected web, mobile, desktop, cloud, data, or all.`);
         process.exit(1);
       }
       opts.platform = val;
@@ -364,7 +425,7 @@ export function validateWatchlist() {
     } else {
       for (const n of nvdList) {
         totalNvd++;
-        if (!n || typeof n.keyword !== "string" || !n.keyword.trim() || !VALID_ECOSYSTEMS.has(n.ecosystem)) {
+        if (!n || typeof n.keyword !== "string" || !n.keyword.trim() || !VALID_NVD_ECOSYSTEMS.has(n.ecosystem)) {
           errors.push(`NVD_WATCHLIST.${platform}: invalid entry ${JSON.stringify(n)}`);
         }
       }
@@ -379,9 +440,46 @@ export function validateWatchlist() {
   };
 }
 
-async function fetchJson(url, options = {}) {
+const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
+const MAX_GITHUB_PAGES = 10;
+const MAX_NVD_PAGES = 10;
+
+async function readBoundedText(res, url, maxBytes = MAX_RESPONSE_BYTES) {
+  const cl = Number(res.headers.get("content-length"));
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    throw new Error(`Response too large (${cl} bytes > ${maxBytes}) from ${url}`);
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error(`Response exceeded ${maxBytes} bytes from ${url}`);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`Response exceeded ${maxBytes} bytes from ${url}`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
+async function fetchJsonWithMeta(url, options = {}) {
   const res = await fetch(url, {
     ...options,
+    redirect: options.redirect || "error",
     signal: AbortSignal.timeout(20000),
     headers: {
       "User-Agent": "sevia-advisory-radar/1.0",
@@ -391,7 +489,30 @@ async function fetchJson(url, options = {}) {
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} from ${url}`);
   }
-  return res.json();
+  const text = await readBoundedText(res, url);
+  return { data: JSON.parse(text), headers: res.headers };
+}
+
+async function fetchJson(url, options = {}) {
+  const { data } = await fetchJsonWithMeta(url, options);
+  return data;
+}
+
+function parseNextLinkHeader(linkHeader, expectedOrigin) {
+  if (!linkHeader) return null;
+  for (const part of String(linkHeader).split(",")) {
+    const match = /<([^>]+)>\s*;\s*rel="next"/i.exec(part.trim());
+    if (!match) continue;
+    try {
+      const parsed = new URL(match[1]);
+      if (parsed.origin === expectedOrigin && parsed.protocol === "https:") {
+        return parsed.toString();
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 function collectSkillCorpusText(skillDir) {
@@ -547,34 +668,43 @@ async function queryGithubRepoAdvisories(repos, cutoffMs) {
   const warnings = [];
   for (const repo of repos) {
     try {
-      const data = await fetchJson(
-        `https://api.github.com/repos/${repo}/security-advisories?per_page=100`,
-        { headers }
-      );
-      if (!Array.isArray(data)) continue;
       const items = [];
-      for (const adv of data) {
-        const pubMs = Date.parse(adv.published_at || "");
-        if (Number.isNaN(pubMs) || pubMs < cutoffMs) continue;
-        const firstVuln = Array.isArray(adv.vulnerabilities) ? adv.vulnerabilities[0] : null;
-        const fixed = [];
-        for (const v of adv.vulnerabilities || []) {
-          if (v.patched_versions) fixed.push(v.patched_versions);
+      let nextUrl = `https://api.github.com/repos/${repo}/security-advisories?per_page=100`;
+      let page = 0;
+      while (nextUrl && page < MAX_GITHUB_PAGES) {
+        page++;
+        const { data, headers: resHeaders } = await fetchJsonWithMeta(nextUrl, { headers });
+        if (!Array.isArray(data) || data.length === 0) break;
+        let sawOlderThanCutoff = false;
+        for (const adv of data) {
+          const pubMs = Date.parse(adv.published_at || "");
+          if (Number.isNaN(pubMs)) continue;
+          if (pubMs < cutoffMs) {
+            sawOlderThanCutoff = true;
+            continue;
+          }
+          const firstVuln = Array.isArray(adv.vulnerabilities) ? adv.vulnerabilities[0] : null;
+          const fixed = [];
+          for (const v of adv.vulnerabilities || []) {
+            if (v.patched_versions) fixed.push(v.patched_versions);
+          }
+          items.push({
+            id: adv.cve_id || adv.ghsa_id,
+            osv_id: adv.ghsa_id || null,
+            aliases: [adv.cve_id, adv.ghsa_id].filter(Boolean),
+            package: firstVuln?.package?.name || repo,
+            ecosystem: firstVuln?.package?.ecosystem || "GitHub",
+            role: "repo",
+            published: (adv.published_at || "").slice(0, 10),
+            severity: normalizeGhSeverity(adv.severity),
+            fixed_versions: [...new Set(fixed)].slice(0, 4),
+            summary: String(adv.summary || "").trim().slice(0, 180),
+            details: String(adv.description || ""),
+            source: "github_repo",
+          });
         }
-        items.push({
-          id: adv.cve_id || adv.ghsa_id,
-          osv_id: adv.ghsa_id || null,
-          aliases: [adv.cve_id, adv.ghsa_id].filter(Boolean),
-          package: firstVuln?.package?.name || repo,
-          ecosystem: firstVuln?.package?.ecosystem || "GitHub",
-          role: "repo",
-          published: (adv.published_at || "").slice(0, 10),
-          severity: normalizeGhSeverity(adv.severity),
-          fixed_versions: [...new Set(fixed)].slice(0, 4),
-          summary: String(adv.summary || "").trim().slice(0, 180),
-          details: String(adv.description || ""),
-          source: "github_repo",
-        });
+        if (sawOlderThanCutoff) break;
+        nextUrl = parseNextLinkHeader(resHeaders.get("link"), "https://api.github.com");
       }
       byRepo.set(repo, items);
     } catch (err) {
@@ -647,49 +777,62 @@ async function queryNvdProbes(probes, cutoffMs) {
     const collected = [];
     const seenCve = new Set();
     for (const slice of slices) {
-      if (reqCount > 0) await new Promise((r) => setTimeout(r, delayMs));
-      reqCount++;
-      const url =
-        `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=${encodeURIComponent(probe.keyword)}` +
-        `&pubStartDate=${encodeURIComponent(slice.start)}&pubEndDate=${encodeURIComponent(slice.end)}&resultsPerPage=100`;
-      try {
-        let data;
+      let startIndex = 0;
+      let page = 0;
+      const resultsPerPage = 100;
+      while (page < MAX_NVD_PAGES) {
+        if (reqCount > 0) await new Promise((r) => setTimeout(r, delayMs));
+        reqCount++;
+        page++;
+        const url =
+          `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=${encodeURIComponent(probe.keyword)}` +
+          `&pubStartDate=${encodeURIComponent(slice.start)}&pubEndDate=${encodeURIComponent(slice.end)}` +
+          `&resultsPerPage=${resultsPerPage}&startIndex=${startIndex}`;
         try {
-          data = await fetchJson(url, { headers });
-        } catch (err) {
-          if (String(err.message).includes("HTTP 429")) {
-            await new Promise((r) => setTimeout(r, 6500));
+          let data;
+          try {
             data = await fetchJson(url, { headers });
-          } else {
-            throw err;
+          } catch (err) {
+            if (String(err.message).includes("HTTP 429")) {
+              await new Promise((r) => setTimeout(r, 6500));
+              data = await fetchJson(url, { headers });
+            } else {
+              throw err;
+            }
           }
+          const vulns = Array.isArray(data.vulnerabilities) ? data.vulnerabilities : [];
+          for (const entry of vulns) {
+            const cve = entry.cve;
+            if (!cve?.id || seenCve.has(cve.id)) continue;
+            const desc = (cve.descriptions || []).find((d) => d.lang === "en")?.value || "";
+            const matched = probe.matchRe
+              ? probe.matchRe.test(desc)
+              : desc.toLowerCase().includes(probe.keyword.toLowerCase());
+            if (!matched) continue;
+            seenCve.add(cve.id);
+            collected.push({
+              id: cve.id,
+              osv_id: null,
+              aliases: [cve.id],
+              package: probe.pkg,
+              ecosystem: probe.ecosystem,
+              role: "plugin",
+              published: (cve.published || "").slice(0, 10),
+              severity: extractNvdSeverity(cve),
+              fixed_versions: [],
+              summary: desc.trim().slice(0, 180),
+              details: desc,
+              source: "nvd",
+            });
+          }
+          const totalResults = Number(data.totalResults) || 0;
+          const step = Number(data.resultsPerPage) || vulns.length || resultsPerPage;
+          startIndex += step;
+          if (vulns.length === 0 || startIndex >= totalResults) break;
+        } catch (err) {
+          warnings.push(`nvd(${probe.keyword}): ${err.message}`);
+          break;
         }
-        for (const entry of data.vulnerabilities || []) {
-          const cve = entry.cve;
-          if (!cve?.id || seenCve.has(cve.id)) continue;
-          const desc = (cve.descriptions || []).find((d) => d.lang === "en")?.value || "";
-          const matched = probe.matchRe
-            ? probe.matchRe.test(desc)
-            : desc.toLowerCase().includes(probe.keyword.toLowerCase());
-          if (!matched) continue;
-          seenCve.add(cve.id);
-          collected.push({
-            id: cve.id,
-            osv_id: null,
-            aliases: [cve.id],
-            package: probe.pkg,
-            ecosystem: probe.ecosystem,
-            role: "plugin",
-            published: (cve.published || "").slice(0, 10),
-            severity: extractNvdSeverity(cve),
-            fixed_versions: [],
-            summary: desc.trim().slice(0, 180),
-            details: desc,
-            source: "nvd",
-          });
-        }
-      } catch (err) {
-        warnings.push(`nvd(${probe.keyword}): ${err.message}`);
       }
     }
     byKey.set(nvdProbeKey(probe), collected);
