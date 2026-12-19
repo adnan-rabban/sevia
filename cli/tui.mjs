@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { SKILLS, TARGETS, detectTargets, resolvePointerFile } from "./targets.mjs";
+import { LEGACY_NAME_FOR_SKILL, SKILLS, TARGETS, detectTargets, isSeviaOwned, resolvePointerFile } from "./targets.mjs";
 import { createPalette, paintBottomAuraRow, truncateVisual, visualLength } from "./theme.mjs";
 import { renderWordmark, WORDMARK_WIDTH } from "./wordmark.mjs";
 import {
@@ -36,7 +36,7 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
       prevScreen: "skills",
       themeMode: initialTheme,
       isGlobal: Boolean(initialGlobal),
-      selectedSkills: new Set(["web-security"]),
+      selectedSkills: new Set(["sevia-web-security"]),
       skillCursor: 0,
       targetCursor: 0,
       detectedTargets: new Set(),
@@ -151,18 +151,25 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         body.push({ text: "", active: false });
 
         const pickedOpt = targetOptions[state.targetCursor];
-        const existingSkills = new Set();
+        const existingSevia = new Set();
+        const existingForeign = new Set();
         if (pickedOpt && pickedOpt.key !== "__custom__") {
           const checkKeys = pickedOpt.key === "all" ? Object.keys(TARGETS) : [pickedOpt.key];
           for (const tk of checkKeys) {
             if (!TARGETS[tk]) continue;
             const root = state.isGlobal ? TARGETS[tk].globalDir() : path.join(dir, TARGETS[tk].rel);
             for (const sk of state.selectedSkills) {
-              if (fs.existsSync(path.join(root, sk))) existingSkills.add(sk);
+              const skillPath = path.join(root, sk);
+              if (fs.existsSync(skillPath)) {
+                if (isSeviaOwned(skillPath)) existingSevia.add(sk);
+                else existingForeign.add(sk);
+              }
+              const legacy = LEGACY_NAME_FOR_SKILL[sk];
+              if (legacy && isSeviaOwned(path.join(root, legacy))) existingSevia.add(`${legacy} -> ${sk}`);
             }
           }
         }
-        const warnExtra = existingSkills.size > 0 ? 2 : 0;
+        const warnExtra = (existingSevia.size > 0 ? 2 : 0) + (existingForeign.size > 0 ? 2 : 0);
         const maxVisible = Math.max(3, Math.min(targetOptions.length, rows - (isMinimal ? 11 : 18) - warnExtra));
         let start = Math.max(0, state.targetCursor - Math.floor(maxVisible / 2));
         if (start + maxVisible > targetOptions.length) {
@@ -186,10 +193,17 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         if (end < targetOptions.length) {
           body.push({ text: `  ${palette.dim(`↓ ${targetOptions.length - end} more`)}`, active: false });
         }
-        if (existingSkills.size > 0) {
+        if (existingSevia.size > 0) {
           body.push({ text: "", active: false });
           body.push({
-            text: `${sym.warn} ${palette.amber(`Existing install (${[...existingSkills].join(", ")}) will be cleanly replaced.`)}`,
+            text: `${sym.warn} ${palette.amber(`Existing sevia install (${[...existingSevia].join(", ")}) will be cleanly replaced.`)}`,
+            active: false,
+          });
+        }
+        if (existingForeign.size > 0) {
+          body.push({ text: "", active: false });
+          body.push({
+            text: `${sym.warn} ${palette.amber(`Non-sevia folder (${[...existingForeign].join(", ")}) will be skipped; use CLI --update --force to overwrite.`)}`,
             active: false,
           });
         }

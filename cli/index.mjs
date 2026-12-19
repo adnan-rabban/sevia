@@ -4,7 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { TARGETS, resolvePointerFile, resolveSkills, resolveTargets } from "./targets.mjs";
+import {
+  LEGACY_NAME_FOR_SKILL,
+  LEGACY_SKILL_ALIASES,
+  OWNERSHIP_MARKER,
+  TARGETS,
+  isSeviaOwned,
+  resolvePointerFile,
+  resolveSkills,
+  resolveTargets,
+} from "./targets.mjs";
 import { createPalette, detectTheme } from "./theme.mjs";
 import { getSymbols, renderError, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
 import { classifyCargoToml, runDoctor } from "./doctor.mjs";
@@ -14,12 +23,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = path.resolve(__dirname, "..");
 const SKILLS_ROOT = path.join(PKG_ROOT, "skills");
 const GUARD_SCRIPTS = {
-  web: path.join(SKILLS_ROOT, "web-security", "scripts", "audit-guard.cjs"),
-  mobile: path.join(SKILLS_ROOT, "mobile-security", "scripts", "mobile-guard.cjs"),
-  desktop: path.join(SKILLS_ROOT, "desktop-security", "scripts", "desktop-guard.cjs"),
+  web: path.join(SKILLS_ROOT, "sevia-web-security", "scripts", "audit-guard.cjs"),
+  mobile: path.join(SKILLS_ROOT, "sevia-mobile-security", "scripts", "mobile-guard.cjs"),
+  desktop: path.join(SKILLS_ROOT, "sevia-desktop-security", "scripts", "desktop-guard.cjs"),
+  cloud: path.join(SKILLS_ROOT, "sevia-cloud-security", "scripts", "cloud-guard.cjs"),
+  data: path.join(SKILLS_ROOT, "sevia-data-security", "scripts", "data-guard.cjs"),
 };
-const GUARD_ORDER = ["web", "mobile", "desktop"];
-const VALID_PLATFORMS = new Set(["auto", "web", "mobile", "desktop", "all"]);
+const GUARD_ORDER = ["web", "mobile", "desktop", "cloud", "data"];
+const VALID_PLATFORMS = new Set(["auto", "web", "mobile", "desktop", "cloud", "data", "all"]);
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, "package.json"), "utf8"));
 
 const GUARD_SUBCOMMANDS = new Set(["inventory", "validate", "self-test"]);
@@ -41,6 +52,8 @@ const DETECT_IGNORE_DIRS = new Set([
   "venv",
 ]);
 const DETECT_BUILD_OUTPUT_DIRS = new Set(["dist", "build", "out", "target"]);
+const DETECT_BACKEND_SOURCE_EXTS = new Set([".py", ".php", ".twig", ".go"]);
+const DETECT_TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const DETECT_MANIFEST_NAMES = new Set([
   "package.json",
   "Cargo.toml",
@@ -60,10 +73,33 @@ const DETECT_MANIFEST_NAMES = new Set([
   "build.sbt",
   "wails.json",
   "tauri.conf.json",
+  "Chart.yaml",
+  "Pulumi.yaml",
+  "Pulumi.yml",
+  "cdk.json",
+  "terragrunt.hcl",
+  "kustomization.yaml",
+  "kustomization.yml",
+  "serverless.yml",
+  "serverless.yaml",
+  "samconfig.toml",
+  "schema.prisma",
+  "alembic.ini",
+  "flyway.conf",
+  "liquibase.properties",
+  "pg_hba.conf",
+  "postgresql.conf",
+  "redis.conf",
+  "valkey.conf",
+  "mongod.conf",
+  "my.cnf",
+  "mariadb.cnf",
+  "dbt_project.yml",
+  "dbt_project.yaml",
 ]);
 function isDetectManifestEntry(entry) {
   if (DETECT_MANIFEST_NAMES.has(entry.name)) return true;
-  if (entry.isFile() && /\.(?:csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isFile() && /\.(?:tf|bicep|csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
   if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
   return false;
 }
@@ -71,11 +107,102 @@ const INSTALLED_SKILLS_DIR_RE = /(?:^|\/)\.[^/]+\/skills(?:\/|$)/i;
 const IOS_PATH_RE = /(?:^|\/)(?:ios|src-tauri\/gen\/apple)\//i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
 const WIN_MANIFEST_CONTENT_RE = /(?:requestedExecutionLevel|schemas-microsoft-com:asm|<assembly\b)/i;
-const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>/i;
+const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>|<PackageReference\b[^>]*Include\s*=\s*["']Avalonia(?:\.[^"']*)?["']/i;
+const QT_CMAKE_RE = /find_package\s*\(\s*Qt[56]\b|\bQt[56]::(?:Widgets|Quick|WebEngineWidgets|Qml)\b/i;
+const QT_PRO_RE = /^\s*QT\s*\+=/m;
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
 const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.json5?$/i;
+const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
+const CLOUD_K8S_CONTENT_RE =
+  /\bapiVersion\s*:[\s\S]{0,600}^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Ingress|HTTPRoute|Gateway|NetworkPolicy|ServiceAccount|Application|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
+const CFN_CONTENT_RE = /^\s*AWSTemplateFormatVersion\s*:/m;
 const GUARD_MAX_BUFFER = 16 * 1024 * 1024;
+const MAX_DETECT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_FINDINGS_FILE_BYTES = 10 * 1024 * 1024;
+
+function sanitizeDisplayPath(raw) {
+  return String(raw ?? "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
+function assertNotSymlink(targetPath) {
+  try {
+    const st = fs.lstatSync(targetPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink: ${sanitizeDisplayPath(targetPath)}`);
+    }
+  } catch (err) {
+    if (err && err.code === "ENOENT") return;
+    throw err;
+  }
+}
+
+function isPathWithin(basePath, candidatePath) {
+  const normBase = process.platform === "win32" || process.platform === "darwin" ? basePath.toLowerCase() : basePath;
+  const normCand = process.platform === "win32" || process.platform === "darwin" ? candidatePath.toLowerCase() : candidatePath;
+  const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
+  return normCand === normBase || normCand.startsWith(prefix);
+}
+
+function assertNoSymlinkEscape(baseDir, targetPath) {
+  const absBase = path.resolve(baseDir);
+  const absTarget = path.resolve(targetPath);
+  if (!isPathWithin(absBase, absTarget)) {
+    throw new Error(`Path escapes target root: ${sanitizeDisplayPath(targetPath)}`);
+  }
+  assertNotSymlink(absBase);
+  // If absBase does not exist yet (e.g., new nested customDir), verify no existing ancestor along its chain is a symlink
+  let realBase = absBase;
+  if (fs.existsSync(absBase)) {
+    realBase = fs.realpathSync(absBase);
+  } else {
+    let probe = absBase;
+    const missingTail = [];
+    while (probe && !fs.existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      missingTail.unshift(path.basename(probe));
+      probe = parent;
+    }
+    if (probe && fs.existsSync(probe)) {
+      assertNotSymlink(probe);
+      realBase = path.join(fs.realpathSync(probe), ...missingTail);
+    }
+  }
+  const rel = path.relative(absBase, absTarget);
+  const segs = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let cur = realBase;
+  for (const seg of segs) {
+    cur = path.join(cur, seg);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === "ENOENT") break;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink: ${sanitizeDisplayPath(cur)}`);
+    }
+    const realCur = fs.realpathSync(cur);
+    if (!isPathWithin(realBase, realCur)) {
+      throw new Error(`Path escapes target root: ${sanitizeDisplayPath(cur)}`);
+    }
+  }
+}
+
+function readSmallRegularFile(filePath, maxBytes = MAX_DETECT_FILE_BYTES) {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile() || st.isSymbolicLink() || st.size > maxBytes) return null;
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
 
 function printHelp(themeMode) {
   const palette = createPalette(themeMode);
@@ -86,7 +213,8 @@ function printHelp(themeMode) {
       `${palette.fg(`npx ${PKG.name}`)} ${palette.muted("[options | subcommand]")}`,
       "",
       palette.boldFg("Installer Options"),
-      `${palette.accent("--skill <list>")}       web-security, mobile-security, desktop-security, or all`,
+      `${palette.accent("--skill <list>")}       sevia-web-security, sevia-mobile-security, sevia-desktop-security,`,
+      `                     sevia-cloud-security, sevia-data-security, or all`,
       `${palette.accent("--target <name>")}      agents | claude | cursor | gemini | devin |`,
       `                     kiro | qoder | windsurf | copilot | all`,
       `${palette.accent("--custom-dir <path>")}  Install into a custom skills root directory`,
@@ -96,15 +224,16 @@ function printHelp(themeMode) {
       `${palette.accent("--update")}             Cleanly replace existing installed skill files`,
       `${palette.accent("--uninstall")}          Remove selected skill(s) from target directory`,
       `${palette.accent("--force")}              Overwrite/remove skill folders not installed by sevia`,
+      `${palette.accent("--yes, -y")}            Confirm non-interactive --uninstall --force --custom-dir`,
       `${palette.accent("--doctor")}             Read-only stack & installed skills diagnostics`,
       `${palette.accent("--version, -v")}        Print version`,
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Audit Guard Subcommands"),
       `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --fail-on-red-flags, --include-tests)`,
-      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --require-root)`,
-      `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, and desktop guards`,
-      `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | all (default: auto)`,
+      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --allow-unverified-locations)`,
+      `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, desktop, cloud, and data guards`,
+      `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | cloud | data | all (default: auto)`,
     ],
     palette
   );
@@ -134,6 +263,7 @@ function parseArgs(argv) {
     update: false,
     uninstall: false,
     force: false,
+    yes: false,
     doctor: false,
     help: false,
     version: false,
@@ -155,6 +285,7 @@ function parseArgs(argv) {
     else if (arg === "--update") opts.update = true;
     else if (arg === "--uninstall") opts.uninstall = true;
     else if (arg === "--force") opts.force = true;
+    else if (arg === "--yes" || arg === "-y") opts.yes = true;
     else if (arg === "--skill" || arg === "--skills") opts.skill = takeValue(arg, ++i);
     else if (arg === "--target") opts.target = takeValue(arg, ++i);
     else if (arg === "--custom-dir") opts.customDir = takeValue(arg, ++i);
@@ -172,35 +303,44 @@ function parseArgs(argv) {
   return opts;
 }
 
-function copyDir(src, dest, cleanReplace = false) {
+function copyDir(src, dest, cleanReplace = false, guardBase = path.dirname(dest)) {
+  assertNoSymlinkEscape(guardBase, dest);
   const parent = path.dirname(dest);
   fs.mkdirSync(parent, { recursive: true });
+  assertNoSymlinkEscape(guardBase, dest);
   if (!cleanReplace || !fs.existsSync(dest)) {
     fs.cpSync(src, dest, { recursive: true, force: true });
     return;
   }
-  const stamp = `${process.pid}-${Date.now()}`;
-  const tmp = path.join(parent, `.${path.basename(dest)}.tmp-${stamp}`);
-  const backup = path.join(parent, `.${path.basename(dest)}.bak-${stamp}`);
-  let movedDestToBackup = false;
+  const tmp = fs.mkdtempSync(path.join(parent, `.${path.basename(dest)}.tmp-`));
+  const backup = fs.mkdtempSync(path.join(parent, `.${path.basename(dest)}.bak-`));
+  fs.rmSync(backup, { recursive: true, force: true });
+  let hasBackup = false;
   try {
     fs.cpSync(src, tmp, { recursive: true, force: true });
     try {
       fs.renameSync(dest, backup);
-      movedDestToBackup = true;
+      hasBackup = true;
     } catch (err) {
       if (err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EXDEV")) {
+        fs.cpSync(dest, backup, { recursive: true, force: true });
+        hasBackup = true;
         fs.rmSync(dest, { recursive: true, force: true });
       } else {
         throw err;
       }
     }
     const restoreBackup = () => {
-      if (movedDestToBackup && fs.existsSync(backup)) {
+      if (hasBackup && fs.existsSync(backup)) {
         try {
           if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
-          fs.renameSync(backup, dest);
-          movedDestToBackup = false;
+          try {
+            fs.renameSync(backup, dest);
+          } catch {
+            fs.cpSync(backup, dest, { recursive: true, force: true });
+            fs.rmSync(backup, { recursive: true, force: true });
+          }
+          hasBackup = false;
         } catch {
           // Preserve backup on disk if restore fails
         }
@@ -221,7 +361,11 @@ function copyDir(src, dest, cleanReplace = false) {
         throw err;
       }
     }
-    if (movedDestToBackup && fs.existsSync(backup)) {
+    if (!fs.existsSync(path.join(dest, "SKILL.md"))) {
+      restoreBackup();
+      throw new Error(`Installation verification failed for ${sanitizeDisplayPath(dest)}`);
+    }
+    if (hasBackup && fs.existsSync(backup)) {
       fs.rmSync(backup, { recursive: true, force: true });
     }
   } finally {
@@ -231,15 +375,34 @@ function copyDir(src, dest, cleanReplace = false) {
   }
 }
 
-const KNOWN_SKILL_ORDER = ["web-security", "mobile-security", "desktop-security"];
+const KNOWN_SKILL_ORDER = [
+  "sevia-web-security",
+  "sevia-mobile-security",
+  "sevia-desktop-security",
+  "sevia-cloud-security",
+  "sevia-data-security",
+];
 const POINTER_START = "<!-- sevia:start -->";
 const POINTER_END = "<!-- sevia:end -->";
 
 const SKILL_GUARD_SCRIPT = {
-  "web-security": "web-security/scripts/audit-guard.cjs",
-  "mobile-security": "mobile-security/scripts/mobile-guard.cjs",
-  "desktop-security": "desktop-security/scripts/desktop-guard.cjs",
+  "sevia-web-security": "sevia-web-security/scripts/audit-guard.cjs",
+  "sevia-mobile-security": "sevia-mobile-security/scripts/mobile-guard.cjs",
+  "sevia-desktop-security": "sevia-desktop-security/scripts/desktop-guard.cjs",
+  "sevia-cloud-security": "sevia-cloud-security/scripts/cloud-guard.cjs",
+  "sevia-data-security": "sevia-data-security/scripts/data-guard.cjs",
 };
+
+function extractSkillsFromPointerBlock(block) {
+  const found = [];
+  for (const s of KNOWN_SKILL_ORDER) {
+    if (block.includes(`\`${s}\``)) found.push(s);
+  }
+  for (const [legacy, mapped] of Object.entries(LEGACY_SKILL_ALIASES)) {
+    if (block.includes(`\`${legacy}\``)) found.push(mapped);
+  }
+  return [...new Set(found)];
+}
 
 function buildPointerBlock(skillKeys, relRoot = null) {
   const ordered = KNOWN_SKILL_ORDER.filter((s) => skillKeys.includes(s));
@@ -253,12 +416,14 @@ function buildPointerBlock(skillKeys, relRoot = null) {
     guardCmds.length > 0
       ? `\n2. Run ${guardCmds.join(" / ")} during read-only audits to map entry points and heuristic red flags deterministically.`
       : "";
-  return `${POINTER_START}\n## Security Skills (sevia)\n\nWhen designing, writing, editing, or auditing web, mobile, or desktop code:\n1. Apply the installed security skill(s): ${finalList.map((s) => `\`${s}\``).join(", ")}.${auditGuardLine}\n${POINTER_END}`;
+  return `${POINTER_START}\n## Security Skills (sevia)\n\nWhen designing, writing, editing, or auditing web, mobile, desktop, cloud/IaC, or database/privacy code:\n1. Apply the installed security skill(s): ${finalList.map((s) => `\`${s}\``).join(", ")}.${auditGuardLine}\n${POINTER_END}`;
 }
 
 function appendPointerIfMissing(dir, pointerFile, skillKeys, relRoot, palette) {
   const sym = getSymbols(palette);
   const fullPath = path.join(dir, pointerFile);
+  assertNoSymlinkEscape(dir, fullPath);
+  const safePointer = sanitizeDisplayPath(pointerFile);
   if (fs.existsSync(fullPath)) {
     const existing = fs.readFileSync(fullPath, "utf8");
     const managedRe = /<!-- sevia:start -->[\s\S]*?<!-- sevia:end -->/;
@@ -266,36 +431,38 @@ function appendPointerIfMissing(dir, pointerFile, skillKeys, relRoot, palette) {
     const match = managedRe.exec(existing) || legacyRe.exec(existing);
     if (match) {
       const currentBlock = match[0];
-      const existingSkills = KNOWN_SKILL_ORDER.filter((s) => currentBlock.includes(`\`${s}\``));
+      const existingSkills = extractSkillsFromPointerBlock(currentBlock);
       const merged = [...new Set([...existingSkills, ...skillKeys])];
       const updatedBlock = buildPointerBlock(merged, relRoot);
       if (currentBlock === updatedBlock) {
-        return `${sym.done}  ${pointerFile} ${palette.muted("already references selected sevia skills")}`;
+        return `${sym.done}  ${safePointer} ${palette.muted("already references selected sevia skills")}`;
       }
       const nextContent =
         existing.slice(0, match.index) + updatedBlock + existing.slice(match.index + currentBlock.length);
       fs.writeFileSync(fullPath, nextContent, "utf8");
-      return `${sym.ok}  Updated sevia pointer in ${palette.fg(pointerFile)}`;
+      return `${sym.ok}  Updated sevia pointer in ${palette.fg(safePointer)}`;
     }
     const sep = existing.endsWith("\n") ? "\n" : "\n\n";
     fs.appendFileSync(fullPath, `${sep}${buildPointerBlock(skillKeys, relRoot)}\n`, "utf8");
-    return `${sym.ok}  Appended pointer to ${palette.fg(pointerFile)}`;
+    return `${sym.ok}  Appended pointer to ${palette.fg(safePointer)}`;
   }
   fs.writeFileSync(fullPath, `# Agent Instructions\n\n${buildPointerBlock(skillKeys, relRoot)}\n`, "utf8");
-  return `${sym.ok}  Created ${palette.fg(pointerFile)} with skill pointer`;
+  return `${sym.ok}  Created ${palette.fg(safePointer)} with skill pointer`;
 }
 
 function cleanupPointerOnUninstall(dir, pointerFile, removedSkillKeys, relRoot, palette) {
   const sym = getSymbols(palette);
   const fullPath = path.join(dir, pointerFile);
   if (!fs.existsSync(fullPath)) return null;
+  assertNoSymlinkEscape(dir, fullPath);
+  const safePointer = sanitizeDisplayPath(pointerFile);
   const existing = fs.readFileSync(fullPath, "utf8");
   const managedRe = /<!-- sevia:start -->[\s\S]*?<!-- sevia:end -->/;
   const match = managedRe.exec(existing);
   if (!match) return null;
 
   const currentBlock = match[0];
-  const existingSkills = KNOWN_SKILL_ORDER.filter((s) => currentBlock.includes(`\`${s}\``));
+  const existingSkills = extractSkillsFromPointerBlock(currentBlock);
   const remaining = existingSkills.filter((s) => !removedSkillKeys.includes(s));
   if (remaining.length === existingSkills.length) return null;
 
@@ -304,70 +471,84 @@ function cleanupPointerOnUninstall(dir, pointerFile, removedSkillKeys, relRoot, 
     const nextContent =
       existing.slice(0, match.index) + updatedBlock + existing.slice(match.index + currentBlock.length);
     fs.writeFileSync(fullPath, nextContent, "utf8");
-    return `${sym.ok}  Updated sevia pointer in ${palette.fg(pointerFile)}`;
+    return `${sym.ok}  Updated sevia pointer in ${palette.fg(safePointer)}`;
   }
 
   const before = existing.slice(0, match.index).replace(/\r?\n+$/, "");
   const after = existing.slice(match.index + currentBlock.length).replace(/^\r?\n+/, "");
   const nextContent = before && after ? `${before}\n\n${after}` : before || after;
   fs.writeFileSync(fullPath, nextContent ? `${nextContent.trimEnd()}\n` : "", "utf8");
-  return `${sym.warn}  Removed sevia pointer block from ${palette.fg(pointerFile)}`;
-}
-
-const OWNERSHIP_MARKER = ".sevia.json";
-
-function isSeviaOwned(skillDir) {
-  try {
-    const marker = JSON.parse(fs.readFileSync(path.join(skillDir, OWNERSHIP_MARKER), "utf8"));
-    if (marker && marker.managed_by === "sevia") return true;
-  } catch {
-    // Fall through to legacy banner check for pre-marker installs
-  }
-  try {
-    return /Part of \*\*sevia\*\*/.test(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"));
-  } catch {
-    return false;
-  }
+  return `${sym.warn}  Removed sevia pointer block from ${palette.fg(safePointer)}`;
 }
 
 function writeOwnershipMarker(skillDir, skillKey) {
+  const markerPath = path.join(skillDir, OWNERSHIP_MARKER);
+  assertNoSymlinkEscape(skillDir, markerPath);
   const marker = { managed_by: "sevia", skill: skillKey, version: PKG.version };
-  fs.writeFileSync(path.join(skillDir, OWNERSHIP_MARKER), `${JSON.stringify(marker, null, 2)}\n`, "utf8");
+  fs.writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`, "utf8");
 }
 
-function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, force = false, appendPointer, palette }) {
+function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, force = false, yes = false, appendPointer, palette }) {
   const sym = getSymbols(palette);
+  if (uninstall && force && customDir && !yes && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    throw new Error(
+      "Refusing non-interactive --uninstall --force --custom-dir without explicit --yes confirmation."
+    );
+  }
   const destinations = customDir
-    ? [{ label: "custom", root: path.resolve(dir, expandHome(customDir)), relRoot: null, pointer: null }]
-    : resolveTargets(target).map((key) => ({
-        label: key,
-        root: isGlobal ? TARGETS[key].globalDir() : path.join(dir, TARGETS[key].rel),
-        relRoot: isGlobal ? null : TARGETS[key].rel,
-        pointer: isGlobal ? null : resolvePointerFile(dir, key),
-      }));
+    ? [{ label: "custom", root: path.resolve(dir, expandHome(customDir)), guardBase: path.resolve(dir, expandHome(customDir)), relRoot: null, pointer: null }]
+    : resolveTargets(target).map((key) => {
+        const root = isGlobal ? TARGETS[key].globalDir() : path.join(dir, TARGETS[key].rel);
+        const guardBase = isGlobal ? path.dirname(root) : dir;
+        return {
+          label: key,
+          root,
+          guardBase,
+          relRoot: isGlobal ? null : TARGETS[key].rel,
+          pointer: isGlobal ? null : resolvePointerFile(dir, key),
+        };
+      });
 
   const summaryLines = [];
   for (const destInfo of destinations) {
+    assertNotSymlink(destInfo.root);
+    assertNoSymlinkEscape(destInfo.guardBase, destInfo.root);
     for (const skillKey of skillKeys) {
       const src = path.join(SKILLS_ROOT, skillKey);
       const dest = path.join(destInfo.root, skillKey);
+      const safeDest = sanitizeDisplayPath(dest);
+      const legacyKey = LEGACY_NAME_FOR_SKILL[skillKey];
+      const legacyDir = legacyKey ? path.join(destInfo.root, legacyKey) : null;
+      const safeLegacy = legacyDir ? sanitizeDisplayPath(legacyDir) : null;
+      assertNoSymlinkEscape(destInfo.guardBase, dest);
+      if (legacyDir) assertNoSymlinkEscape(destInfo.guardBase, legacyDir);
       if (uninstall) {
+        let removedAny = false;
         if (fs.existsSync(dest)) {
-          if (!fs.existsSync(path.join(dest, "SKILL.md"))) {
-            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${dest})`)}`);
+          const skillMdPath = path.join(dest, "SKILL.md");
+          assertNoSymlinkEscape(destInfo.guardBase, skillMdPath);
+          if (!fs.existsSync(skillMdPath)) {
+            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${safeDest})`)}`);
           } else if (!force && !isSeviaOwned(dest)) {
-            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${dest} was not installed by sevia; pass --force to remove)`)}`);
+            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} was not installed by sevia; pass --force to remove)`)}`);
           } else {
             fs.rmSync(dest, { recursive: true, force: true });
-            summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${dest})`)}`);
+            summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
+            removedAny = true;
           }
-        } else {
-          summaryLines.push(`${sym.done}  Not found ${palette.muted(`${skillKey} (${dest})`)}`);
+        }
+        if (legacyDir && fs.existsSync(legacyDir) && fs.existsSync(path.join(legacyDir, "SKILL.md")) && isSeviaOwned(legacyDir)) {
+          fs.rmSync(legacyDir, { recursive: true, force: true });
+          summaryLines.push(`${sym.warn}  Removed legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy})`)}`);
+          removedAny = true;
+        }
+        if (!fs.existsSync(dest) && !removedAny) {
+          summaryLines.push(`${sym.done}  Not found ${palette.muted(`${skillKey} (${safeDest})`)}`);
         }
         continue;
       }
       if (!fs.existsSync(src)) {
-        throw new Error(`Skill source folder not found: ${src}`);
+        throw new Error(`Skill source folder not found: ${sanitizeDisplayPath(src)}`);
       }
       const existed = fs.existsSync(dest);
       if (existed && !update) {
@@ -375,13 +556,19 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
         continue;
       }
       if (existed && update && !force && !isSeviaOwned(dest)) {
-        summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${dest} was not installed by sevia; pass --force to overwrite)`)}`);
+        summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} was not installed by sevia; pass --force to overwrite)`)}`);
         continue;
       }
-      copyDir(src, dest, existed && update);
+      copyDir(src, dest, existed && update, destInfo.guardBase);
       writeOwnershipMarker(dest, skillKey);
       const verb = existed ? "Updated" : "Installed";
-      summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${dest}`)}`);
+      summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${safeDest}`)}`);
+      if (legacyDir && fs.existsSync(legacyDir) && isSeviaOwned(legacyDir)) {
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+        summaryLines.push(
+          `${sym.ok}  Migrated legacy ${palette.fg(legacyKey)} ${palette.muted(`-> ${skillKey} (removed ${safeLegacy})`)}`
+        );
+      }
     }
   }
 
@@ -406,9 +593,9 @@ function printGuardHelp() {
   console.error(
     [
       "Usage:",
-      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|all] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
-      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop] [--root <dir>] [--require-root]",
-      "  npx sevia self-test [--platform auto|web|mobile|desktop|all]",
+      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|cloud|data|all] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
+      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop|cloud|data] --root <dir> [--allow-unverified-locations]",
+      "  npx sevia self-test [--platform auto|web|mobile|desktop|cloud|data|all]",
     ].join("\n")
   );
 }
@@ -422,7 +609,7 @@ function parseGuardInvocation(rawArgs) {
     if (arg === "--platform") {
       const val = rawArgs[++i];
       if (!val || val.startsWith("-")) {
-        console.error("Missing value for --platform (expected auto|web|mobile|desktop|all).");
+        console.error("Missing value for --platform (expected auto|web|mobile|desktop|cloud|data|all).");
         process.exit(1);
       }
       platform = val.toLowerCase();
@@ -433,7 +620,7 @@ function parseGuardInvocation(rawArgs) {
     }
   }
   if (!VALID_PLATFORMS.has(platform)) {
-    console.error(`Invalid --platform "${platform}". Allowed: auto, web, mobile, desktop, all.`);
+    console.error(`Invalid --platform "${platform}". Allowed: auto, web, mobile, desktop, cloud, data, all.`);
     process.exit(1);
   }
   return { subcommand, platform, rest };
@@ -441,7 +628,7 @@ function parseGuardInvocation(rawArgs) {
 
 function detectTargetPlatforms(targetDir) {
   const root = path.resolve(targetDir || ".");
-  const found = { web: false, mobile: false, desktop: false };
+  const found = { web: false, mobile: false, desktop: false, cloud: false, data: false };
   let hasNonMacosXcodeProj = false;
   let hasMacosPlist = false;
   let hasIosPlist = false;
@@ -458,6 +645,7 @@ function detectTargetPlatforms(targetDir) {
     }
     const isProjectRoot = dir === root || entries.some((e) => isDetectManifestEntry(e));
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory() && DETECT_IGNORE_DIRS.has(entry.name)) continue;
       if (entry.isDirectory() && isProjectRoot && DETECT_BUILD_OUTPUT_DIRS.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
@@ -470,6 +658,8 @@ function detectTargetPlatforms(targetDir) {
         if (
           entry.name === "android" ||
           entry.name === "ios" ||
+          entry.name === "androidMain" ||
+          entry.name === "iosMain" ||
           (entry.name === "apple" && /(?:^|\/)gen\/apple$/i.test(rel))
         ) {
           found.mobile = true;
@@ -480,6 +670,7 @@ function detectTargetPlatforms(targetDir) {
         scan(full, depth + 1);
         continue;
       }
+      if (!entry.isFile()) continue;
       const name = entry.name;
       const inIos = IOS_PATH_RE.test(rel);
       const inMacos = inMacosDir;
@@ -488,9 +679,21 @@ function detectTargetPlatforms(targetDir) {
         name === "AndroidManifest.xml" ||
         name === "network_security_config.xml" ||
         name === "pubspec.yaml" ||
-        name === "eas.json"
+        name === "eas.json" ||
+        /^capacitor\.config\.(?:ts|js|mjs|cjs|json)$/i.test(name)
       ) {
         found.mobile = true;
+      }
+      if (/^build\.gradle(?:\.kts)?$/i.test(name)) {
+        const rawGradle = readSmallRegularFile(full);
+        if (
+          rawGradle &&
+          /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library/.test(
+            rawGradle
+          )
+        ) {
+          found.mobile = true;
+        }
       }
       if ((name === "PrivacyInfo.xcprivacy" || name === "Podfile") && !inMacos) {
         hasRootIosLock = true;
@@ -504,28 +707,20 @@ function detectTargetPlatforms(targetDir) {
           hasIosPlist = true;
           found.mobile = true;
         } else {
-          try {
-            const rawPlist = fs.readFileSync(full, "utf8");
-            if (MACOS_PLIST_CONTENT_RE.test(rawPlist) && !IOS_PLIST_CONTENT_RE.test(rawPlist)) {
-              hasMacosPlist = true;
-              found.desktop = true;
-            } else {
-              hasIosPlist = true;
-              found.mobile = true;
-            }
-          } catch {
+          const rawPlist = readSmallRegularFile(full);
+          if (rawPlist && MACOS_PLIST_CONTENT_RE.test(rawPlist) && !IOS_PLIST_CONTENT_RE.test(rawPlist)) {
+            hasMacosPlist = true;
+            found.desktop = true;
+          } else {
+            hasIosPlist = true;
             found.mobile = true;
           }
         }
       }
       if (/^app\.config\.(?:js|ts|mjs|cjs)$/i.test(name)) {
-        try {
-          const rawCfg = fs.readFileSync(full, "utf8");
-          if (/\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
-            found.mobile = true;
-          }
-        } catch {
-          // ignore unreadable app.config.*
+        const rawCfg = readSmallRegularFile(full);
+        if (rawCfg && /\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
+          found.mobile = true;
         }
       }
       if (name.endsWith(".entitlements") && !inIos) {
@@ -533,20 +728,20 @@ function detectTargetPlatforms(targetDir) {
         else hasNonIosEntitlements = true;
       }
       if (name.endsWith(".manifest")) {
-        try {
-          const rawManifest = fs.readFileSync(full, "utf8");
-          if (WIN_MANIFEST_CONTENT_RE.test(rawManifest)) found.desktop = true;
-        } catch {
-          // ignore unreadable manifest
-        }
+        const rawManifest = readSmallRegularFile(full);
+        if (rawManifest && WIN_MANIFEST_CONTENT_RE.test(rawManifest)) found.desktop = true;
       }
       if (name.endsWith(".csproj")) {
-        try {
-          const rawCsproj = fs.readFileSync(full, "utf8");
-          if (CSPROJ_DESKTOP_RE.test(rawCsproj)) found.desktop = true;
-        } catch {
-          // ignore unreadable csproj
-        }
+        const rawCsproj = readSmallRegularFile(full);
+        if (rawCsproj && CSPROJ_DESKTOP_RE.test(rawCsproj)) found.desktop = true;
+      }
+      if (name === "CMakeLists.txt") {
+        const rawCmake = readSmallRegularFile(full);
+        if (rawCmake && QT_CMAKE_RE.test(rawCmake)) found.desktop = true;
+      }
+      if (name.endsWith(".pro")) {
+        const rawPro = readSmallRegularFile(full);
+        if (rawPro && QT_PRO_RE.test(rawPro)) found.desktop = true;
       }
       if (
         TAURI_CONF_RE.test(name) ||
@@ -559,10 +754,63 @@ function detectTargetPlatforms(targetDir) {
         name.endsWith(".desktop") ||
         name.endsWith(".wixproj") ||
         name.endsWith(".nsi") ||
+        name.endsWith(".qml") ||
         /(?:^|\/)(?:windows|linux)\/CMakeLists\.txt$/i.test(rel) ||
         /(?:^|\/)flatpak\/.+\.(?:json|ya?ml)$|(?:^|\/)flatpak[^/]*\.(?:json|ya?ml)$/i.test(rel)
       ) {
         found.desktop = true;
+      }
+      if (
+        name.endsWith(".tf") ||
+        name.endsWith(".tfvars") ||
+        name.endsWith(".bicep") ||
+        name === "terragrunt.hcl" ||
+        name === ".terraform.lock.hcl" ||
+        name === "Chart.yaml" ||
+        name === "kustomization.yaml" ||
+        name === "kustomization.yml" ||
+        name === "helmfile.yaml" ||
+        name === "Pulumi.yaml" ||
+        name === "Pulumi.yml" ||
+        name === "cdk.json" ||
+        name === "serverless.yml" ||
+        name === "serverless.yaml" ||
+        name === "samconfig.toml" ||
+        name === ".gitlab-ci.yml" ||
+        name === ".gitlab-ci.yaml" ||
+        name.startsWith("Dockerfile") ||
+        name.endsWith(".Dockerfile") ||
+        name.endsWith(".dockerfile") ||
+        COMPOSE_FILE_RE.test(name) ||
+        /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)
+      ) {
+        found.cloud = true;
+      }
+      if ((name.endsWith(".yml") || name.endsWith(".yaml")) && !found.cloud) {
+        const rawYaml = readSmallRegularFile(full);
+        if (rawYaml && (CLOUD_K8S_CONTENT_RE.test(rawYaml) || CFN_CONTENT_RE.test(rawYaml))) {
+          found.cloud = true;
+        }
+      }
+      if (
+        /^pg_hba[^/]*\.conf$/i.test(name) ||
+        /^postgresql[^/]*\.conf$/i.test(name) ||
+        /^pgbouncer[^/]*\.ini$/i.test(name) ||
+        /^(?:my|mysql|mysqld|mariadb)[^/]*\.(?:cnf|ini)$/i.test(name) ||
+        /^(?:redis|valkey)[^/]*\.conf$/i.test(name) ||
+        /^mongod[^/]*\.(?:conf|ya?ml)$/i.test(name) ||
+        /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i.test(name) ||
+        /^drizzle\.config\.(?:ts|js|mjs|cjs)$/i.test(name) ||
+        name === "schema.prisma" ||
+        name === "alembic.ini" ||
+        name === "flyway.conf" ||
+        name === "liquibase.properties" ||
+        name === "dbt_project.yml" ||
+        name === "dbt_project.yaml" ||
+        name.endsWith(".acl") ||
+        (name.endsWith(".sql") && !DETECT_TEST_DIR_RE.test(rel))
+      ) {
+        found.data = true;
       }
       if (
         name.startsWith("next.config.") ||
@@ -573,21 +821,21 @@ function detectTargetPlatforms(targetDir) {
         name === "go.mod" ||
         name === "composer.json" ||
         name === "pom.xml" ||
-        name.startsWith("Dockerfile") ||
-        name.endsWith(".Dockerfile") ||
-        name.startsWith("docker-compose") ||
-        /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)
+        (DETECT_BACKEND_SOURCE_EXTS.has(path.extname(name).toLowerCase()) && !DETECT_TEST_DIR_RE.test(rel))
       ) {
         found.web = true;
       }
       if (name === "Cargo.toml" && !/(?:^|\/)src-tauri\//i.test(rel)) {
         try {
-          const info = classifyCargoToml(fs.readFileSync(full, "utf8"));
-          if (info.hasDesktopGui) found.desktop = true;
-          if (info.hasWebBackend) found.web = true;
-          if (info.hasMobileFfi) found.mobile = true;
-          if (!info.hasDesktopGui && !info.hasWebBackend && !info.hasMobileFfi && !info.isVirtualWorkspace) {
-            found.web = true;
+          const rawCargo = readSmallRegularFile(full);
+          if (rawCargo) {
+            const info = classifyCargoToml(rawCargo);
+            if (info.hasDesktopGui) found.desktop = true;
+            if (info.hasWebBackend) found.web = true;
+            if (info.hasMobileFfi) found.mobile = true;
+            if (!info.hasDesktopGui && !info.hasWebBackend && !info.hasMobileFfi && !info.isVirtualWorkspace) {
+              found.web = true;
+            }
           }
         } catch {
           found.web = true;
@@ -595,7 +843,8 @@ function detectTargetPlatforms(targetDir) {
       }
       if (name === "app.json") {
         try {
-          const parsed = JSON.parse(fs.readFileSync(full, "utf8"));
+          const rawApp = readSmallRegularFile(full);
+          const parsed = rawApp ? JSON.parse(rawApp) : null;
           if (parsed && (parsed.expo || parsed.displayName)) found.mobile = true;
         } catch {
           // ignore malformed app.json
@@ -603,46 +852,58 @@ function detectTargetPlatforms(targetDir) {
       }
       if (name === "package.json") {
         try {
-          const pkg = JSON.parse(fs.readFileSync(full, "utf8"));
-          const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-          const depKeys = Object.keys(deps);
-          const isRnOrExpo = Boolean(deps.expo || deps["react-native"]);
-          const isDesktopPkg = Boolean(
-            deps.electron ||
-              deps["@electron/fuses"] ||
-              deps["@electron-forge/cli"] ||
-              deps["electron-builder"] ||
-              deps["electron-updater"] ||
-              depKeys.some((k) => k.startsWith("@tauri-apps/"))
-          );
-          if (isRnOrExpo) found.mobile = true;
-          if (isDesktopPkg) found.desktop = true;
-          const isExplicitWeb = Boolean(
-            deps.next ||
-              deps.express ||
-              deps.fastify ||
-              deps.hono ||
-              deps.koa ||
-              deps["react-dom"] ||
-              (deps.react && !isRnOrExpo) ||
-              deps.vue ||
-              deps.svelte ||
-              deps.astro ||
-              deps["@angular/core"] ||
-              deps["solid-js"] ||
-              deps.preact ||
-              deps.nuxt ||
-              deps.stripe ||
-              depKeys.some((k) => k.startsWith("@supabase/"))
-          );
-          const isWorkspaceContainer =
-            Boolean(pkg.workspaces || fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) &&
-            !pkg.main &&
-            !pkg.exports &&
-            !pkg.bin &&
-            Object.keys(pkg.dependencies || {}).length === 0;
-          if (isExplicitWeb || (!isRnOrExpo && !isDesktopPkg && !isWorkspaceContainer)) {
-            found.web = true;
+          const rawPkg = readSmallRegularFile(full);
+          const pkg = rawPkg ? JSON.parse(rawPkg) : null;
+          if (pkg) {
+            const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+            const depKeys = Object.keys(deps);
+            const isRnOrExpo = Boolean(deps.expo || deps["react-native"]);
+            const isCapacitor = Boolean(
+              deps["@capacitor/core"] || deps["@capacitor/android"] || deps["@capacitor/ios"]
+            );
+            const isDesktopPkg = Boolean(
+              deps.electron ||
+                deps["@electron/fuses"] ||
+                deps["@electron-forge/cli"] ||
+                deps["electron-builder"] ||
+                deps["electron-updater"] ||
+                depKeys.some((k) => k.startsWith("@tauri-apps/"))
+            );
+            const isCloudPkg = Boolean(
+              deps["aws-cdk-lib"] ||
+                deps.cdktf ||
+                depKeys.some((k) => k.startsWith("@aws-cdk/") || k.startsWith("@pulumi/"))
+            );
+            if (isRnOrExpo || isCapacitor) found.mobile = true;
+            if (isDesktopPkg) found.desktop = true;
+            if (isCloudPkg) found.cloud = true;
+            const isExplicitWeb = Boolean(
+              deps.next ||
+                deps.express ||
+                deps.fastify ||
+                deps.hono ||
+                deps.koa ||
+                deps["react-dom"] ||
+                (deps.react && !isRnOrExpo) ||
+                deps.vue ||
+                deps.svelte ||
+                deps.astro ||
+                deps["@angular/core"] ||
+                deps["solid-js"] ||
+                deps.preact ||
+                deps.nuxt ||
+                deps.stripe ||
+                depKeys.some((k) => k.startsWith("@supabase/"))
+            );
+            const isWorkspaceContainer =
+              Boolean(pkg.workspaces || fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) &&
+              !pkg.main &&
+              !pkg.exports &&
+              !pkg.bin &&
+              Object.keys(pkg.dependencies || {}).length === 0;
+            if (isExplicitWeb || (!isRnOrExpo && !isCapacitor && !isDesktopPkg && !isCloudPkg && !isWorkspaceContainer)) {
+              found.web = true;
+            }
           }
         } catch {
           found.web = true;
@@ -687,16 +948,73 @@ function detectValidatePlatform(rest) {
   }
   if (!findingsPath) return "web";
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.resolve(findingsPath), "utf8"));
+    const rawFindings = readSmallRegularFile(path.resolve(findingsPath), MAX_FINDINGS_FILE_BYTES);
+    const parsed = rawFindings ? JSON.parse(rawFindings) : null;
     const items = Array.isArray(parsed?.findings) ? parsed.findings : [];
     if (items.length === 0) return "web";
     const rules = items.map((f) => String(f?.rule || ""));
     if (rules.every((r) => r.startsWith("MOB-"))) return "mobile";
     if (rules.every((r) => r.startsWith("DSK-"))) return "desktop";
+    if (rules.every((r) => r.startsWith("CLD-"))) return "cloud";
+    if (rules.every((r) => r.startsWith("DAT-"))) return "data";
   } catch {
     // Let web guard surface standard JSON error message
   }
   return "web";
+}
+
+const CROSS_SKILL_PRECEDENCE = [
+  { winner: "cloud", winnerPrefix: "CLD-", loser: "web", loserRules: new Set(["SEC-31", "SEC-32"]) },
+  { winner: "data", winnerPrefix: "DAT-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-12", "SEC-18", "SEC-36"]) },
+  { winner: "desktop", winnerPrefix: "DSK-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-10", "SEC-12"]) },
+  { winner: "mobile", winnerPrefix: "MOB-", loser: "web", loserRules: new Set(["SEC-02", "SEC-08"]) },
+];
+
+function deduplicateCrossSkillRedFlags(results, activePlatforms) {
+  const normLoc = (rf) => `${String(rf?.file || "").replace(/\\/g, "/")}:${rf?.line ?? ""}`;
+  const byLoc = new Map();
+  for (const p of activePlatforms) {
+    const flags = Array.isArray(results[p]?.red_flags) ? results[p].red_flags : [];
+    for (const rf of flags) {
+      const key = normLoc(rf);
+      if (!byLoc.has(key)) byLoc.set(key, []);
+      byLoc.get(key).push({ platform: p, flag: rf });
+    }
+  }
+
+  let supersededTotal = 0;
+  const activeByPlatform = {};
+
+  for (const p of activePlatforms) {
+    const resObj = results[p];
+    const flags = Array.isArray(resObj?.red_flags) ? resObj.red_flags : [];
+    let platSuperseded = 0;
+    for (const rf of flags) {
+      const peers = byLoc.get(normLoc(rf)) || [];
+      let winnerMatch = null;
+      for (const spec of CROSS_SKILL_PRECEDENCE) {
+        if (spec.loser !== p || !spec.loserRules.has(rf.rule)) continue;
+        const found = peers.find(
+          (peer) => peer.platform === spec.winner && String(peer.flag?.rule || "").startsWith(spec.winnerPrefix)
+        );
+        if (found) {
+          winnerMatch = { platform: spec.winner, id: found.flag.id, rule: found.flag.rule };
+          break;
+        }
+      }
+      if (winnerMatch) {
+        rf.superseded_by = winnerMatch;
+        platSuperseded++;
+        supersededTotal++;
+      }
+    }
+    if (resObj && typeof resObj === "object") {
+      resObj.superseded_red_flags = platSuperseded;
+    }
+    activeByPlatform[p] = Math.max(0, Number(resObj?.total_red_flags || 0) - platSuperseded);
+  }
+
+  return { supersededTotal, activeByPlatform };
 }
 
 function runGuardSubcommand(rawArgs) {
@@ -737,7 +1055,7 @@ function runGuardSubcommand(rawArgs) {
 
   if (subcommand === "validate") {
     if (platform === "all") {
-      console.error('Invalid --platform "all" for validate. Allowed: auto, web, mobile, desktop.');
+      console.error('Invalid --platform "all" for validate. Allowed: auto, web, mobile, desktop, cloud, data.');
       process.exit(1);
     }
     const targetPlatform = platform === "auto" ? detectValidatePlatform(rest) : platform;
@@ -760,10 +1078,9 @@ function runGuardSubcommand(rawArgs) {
   const failOnRedFlags = rest.includes("--fail-on-red-flags");
   const childArgs = rest.filter((a) => a !== "--fail-on-red-flags");
   const results = {};
-  const redFlagsByPlatform = {};
   let totalFiles = 0;
   let totalEntries = 0;
-  let totalRedFlags = 0;
+  let rawTotalRedFlags = 0;
 
   for (const p of activePlatforms) {
     const res = spawnSync(process.execPath, [GUARD_SCRIPTS[p], "inventory", ...childArgs], {
@@ -781,11 +1098,13 @@ function runGuardSubcommand(rawArgs) {
     }
     const parsed = JSON.parse(res.stdout);
     results[p] = parsed;
-    redFlagsByPlatform[p] = Number(parsed.total_red_flags || 0);
     totalFiles = Math.max(totalFiles, Number(parsed.total_files_scanned || 0));
     totalEntries += Number(parsed.total_entry_points || 0);
-    totalRedFlags += Number(parsed.total_red_flags || 0);
+    rawTotalRedFlags += Number(parsed.total_red_flags || 0);
   }
+
+  const { supersededTotal, activeByPlatform } = deduplicateCrossSkillRedFlags(results, activePlatforms);
+  const totalRedFlags = Math.max(0, rawTotalRedFlags - supersededTotal);
 
   console.log(
     JSON.stringify(
@@ -795,7 +1114,19 @@ function runGuardSubcommand(rawArgs) {
         total_files_scanned: totalFiles,
         total_entry_points: totalEntries,
         total_red_flags: totalRedFlags,
-        red_flags_by_platform: redFlagsByPlatform,
+        raw_total_red_flags: rawTotalRedFlags,
+        superseded_red_flags: supersededTotal,
+        red_flags_by_platform: activeByPlatform,
+        deduplication: {
+          enabled: true,
+          precedence: [
+            "CLD-* > SEC-31/32 (Docker/K8s/CI)",
+            "DAT-* > SEC-01/08/12/18/36 (SQL/DB configs)",
+            "DSK-* > SEC-01/08/10/12 (Desktop native/MCP)",
+            "MOB-* > SEC-02/08 (Mobile configs)",
+          ],
+          superseded_count: supersededTotal,
+        },
         results,
       },
       null,
@@ -865,7 +1196,13 @@ async function main() {
 
   try {
     const palette = createPalette(themeMode);
-    const skillKeys = resolveSkills(opts.skill);
+    const skillKeys = resolveSkills(opts.skill, {
+      onDeprecated: (oldName, mappedName) => {
+        console.error(
+          `Warning: skill name "${oldName}" is deprecated; mapped to "${mappedName}". Update scripts to use "${mappedName}".`
+        );
+      },
+    });
     renderInlineHeader(PKG.name, PKG.version, palette);
     const summaryLines = executeAction({
       dir: opts.dir,
@@ -876,6 +1213,7 @@ async function main() {
       update: opts.update,
       uninstall: opts.uninstall,
       force: opts.force,
+      yes: opts.yes,
       appendPointer: false,
       palette,
     });

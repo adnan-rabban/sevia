@@ -3,10 +3,57 @@ import os from "node:os";
 import path from "node:path";
 
 export const SKILLS = {
-  "web-security": "44-rule backend & web filter + audit-guard + baselines",
-  "mobile-security": "16-rule iOS, Android, React Native, Expo & Flutter",
-  "desktop-security": "16-rule Electron, Tauri & OS-level desktop hardening",
+  "sevia-web-security": "44-rule backend & web filter + audit-guard + baselines",
+  "sevia-mobile-security": "16-rule iOS, Android, React Native, Expo & Flutter",
+  "sevia-desktop-security": "16-rule Electron, Tauri & OS-level desktop hardening",
+  "sevia-cloud-security": "16-rule AWS/GCP/Azure, Kubernetes, Docker, Terraform & CI/CD",
+  "sevia-data-security": "16-rule Postgres, MySQL, Redis, MongoDB & Privacy-by-Code",
 };
+
+export const LEGACY_SKILL_ALIASES = {
+  "web-security": "sevia-web-security",
+  "mobile-security": "sevia-mobile-security",
+  "desktop-security": "sevia-desktop-security",
+};
+
+export const LEGACY_NAME_FOR_SKILL = {
+  "sevia-web-security": "web-security",
+  "sevia-mobile-security": "mobile-security",
+  "sevia-desktop-security": "desktop-security",
+};
+
+export const OWNERSHIP_MARKER = ".sevia.json";
+const MAX_OWNERSHIP_FILE_BYTES = 256 * 1024;
+
+function readRegularUtf8(filePath, maxBytes = MAX_OWNERSHIP_FILE_BYTES) {
+  const st = fs.lstatSync(filePath);
+  if (!st.isFile() || st.isSymbolicLink() || st.size > maxBytes) return null;
+  return fs.readFileSync(filePath, "utf8");
+}
+
+export function isSeviaOwned(skillDir) {
+  try {
+    const dirStat = fs.lstatSync(skillDir);
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
+  try {
+    const rawMarker = readRegularUtf8(path.join(skillDir, OWNERSHIP_MARKER));
+    const marker = rawMarker ? JSON.parse(rawMarker) : null;
+    if (marker && marker.managed_by === "sevia") return true;
+  } catch {
+    // Fall through to legacy banner check for pre-marker installs
+  }
+  try {
+    const rawSkill = readRegularUtf8(path.join(skillDir, "SKILL.md"));
+    if (!rawSkill) return false;
+    const header = rawSkill.split(/\r?\n/, 10).join("\n");
+    return /^>\s*Part of \*\*sevia\*\*/m.test(header);
+  } catch {
+    return false;
+  }
+}
 
 function getDevinGlobalDir() {
   if (process.platform === "win32" && process.env.APPDATA) {
@@ -81,7 +128,7 @@ export const TARGETS = {
   },
 };
 
-export function resolveSkills(raw) {
+export function resolveSkills(raw, { onDeprecated } = {}) {
   if (raw === "all") return Object.keys(SKILLS);
   const items = raw
     .split(",")
@@ -90,12 +137,21 @@ export function resolveSkills(raw) {
   if (items.length === 0) {
     throw new Error(`No skills specified. Allowed: ${Object.keys(SKILLS).join(", ")}, all.`);
   }
+  const resolved = [];
   for (const name of items) {
-    if (!SKILLS[name]) {
-      throw new Error(`Unknown skill "${name}". Allowed: ${Object.keys(SKILLS).join(", ")}, all.`);
+    if (SKILLS[name]) {
+      resolved.push(name);
+      continue;
     }
+    if (LEGACY_SKILL_ALIASES[name]) {
+      const mapped = LEGACY_SKILL_ALIASES[name];
+      if (typeof onDeprecated === "function") onDeprecated(name, mapped);
+      resolved.push(mapped);
+      continue;
+    }
+    throw new Error(`Unknown skill "${name}". Allowed: ${Object.keys(SKILLS).join(", ")}, all.`);
   }
-  return [...new Set(items)];
+  return [...new Set(resolved)];
 }
 
 export function resolveTargets(targetName) {
