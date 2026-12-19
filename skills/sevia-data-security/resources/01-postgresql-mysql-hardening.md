@@ -1,0 +1,113 @@
+# PostgreSQL, MySQL / MariaDB & SQL Server Data-Plane Hardening
+
+> Core relational database resource for [`sevia-data-security/SKILL.md`](../SKILL.md) (`DAT-01`–`DAT-04`, `DAT-09`, `DAT-10`, `DAT-12`).
+
+**Activation Condition:** Load this module when authoring or auditing PostgreSQL (`pg_hba.conf`, `postgresql.conf`, `*.sql`), MySQL/MariaDB (`my.cnf`, `mariadb.cnf`, `*.sql`), or SQL Server schemas, stored procedures, roles, or server configurations.
+
+## Standards & Relational Threat Matrix (CIS / CWE / 2026 Advisories)
+
+| Surface | CIS / CWE Anchor | Key Failure Modes & 2026 Advisories | `DAT-*` |
+| :--- | :--- | :--- | :--- |
+| **Auth & Roles** | CIS PG 3 / MySQL 7 / `CWE-287` | `pg_hba.conf` `trust`/`md5`, `hostnossl`, `'user'@'%'` `ALL PRIVILEGES`, superuser app roles | `DAT-01`, `DAT-02` |
+| **Definer & `search_path`** | CIS PG 5 / `CWE-269` | `SECURITY DEFINER` without `SET search_path`, writable `public` schema (`CVE-2026-6472`) | `DAT-03` |
+| **RLS & Multi-Tenancy** | `CWE-284`, `CWE-639` | Missing `FORCE RLS`, `USING (true)` writes, `SECURITY DEFINER` views, session `SET` pool leak | `DAT-04` |
+| **OS / File Primitives** | CIS MySQL 4 / `CWE-78`, `CWE-22` | `local_infile=ON`, `secure_file_priv=""`, `COPY PROGRAM`, `xp_cmdshell`, `plpythonu` | `DAT-03`, `DAT-09` |
+| **Engine Patching & Audit** | CIS PG 3.1 / `CWE-778` | Unpatched PG (`CVE-2026-6460`, `CVE-2026-6471`, `CVE-2026-14680`), MySQL (`CVE-2026-101770`, `CVE-2026-151070`), missing `pgaudit` | `DAT-09`, `DAT-10` |
+
+## Patterns
+
+### Permissive `pg_hba.conf` Auth (`trust`/`md5`/`hostnossl`) & Superuser App Connections (`DAT-01`, `DAT-02`)
+
+- **Tell:** Configuring `pg_hba.conf` with `trust`, plaintext `password`, legacy `md5`, or `hostnossl` rules (especially across `0.0.0.0/0` or broad VPC CIDRs); granting MySQL `GRANT ALL PRIVILEGES ON *.* TO 'app'@'%'`; or connecting web applications as `postgres`, `root`, or `sa`.
+- **Why:** `trust` disables authentication entirely; `md5` uses unsalted/weak legacy hashes vulnerable to offline cracking and downgrade; `hostnossl` exposes credentials and rows on the wire; and superuser app roles turn any single SQL injection into instant `COPY ... TO PROGRAM` OS command execution or full cluster compromise (`CIS`, `CWE-287`, `CWE-250`).
+- **Fix:** Mandate `hostssl` with `scram-sha-256` (or `cert` mTLS / cloud IAM auth) restricted to exact application subnet CIDRs in `pg_hba.conf`, enforce `ssl = on` + `ssl_min_protocol_version = 'TLSv1.3'` in `postgresql.conf`, and provision separate least-privilege `app_dml` (SELECT/INSERT/UPDATE/DELETE only) and `app_migrator` (DDL only) roles (`DAT-01`, `DAT-02`):
+  ```conf
+  # Hardened pg_hba.conf — TLS-only SCRAM-SHA-256 restricted to app subnet
+  local   all             postgres                                peer
+  hostssl app_prod        app_dml         10.20.0.0/20            scram-sha-256
+  hostssl app_prod        app_migrator    10.20.4.0/24            scram-sha-256
+  host    all             all             0.0.0.0/0               reject
+  ```
+
+### PostgreSQL `SECURITY DEFINER` & `search_path` Object Hijacking (`DAT-03`)
+
+- **Tell:** Defining `CREATE FUNCTION ... SECURITY DEFINER` without an explicit `SET search_path = ...` clause, leaving `GRANT CREATE ON SCHEMA public TO PUBLIC` active, granting `EXECUTE` on privileged definer functions to `PUBLIC`, or enabling untrusted procedural languages (`plpython3u`, `plperlu`, `plsh`).
+- **Why:** A `SECURITY DEFINER` function runs with its owner's privileges (often superuser or migration role). Without a pinned `search_path`, a low-privilege caller who can create functions/operators/types in a schema ahead of `pg_catalog` (or exploit schema-creation flaws like **`CVE-2026-6472`**) hijacks operator/function resolution inside the definer function for instant privilege escalation (`CIS`, `CWE-269`). Untrusted languages execute arbitrary OS code inside the database process.
+- **Fix:** Revoke `CREATE ON SCHEMA public` and `TEMP ON DATABASE` from `PUBLIC`, always pin `SET search_path = ''` (with explicit schema-qualified names) on every `SECURITY DEFINER` function, enforce caller tenant authorization inside the function body (definer functions bypass RLS!), wrap DDL + `REVOKE ALL ON FUNCTION ... FROM PUBLIC` + `GRANT` in a single transaction, and ban untrusted languages (`DAT-03`):
+  ```sql
+  BEGIN;
+  REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+  REVOKE TEMP ON DATABASE current_db FROM PUBLIC;
+
+  CREATE OR REPLACE FUNCTION app.rotate_api_key(p_tenant_id uuid)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = ''
+  AS $$
+  BEGIN
+    IF p_tenant_id IS DISTINCT FROM pg_catalog.current_setting('app.current_tenant', false)::uuid THEN
+      RAISE EXCEPTION 'cross-tenant access denied' USING ERRCODE = '42501';
+    END IF;
+    UPDATE app.api_keys SET rotated_at = pg_catalog.now() WHERE tenant_id = p_tenant_id;
+  END;
+  $$;
+
+  REVOKE ALL ON FUNCTION app.rotate_api_key(uuid) FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION app.rotate_api_key(uuid) TO app_dml;
+  COMMIT;
+  ```
+
+### Missing `FORCE ROW LEVEL SECURITY`, Tautological Policies & `SECURITY DEFINER` Views (`DAT-04`)
+
+- **Tell:** Enabling RLS without `FORCE ROW LEVEL SECURITY` (allowing table-owner roles to silently bypass policies), issuing `ALTER TABLE ... DISABLE ROW LEVEL SECURITY`, writing `CREATE POLICY ... FOR ALL USING (true)` or `WITH CHECK (true)`, creating PostgreSQL `VIEW`s over RLS tables without `WITH (security_invoker = true)`, or calling session-level `set_config('app.current_tenant', $1, false)` / `SET app.current_tenant` on PgBouncer transaction-pooled connections.
+- **Why:** In PostgreSQL, standard `ENABLE ROW LEVEL SECURITY` is bypassed by table owners, and `VIEW`s execute with the view owner's privileges by default—silently disabling RLS for every caller. Session-level `SET` (`is_local = false`) persists on pooled connections after `COMMIT`, leaking Tenant A's context into Tenant B's next request (`CWE-284`, `CWE-639`).
+- **Fix:** Pair `ENABLE ROW LEVEL SECURITY` with `FORCE ROW LEVEL SECURITY`, bind policies to fail-closed `current_setting('app.current_tenant', false)::uuid`, define views with `WITH (security_invoker = true)`, and set tenant context exclusively inside explicit transactions via `SELECT set_config('app.current_tenant', $1, true)` (`DAT-04`):
+  ```sql
+  ALTER TABLE app.invoices ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE app.invoices FORCE ROW LEVEL SECURITY;
+
+  CREATE POLICY tenant_isolation ON app.invoices
+    FOR ALL TO app_dml
+    USING (tenant_id = pg_catalog.current_setting('app.current_tenant', false)::uuid)
+    WITH CHECK (tenant_id = pg_catalog.current_setting('app.current_tenant', false)::uuid);
+
+  CREATE VIEW app.invoice_totals WITH (security_invoker = true) AS
+    SELECT id, tenant_id, total_cents FROM app.invoices;
+  ```
+
+### Dangerous Engine File & OS Primitives (`local_infile`, `secure_file_priv`, `COPY PROGRAM`, `xp_cmdshell`) (`DAT-09`)
+
+- **Tell:** Enabling `local_infile = ON` (or `1`) or setting empty `secure_file_priv = ""` in MySQL/MariaDB `my.cnf`, granting PostgreSQL `pg_execute_server_program` / running `COPY ... TO/FROM PROGRAM`, or enabling SQL Server `sp_configure 'xp_cmdshell', 1` / `Ole Automation Procedures`.
+- **Why:** `local_infile = ON` lets a rogue MySQL server or MITM read arbitrary files from the application client host; empty `secure_file_priv` permits `SELECT ... INTO OUTFILE` webshell writes and `LOAD_FILE('/etc/passwd')` reads; `COPY PROGRAM` and `xp_cmdshell` give direct OS shell execution from SQL (`CIS`, `CWE-78`, `CWE-22`).
+- **Fix:** Set `local_infile = OFF` and `secure_file_priv = /var/lib/mysql-files` (or `NULL` to disable file export entirely) in `my.cnf`, disable client-side `allowLoadLocalInfile`, revoke `pg_execute_server_program` / `pg_read_server_files` / `pg_write_server_files` from non-admin Postgres roles, and keep `xp_cmdshell = 0` on SQL Server (`DAT-09`):
+  ```ini
+  # Hardened MySQL my.cnf security section
+  [mysqld]
+  local_infile = OFF
+  secure_file_priv = /var/lib/mysql-files
+  require_secure_transport = ON
+  tls_version = TLSv1.2,TLSv1.3
+  character_set_server = utf8mb4
+  ```
+
+### Unpatched Relational Engine CVEs & Multibyte Charset Escaping Flaws (`DAT-01`, `DAT-03`, `DAT-09`)
+
+- **Tell:** Running EOL or unpatched PostgreSQL, MySQL, MariaDB, or native DB connectors (`ext-mysqlnd`, `libpq`), or configuring legacy multibyte connection charsets (`gbk`, `gb18030`, `big5`) instead of `utf8mb4` / `UTF8`.
+- **Why:** Unpatched PostgreSQL versions suffered critical authenticated RCE via `ALTER ... SET DATA TYPE` type confusion (`CVE-2026-6460`), backup/replication superuser escalation (`CVE-2026-6471` "PostGREShell"), and `internal`-type function argument RCE (`CVE-2026-14680`). Unpatched MySQL Server/Connectors exposed authentication bypasses (`CVE-2026-101770`, `CVE-2026-101771`, `CVE-2026-101785`) and multibyte `gb18030` escaping SQLi (`CVE-2026-151070`) (`CIS`, `CWE-89`, `CWE-287`).
+- **Fix:** Patch PostgreSQL, MySQL/MariaDB, SQL Server, and DB client drivers on an active minor-release SLA, standardize on `UTF8` / `utf8mb4` with parameterized server-side prepared statements (never client-emulated escaping on legacy multibyte charsets), and audit live server versions during operational reviews (`DAT-01`, `DAT-03`, `DAT-09`).
+
+### Missing Relational Audit Logging (`pgaudit`) & Unbounded Connection Timeouts (`DAT-10`, `DAT-12`)
+
+- **Tell:** Leaving PostgreSQL `log_connections = off`, `log_disconnections = off`, `log_statement = 'none'`, omitting `pgaudit` on sensitive tables/DDL/role grants, logging full bind parameters (`log_parameter_max_length`) containing PII into unredacted logs, or leaving `statement_timeout = 0` and `idle_in_transaction_session_timeout = 0`.
+- **Why:** Without DDL/ROLE/auth audit records, rogue `GRANT SUPERUSER`, `DISABLE ROW LEVEL SECURITY`, or bulk table dumps leave no forensic trail (`CIS`, `CWE-778`). Unbounded query and idle-transaction timeouts let slow queries or abandoned transactions exhaust connection pools and block vacuuming (`CWE-400`).
+- **Fix:** Enable `pgaudit` (`pgaudit.log = 'ddl, role'`, `pgaudit.log_parameter = off` on PII tables), `log_connections = on`, `log_disconnections = on`, and ship logs to immutable WORM storage; enforce role-level `statement_timeout` (e.g., `15s`), `lock_timeout` (`5s`), and `idle_in_transaction_session_timeout` (`30s`) (`DAT-10`, `DAT-12`).
+
+## Relational Database Verification Checklist
+
+- [ ] `pg_hba.conf` uses `hostssl` + `scram-sha-256` (zero `trust`, `password`, `md5`, or `hostnossl`), `postgresql.conf` sets `ssl = on`, and runtime apps never connect as `postgres`/`root`/`sa` (`DAT-01`, `DAT-02`).
+- [ ] Every PostgreSQL `SECURITY DEFINER` function pins `SET search_path = pg_catalog, <schema>, pg_temp` and revokes `PUBLIC` execute; `CREATE ON SCHEMA public` is revoked from `PUBLIC` (`CVE-2026-6472`) and untrusted languages are disabled (`DAT-03`).
+- [ ] Multi-tenant tables enable both `ENABLE` and `FORCE ROW LEVEL SECURITY` with zero tautological `USING (true)` writes, views use `WITH (security_invoker = true)`, and pooled connections use transaction-local `set_config(..., true)` (`DAT-04`).
+- [ ] MySQL sets `local_infile = OFF`, non-empty `secure_file_priv`, `require_secure_transport = ON`, and `utf8mb4`; PostgreSQL blocks `COPY ... PROGRAM` and SQL Server keeps `xp_cmdshell = 0` (`DAT-09`).
+- [ ] Database engines and connectors are patched against 2026 RCE/auth CVEs (`CVE-2026-6460`, `CVE-2026-6471`, `CVE-2026-14680`, `CVE-2026-101770`, `CVE-2026-151070`) (`DAT-01`, `DAT-03`, `DAT-09`).
+- [ ] `pgaudit` / MySQL Audit logs DDL, role changes, and connections to WORM storage without logging bind-parameter PII, and role-level `statement_timeout`/`lock_timeout` are enforced (`DAT-10`, `DAT-12`).

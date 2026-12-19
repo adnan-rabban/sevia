@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-12-20",
+  "freshness_policy": {
+    "stale_after_days": 45,
+    "precedence": [
+      "live_lockfile_audit_command",
+      "baselines_json_minimum_floor"
+    ],
+    "floor_semantics": "Versions below a listed baseline indicate an unpatched line (report UNVERIFIED until confirmed in the live DB engine, Dockerfile/Compose image, Terraform engine_version, or lockfile). Versions at or above a baseline are NOT guaranteed CVE-free after last_updated, and newer unlisted major/minor branches are NOT out-of-policy.",
+    "when_stale": "If the current date exceeds last_updated by more than stale_after_days, warn the user that baselines.json may lag upstream advisories and rely on live vendor security bulletins and lockfile audits."
+  },
+  "ecosystems": {
+    "database_engines": {
+      "runtime_baselines": {
+        "postgresql_19": "19.0",
+        "postgresql_18": "18.7",
+        "postgresql_17": "17.12",
+        "postgresql_16": "16.16",
+        "postgresql_15": "15.20",
+        "mysql_8_4_lts": "8.4.13",
+        "mongodb_8_0": "8.0.41",
+        "mongodb_7_0": "7.0.51",
+        "valkey_9": "9.2.2",
+        "redis_8": "8.12.2"
+      },
+      "manual_review_metadata": {
+        "server_engines": {
+          "last_reviewed": "2026-12-20",
+          "scope": "PostgreSQL 15-19 (PG 14 EOL Nov 2026), MySQL 8.4 LTS (8.0 EOL Apr 2026), MongoDB 7.0/8.0, Valkey 9, and Redis 8 server engines"
+        }
+      }
+    },
+    "drivers_node": {
+      "packages": {
+        "pg": "8.23.1",
+        "mysql2": "3.27.0",
+        "mongodb": "7.10.1",
+        "ioredis": "6.2.0",
+        "prisma": "7.10.1",
+        "drizzle_orm": "0.45.4"
+      },
+      "audit_command": "npm audit --json"
+    },
+    "drivers_python_rust": {
+      "packages": {
+        "psycopg": "3.3.10",
+        "pymongo": "4.20.3",
+        "sqlx": "0.9.1"
+      },
+      "audit_command": "pip-audit --format json && cargo audit --json"
+    }
+  }
+}

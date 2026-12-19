@@ -1,0 +1,3 @@
+[mysqld]
+local_infile = OFF
+secure_file_priv = /var/lib/mysql-files

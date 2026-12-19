@@ -1,0 +1,2 @@
+# Vulnerable Elasticsearch cluster disabling xpack security
+xpack.security.enabled: false

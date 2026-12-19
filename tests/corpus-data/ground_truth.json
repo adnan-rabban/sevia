@@ -1,0 +1,443 @@
+{
+  "schema_version": 1,
+  "corpus_name": "sevia-data-security-5stack-v1",
+  "cases": [
+    {
+      "id": "DAT-PG-01",
+      "stack": "postgresql",
+      "file": "postgresql/pg_hba_trust_vuln.conf",
+      "line": 2,
+      "rule": "DAT-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_hba_trust_or_md5"
+    },
+    {
+      "id": "DAT-PG-02",
+      "stack": "postgresql",
+      "file": "postgresql/pg_hba_scram_safe.conf",
+      "line": 2,
+      "rule": "DAT-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-03",
+      "stack": "postgresql",
+      "file": "postgresql/postgresql_ssl_off_vuln.conf",
+      "line": 2,
+      "rule": "DAT-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_ssl_off"
+    },
+    {
+      "id": "DAT-PG-04",
+      "stack": "postgresql",
+      "file": "postgresql/postgresql_ssl_on_safe.conf",
+      "line": 2,
+      "rule": "DAT-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-05",
+      "stack": "postgresql",
+      "file": "postgresql/sec_definer_vuln.sql",
+      "line": 2,
+      "rule": "DAT-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_security_definer_missing_search_path"
+    },
+    {
+      "id": "DAT-PG-06",
+      "stack": "postgresql",
+      "file": "postgresql/sec_definer_safe.sql",
+      "line": 2,
+      "rule": "DAT-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-07",
+      "stack": "postgresql",
+      "file": "postgresql/rls_write_true_vuln.sql",
+      "line": 2,
+      "rule": "DAT-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_rls_tautological_write_policy"
+    },
+    {
+      "id": "DAT-PG-08",
+      "stack": "postgresql",
+      "file": "postgresql/rls_select_public_safe.sql",
+      "line": 2,
+      "rule": "DAT-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-09",
+      "stack": "postgresql",
+      "file": "postgresql/copy_program_vuln.sql",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_copy_program_exec"
+    },
+    {
+      "id": "DAT-PG-10",
+      "stack": "postgresql",
+      "file": "postgresql/copy_stdout_safe.sql",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MY-01",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/my_local_infile_vuln.cnf",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mysql_local_infile_on"
+    },
+    {
+      "id": "DAT-MY-02",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/my_local_infile_safe.cnf",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MY-03",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/grant_wildcard_vuln.sql",
+      "line": 2,
+      "rule": "DAT-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mysql_grant_all_wildcard_host"
+    },
+    {
+      "id": "DAT-MY-04",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/grant_scoped_safe.sql",
+      "line": 2,
+      "rule": "DAT-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MY-05",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/xp_cmdshell_vuln.sql",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mssql_xp_cmdshell_enabled"
+    },
+    {
+      "id": "DAT-MY-06",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/xp_cmdshell_safe.sql",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-RD-01",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/redis_protected_vuln.conf",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "redis_protected_mode_no"
+    },
+    {
+      "id": "DAT-RD-02",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/redis_protected_safe.conf",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-RD-03",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/valkey_bind_all_vuln.conf",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "redis_bind_all_interfaces"
+    },
+    {
+      "id": "DAT-RD-04",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/valkey_bind_loopback_safe.conf",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-RD-05",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/users_default_vuln.acl",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "redis_acl_default_nopass_all"
+    },
+    {
+      "id": "DAT-RD-06",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/users_scoped_safe.acl",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MG-01",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongod_auth_vuln.conf",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mongo_auth_disabled"
+    },
+    {
+      "id": "DAT-MG-02",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongod_auth_safe.conf",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MG-03",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongod_js_vuln.conf",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mongo_javascript_enabled"
+    },
+    {
+      "id": "DAT-MG-04",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongod_js_safe.conf",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MG-05",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/elasticsearch_sec_vuln.yml",
+      "line": 2,
+      "rule": "DAT-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "elasticsearch_security_disabled"
+    },
+    {
+      "id": "DAT-MG-06",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/opensearch_sec_safe.yml",
+      "line": 2,
+      "rule": "DAT-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-01",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/tenant_session_vuln.ts",
+      "line": 3,
+      "rule": "DAT-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_session_level_tenant_set"
+    },
+    {
+      "id": "DAT-MP-02",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/tenant_local_safe.ts",
+      "line": 3,
+      "rule": "DAT-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-03",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/pgbouncer_tls_vuln.ini",
+      "line": 3,
+      "rule": "DAT-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "db_connection_tls_disabled"
+    },
+    {
+      "id": "DAT-MP-04",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/pgbouncer_tls_safe.ini",
+      "line": 3,
+      "rule": "DAT-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-05",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/pgcrypto_key_vuln.sql",
+      "line": 2,
+      "rule": "DAT-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_pgcrypto_hardcoded_key"
+    },
+    {
+      "id": "DAT-MP-06",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/pgcrypto_param_safe.sql",
+      "line": 2,
+      "rule": "DAT-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-07",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/soft_delete_only_vuln.ts",
+      "line": 3,
+      "rule": "DAT-14",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Soft-delete-only erasure (deleted_at) without crypto-shredding or secondary store cascade requires Pass 2 semantic analysis."
+    },
+    {
+      "id": "DAT-MP-08",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/crypto_shred_erasure_safe.ts",
+      "line": 3,
+      "rule": "DAT-14",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-09",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/pgbouncer_require_vuln.ini",
+      "line": 2,
+      "rule": "DAT-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "db_tls_unverified_cert_or_require"
+    },
+    {
+      "id": "DAT-MP-10",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/pgbouncer_verify_full_safe.ini",
+      "line": 2,
+      "rule": "DAT-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-11",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/prisma_query_log_vuln.ts",
+      "line": 3,
+      "rule": "DAT-10",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "orm_prod_query_logging"
+    },
+    {
+      "id": "DAT-MP-12",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/prisma_error_log_safe.ts",
+      "line": 3,
+      "rule": "DAT-10",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-RD-07",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/celery_pickle_vuln.py",
+      "line": 2,
+      "rule": "DAT-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "celery_pickle_serializer"
+    },
+    {
+      "id": "DAT-RD-08",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/celery_json_safe.py",
+      "line": 2,
+      "rule": "DAT-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-11",
+      "stack": "postgresql",
+      "file": "postgresql/public_create_vuln.sql",
+      "line": 2,
+      "rule": "DAT-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_grant_public_schema_create"
+    },
+    {
+      "id": "DAT-PG-12",
+      "stack": "postgresql",
+      "file": "postgresql/public_revoke_safe.sql",
+      "line": 2,
+      "rule": "DAT-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MY-07",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/my_secure_file_priv_vuln.cnf",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mysql_secure_file_priv_empty"
+    },
+    {
+      "id": "DAT-MY-08",
+      "stack": "mysql-mssql",
+      "file": "mysql-mssql/my_secure_file_priv_safe.cnf",
+      "line": 2,
+      "rule": "DAT-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    }
+  ]
+}
