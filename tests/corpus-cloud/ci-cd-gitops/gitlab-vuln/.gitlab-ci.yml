@@ -1,0 +1,8 @@
+variables:
+  DOCKER_TLS_CERTDIR: ""
+build:
+  image: docker:28
+  services:
+    - docker:28-dind
+  script:
+    - docker build .

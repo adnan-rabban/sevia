@@ -1,0 +1,6 @@
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+build:
+  image: gcr.io/kaniko-project/executor:v1.24.0-debug
+  script:
+    - /kaniko/executor --context . --no-push

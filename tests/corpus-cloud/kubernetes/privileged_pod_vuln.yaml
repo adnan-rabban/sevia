@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-agent
+spec:
+  template:
+    spec:
+      containers:
+        - name: agent
+          image: ghcr.io/example/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          securityContext:
+            privileged: true

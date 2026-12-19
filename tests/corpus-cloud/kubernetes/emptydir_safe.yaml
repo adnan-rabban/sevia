@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: log-reader-safe
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/org/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+    - name: scratch
+      emptyDir: {}

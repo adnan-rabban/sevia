@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-12-20",
+  "freshness_policy": {
+    "stale_after_days": 45,
+    "precedence": [
+      "live_lockfile_audit_command",
+      "baselines_json_minimum_floor"
+    ],
+    "floor_semantics": "Versions below a listed baseline indicate an unpatched line (report UNVERIFIED until confirmed in the live cluster, CI image, or lockfile). Versions at or above a baseline are NOT guaranteed CVE-free after last_updated, and newer unlisted major/minor branches are NOT out-of-policy.",
+    "when_stale": "If the current date exceeds last_updated by more than stale_after_days, warn the user that baselines.json may lag upstream advisories and rely on live cluster/IaC scans (trivy, govulncheck, npm audit)."
+  },
+  "ecosystems": {
+    "iac_and_gitops": {
+      "packages": {
+        "opentofu": "1.13.12",
+        "helm_v4": "4.3.3",
+        "helm_v3": "3.22.2",
+        "argo_cd_v3": "3.6.7",
+        "aws_cdk_lib": "2.279.0",
+        "pulumi": "3.281.0"
+      },
+      "audit_command": "trivy config . && govulncheck ./..."
+    },
+    "container_runtimes": {
+      "packages": {
+        "runc": "1.6.1",
+        "containerd_v2": "2.4.3"
+      },
+      "audit_command": "trivy image <image@sha256:digest>"
+    }
+  }
+}

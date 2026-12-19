@@ -1,0 +1,577 @@
+{
+  "schema_version": 1,
+  "corpus_name": "sevia-cloud-security-5stack-v1",
+  "cases": [
+    {
+      "id": "CLD-TF-01",
+      "stack": "terraform",
+      "file": "terraform/imds_optional_vuln.tf",
+      "line": 5,
+      "rule": "CLD-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_imdsv1_optional"
+    },
+    {
+      "id": "CLD-TF-02",
+      "stack": "terraform",
+      "file": "terraform/imds_required_safe.tf",
+      "line": 6,
+      "rule": "CLD-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-03",
+      "stack": "terraform",
+      "file": "terraform/s3_public_vuln.tf",
+      "line": 3,
+      "rule": "CLD-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_s3_public_acl"
+    },
+    {
+      "id": "CLD-TF-04",
+      "stack": "terraform",
+      "file": "terraform/s3_private_safe.tf",
+      "line": 3,
+      "rule": "CLD-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-05",
+      "stack": "terraform",
+      "file": "terraform/sg_ssh_open_vuln.tf",
+      "line": 7,
+      "rule": "CLD-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_sg_open_admin_or_db_port"
+    },
+    {
+      "id": "CLD-TF-06",
+      "stack": "terraform",
+      "file": "terraform/sg_https_only_safe.tf",
+      "line": 7,
+      "rule": "CLD-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-07",
+      "stack": "terraform",
+      "file": "terraform/unpinned_module_vuln.tf",
+      "line": 2,
+      "rule": "CLD-11",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_unpinned_git_module_ref"
+    },
+    {
+      "id": "CLD-TF-08",
+      "stack": "terraform",
+      "file": "terraform/pinned_module_safe.tf",
+      "line": 3,
+      "rule": "CLD-11",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-09",
+      "stack": "terraform",
+      "file": "terraform/lambda_url_none_vuln.tf",
+      "line": 3,
+      "rule": "CLD-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_lambda_public_function_url"
+    },
+    {
+      "id": "CLD-TF-10",
+      "stack": "terraform",
+      "file": "terraform/lambda_url_iam_safe.tf",
+      "line": 3,
+      "rule": "CLD-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-11",
+      "stack": "terraform",
+      "file": "terraform/backend_unencrypted_vuln.tf",
+      "line": 6,
+      "rule": "CLD-10",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_backend_unencrypted_or_kms_no_rotation"
+    },
+    {
+      "id": "CLD-TF-12",
+      "stack": "terraform",
+      "file": "terraform/backend_encrypted_safe.tf",
+      "line": 6,
+      "rule": "CLD-10",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-IAM-01",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/wildcard_admin_vuln.tf",
+      "line": 4,
+      "rule": "CLD-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "cloud_iam_wildcard_admin"
+    },
+    {
+      "id": "CLD-IAM-02",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/deny_non_tls_safe.tf",
+      "line": 5,
+      "rule": "CLD-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-IAM-03",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/gcp_public_bucket_vuln.tf",
+      "line": 4,
+      "rule": "CLD-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_gcp_public_iam_member"
+    },
+    {
+      "id": "CLD-IAM-04",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/gcp_private_bucket_safe.tf",
+      "line": 5,
+      "rule": "CLD-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-IAM-05",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/rds_public_vuln.tf",
+      "line": 4,
+      "rule": "CLD-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_rds_publicly_accessible"
+    },
+    {
+      "id": "CLD-IAM-06",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/rds_private_safe.tf",
+      "line": 5,
+      "rule": "CLD-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-IAM-07",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/cross_account_confused_deputy_vuln.tf",
+      "line": 3,
+      "rule": "CLD-01",
+      "vulnerable": true,
+      "expected_tier": "out_of_scope_semantic",
+      "notes": "Cross-account sts:AssumeRole trust policy lacks sts:ExternalId or aws:SourceAccount condition (requires Pass 2 IAM reasoning)."
+    },
+    {
+      "id": "CLD-IAM-08",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/cross_account_external_id_safe.tf",
+      "line": 3,
+      "rule": "CLD-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-IAM-09",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/oidc_wildcard_sub_vuln.tf",
+      "line": 10,
+      "rule": "CLD-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_oidc_wildcard_sub"
+    },
+    {
+      "id": "CLD-IAM-10",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/oidc_scoped_sub_safe.tf",
+      "line": 10,
+      "rule": "CLD-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-01",
+      "stack": "kubernetes",
+      "file": "kubernetes/privileged_pod_vuln.yaml",
+      "line": 12,
+      "rule": "CLD-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "k8s_or_compose_privileged_true"
+    },
+    {
+      "id": "CLD-K8S-02",
+      "stack": "kubernetes",
+      "file": "kubernetes/restricted_pod_safe.yaml",
+      "line": 13,
+      "rule": "CLD-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-03",
+      "stack": "kubernetes",
+      "file": "kubernetes/rbac_wildcard_vuln.yaml",
+      "line": 8,
+      "rule": "CLD-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "k8s_rbac_wildcard_rule"
+    },
+    {
+      "id": "CLD-K8S-04",
+      "stack": "kubernetes",
+      "file": "kubernetes/rbac_scoped_safe.yaml",
+      "line": 10,
+      "rule": "CLD-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-05",
+      "stack": "kubernetes",
+      "file": "kubernetes/ingress_snippet_vuln.yaml",
+      "line": 6,
+      "rule": "CLD-08",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "k8s_ingress_nginx_snippet_annotation"
+    },
+    {
+      "id": "CLD-K8S-06",
+      "stack": "kubernetes",
+      "file": "kubernetes/gateway_httproute_safe.yaml",
+      "line": 2,
+      "rule": "CLD-08",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-07",
+      "stack": "kubernetes",
+      "file": "kubernetes/sa_token_automount_vuln.yaml",
+      "line": 6,
+      "rule": "CLD-07",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "k8s_or_container_workload",
+      "notes": "Static frontend pod mounts ServiceAccount token needlessly; verify in Pass 2 whether pod requires K8s API access."
+    },
+    {
+      "id": "CLD-K8S-08",
+      "stack": "kubernetes",
+      "file": "kubernetes/sa_token_disabled_safe.yaml",
+      "line": 6,
+      "rule": "CLD-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-09",
+      "stack": "kubernetes",
+      "file": "kubernetes/hostpath_etc_vuln.yaml",
+      "line": 12,
+      "rule": "CLD-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "k8s_sensitive_host_path"
+    },
+    {
+      "id": "CLD-K8S-10",
+      "stack": "kubernetes",
+      "file": "kubernetes/emptydir_safe.yaml",
+      "line": 11,
+      "rule": "CLD-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-11",
+      "stack": "kubernetes",
+      "file": "kubernetes/cluster_admin_binding_vuln.yaml",
+      "line": 8,
+      "rule": "CLD-07",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "k8s_cluster_admin_binding"
+    },
+    {
+      "id": "CLD-K8S-12",
+      "stack": "kubernetes",
+      "file": "kubernetes/role_binding_scoped_safe.yaml",
+      "line": 8,
+      "rule": "CLD-07",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-DCK-01",
+      "stack": "docker-compose",
+      "file": "docker-compose/docker-compose.sock.yml",
+      "line": 5,
+      "rule": "CLD-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "container_docker_sock_mount"
+    },
+    {
+      "id": "CLD-DCK-02",
+      "stack": "docker-compose",
+      "file": "docker-compose/docker-compose.hardened.yml",
+      "line": 4,
+      "rule": "CLD-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-DCK-03",
+      "stack": "docker-compose",
+      "file": "docker-compose/docker-compose.hostnet.yml",
+      "line": 4,
+      "rule": "CLD-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "compose_host_network_mode"
+    },
+    {
+      "id": "CLD-DCK-04",
+      "stack": "docker-compose",
+      "file": "docker-compose/docker-compose.bridge.yml",
+      "line": 4,
+      "rule": "CLD-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-DCK-05",
+      "stack": "docker-compose",
+      "file": "docker-compose/remote.dockerfile",
+      "line": 2,
+      "rule": "CLD-12",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "dockerfile_remote_add_or_curl_pipe"
+    },
+    {
+      "id": "CLD-DCK-06",
+      "stack": "docker-compose",
+      "file": "docker-compose/distroless.dockerfile",
+      "line": 2,
+      "rule": "CLD-12",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-DCK-07",
+      "stack": "docker-compose",
+      "file": "docker-compose/docker-compose.pubdb.yml",
+      "line": 5,
+      "rule": "CLD-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "compose_public_db_port"
+    },
+    {
+      "id": "CLD-DCK-08",
+      "stack": "docker-compose",
+      "file": "docker-compose/docker-compose.loopbackdb.yml",
+      "line": 5,
+      "rule": "CLD-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-CI-01",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/.github/workflows/pwn_request_vuln.yml",
+      "line": 3,
+      "rule": "CLD-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "gha_pull_request_target"
+    },
+    {
+      "id": "CLD-CI-02",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/.github/workflows/pr_safe.yml",
+      "line": 2,
+      "rule": "CLD-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-CI-03",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/.github/workflows/script_injection_vuln.yml",
+      "line": 9,
+      "rule": "CLD-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "gha_run_script_injection"
+    },
+    {
+      "id": "CLD-CI-04",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/.github/workflows/env_quoted_safe.yml",
+      "line": 10,
+      "rule": "CLD-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-CI-05",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/gitlab-vuln/.gitlab-ci.yml",
+      "line": 2,
+      "rule": "CLD-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "gitlab_dind_tls_disabled"
+    },
+    {
+      "id": "CLD-CI-06",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/gitlab-safe/.gitlab-ci.yml",
+      "line": 2,
+      "rule": "CLD-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-CI-07",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/argocd_wildcard_vuln.yaml",
+      "line": 8,
+      "rule": "CLD-15",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "argocd_wildcard_cluster_whitelist"
+    },
+    {
+      "id": "CLD-CI-08",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/argocd_scoped_safe.yaml",
+      "line": 8,
+      "rule": "CLD-15",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-IAM-11",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/azure_owner_role_vuln.tf",
+      "line": 3,
+      "rule": "CLD-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "azure_broad_iam_or_aks_local_accounts"
+    },
+    {
+      "id": "CLD-IAM-12",
+      "stack": "cloud-iam",
+      "file": "cloud-iam/azure_reader_role_safe.tf",
+      "line": 3,
+      "rule": "CLD-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-13",
+      "stack": "terraform",
+      "file": "terraform/state_leak/terraform.tfstate",
+      "line": 3,
+      "rule": "CLD-10",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_committed_tfstate"
+    },
+    {
+      "id": "CLD-TF-14",
+      "stack": "terraform",
+      "file": "terraform/state_remote_safe.tf",
+      "line": 6,
+      "rule": "CLD-10",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-TF-15",
+      "stack": "terraform",
+      "file": "terraform/kv_purge_disabled_vuln.tf",
+      "line": 7,
+      "rule": "CLD-13",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "tf_kms_rotation_or_kv_purge_disabled"
+    },
+    {
+      "id": "CLD-TF-16",
+      "stack": "terraform",
+      "file": "terraform/kv_purge_enabled_safe.tf",
+      "line": 7,
+      "rule": "CLD-13",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-K8S-13",
+      "stack": "kubernetes",
+      "file": "kubernetes/plain_secret_vuln.yaml",
+      "line": 6,
+      "rule": "CLD-13",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "k8s_committed_plain_secret"
+    },
+    {
+      "id": "CLD-K8S-14",
+      "stack": "kubernetes",
+      "file": "kubernetes/external_secret_safe.yaml",
+      "line": 2,
+      "rule": "CLD-13",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-CI-09",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/.github/workflows/unpinned_action_vuln.yml",
+      "line": 9,
+      "rule": "CLD-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "gha_unpinned_mutable_action_branch"
+    },
+    {
+      "id": "CLD-CI-10",
+      "stack": "ci-cd-gitops",
+      "file": "ci-cd-gitops/.github/workflows/pinned_action_safe.yml",
+      "line": 9,
+      "rule": "CLD-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    }
+  ]
+}

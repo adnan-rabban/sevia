@@ -1,0 +1,11 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: orders-tenant
+  namespace: argocd
+spec:
+  sourceRepos: ["https://github.com/example-org/orders-gitops.git"]
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: "apps"
+      kind: "Deployment"

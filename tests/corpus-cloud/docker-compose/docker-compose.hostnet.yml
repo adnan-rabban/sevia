@@ -1,0 +1,4 @@
+services:
+  worker:
+    image: ghcr.io/example/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    network_mode: host
