@@ -4,7 +4,7 @@ description: "Multi-language web and backend security filter and structured audi
 ---
 # sevia-web-security
 
-> Part of **sevia** (`v2.0.0`). Web & Backend Core (`SEC-01`–`SEC-34`) + Conditional Stack Pack (`SEC-35`–`SEC-37`) + Conditional Browser Web Pack (`WEB-01`–`WEB-07`, OWASP ASVS 5.0).
+> Part of **sevia** (`v2.0.1`). Web & Backend Core (`SEC-01`–`SEC-34`) + Conditional Stack Pack (`SEC-35`–`SEC-37`) + Conditional Browser Web Pack (`WEB-01`–`WEB-07`, OWASP ASVS 5.0).
 
 Preventive filter (`during`) and structured auditor (`after`) paired with `scripts/audit-guard.cjs` and `baselines.json`. Respond in the user's language, keeping rule IDs, status tokens (`EXPLOITABLE`, `UNVERIFIED`, `HARDENING`, `PASS`, `FAIL`), and code symbols in English. Prioritize live lockfile audits (`npm audit`, `pip-audit`, `govulncheck`, `composer audit`, `cargo audit`) over `baselines.json`; treat `baselines.json` strictly as a patched floor as of `last_updated` (never assume `>= baseline` is CVE-free, never flag unlisted newer majors, warn when stale per `freshness_policy`).
 

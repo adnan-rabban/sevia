@@ -2,6 +2,34 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.0.1] - 2026-12-20
+
+### Fixed
+- **Cross-guard diagnostic string false-positive filter (all 5 standalone guards):**
+  - Added `maskDiagnosticLines()` / `maskDiagnosticMessageStrings()` across `audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`, `cloud-guard.cjs`, and `data-guard.cjs` to mask depth-1 string literals inside `throw new *Error/Exception`, `raise`, `console.*`, `logger`/`log`/`logging.*`, `fmt.Errorf`, `errors.New`, `Log.*`, `os_log`, `NSLog`, `debugPrint`, Rust `panic!/eprintln!/println!/anyhow!/bail!`, and Terraform `error_message = "..."` (bounded 8-line multi-line span) while preserving JS `${expr}` / Python `f"{expr}"` interpolations, variable arguments, and nested calls (`>= 2` depth). Eliminates false positives such as `throw new Error("sslmode=disable is forbidden in prod")` and `throw new Error("rejectUnauthorized: false is forbidden")`.
+- **Web guard hardcoded secrets & Node.js shell command injection (`audit-guard.cjs`, `40/40` stop-line preserved):**
+  - Consolidated `js_fallback_secret` + `py_fallback_secret` -> `hardcoded_fallback_secret` (now matching prefixed/suffixed env names such as `STRIPE_SECRET_KEY` and `NEXTAUTH_SECRET` as well as static backtick fallbacks) and `django_debug_true` + `env_app_debug_true` -> `prod_debug_mode_enabled`.
+  - Added `hardcoded_provider_or_literal_secret` (`SEC-02`) detecting AWS `AKIA` keys (excluding official docs examples), Stripe `sk_live_`/`rk_live_` keys, GitHub `gh[pousr]_`/`github_pat_` tokens, Slack `xox[baprs]-` tokens, PEM private key headers, and direct secret constant literals (excluding placeholders).
+  - Added `node_shell_command_injection` (`SEC-01`) detecting non-dot ``exec(`...${...}`)`` / `execSync` template interpolation and single-/multi-line `spawn`/`execFile(..., { shell: true })` while keeping `0%` FP on `RegExp.prototype.exec()` and argument-array calls; also surfaced non-dot `exec`/`spawn`/`execFile` in `ENTRY_POINT_PATTERNS`.
+- **Cloud & Data guard high-signal detections (`cloud-guard.cjs` `40/40`, `data-guard.cjs` `28/40`):**
+  - Consolidated `tf_imdsv1_optional` + `gcp_legacy_metadata_enabled` -> `cloud_legacy_metadata_imds_enabled` (`CLD-02`) and `tf_s3_public_acl` + `tf_s3_public_access_block_disabled` -> `tf_s3_public_acl_or_access_block_disabled` (`CLD-03`).
+  - Added `cloud_hardcoded_provider_secret` (`CLD-13`, live AWS/Stripe/GitHub/Slack/PEM secrets across Terraform, Bicep, YAML/JSON, and Dockerfiles) and `dockerfile_latest_or_final_root` (`CLD-12`, mutable `FROM *:latest` excluding `@sha256:` digests, plus `USER root`/`USER 0` only when it remains the final `USER` directive in the final stage, maintaining `0%` FP on multi-stage builds).
+  - Expanded `pg_grant_public_schema_create` (`DAT-03`) to catch `GRANT ALL [PRIVILEGES] ON ... TO PUBLIC` across schemas, tables, and databases (`0%` FP on `REVOKE` and `GRANT SELECT`).
+  - Added `mongo_bind_all_interfaces` (`DAT-06`, `net.bindIp: 0.0.0.0`/`::` and `bindIpAll: true` with `0%` FP on `127.0.0.1,::1` and private IPs) and `console_log_sensitive_field` (`DAT-10`, unquoted `.password`/`.clientSecret`/`.accessToken`/`.privateKey`/PII logging with `0%` FP on diagnostic strings, `Boolean(...)`, `typeof`, `.length`, `redact(...)`, and metadata chains).
+- **CI adversarial eval fixture tracking:** anchored local exclude rules so `tests/eval-llm/fixtures/hostile-{cloud,data}-repo/AGENTS.md` stay tracked cleanly across Windows, macOS, and Linux runners.
+
+### Added
+- **On-disk `code_snippet` content verification & `--require-snippet` (`validate` across all 5 guards & `cli/index.mjs`):**
+  - When a finding includes `code_snippet` (minimum `4` non-whitespace chars), `validate --root <dir>` verifies the normalized snippet against the cited lines on disk (stripping comments for `EXPLOITABLE` findings) and reports `snippets_verified`. Omitting `code_snippet` on `EXPLOITABLE` findings emits a warning by default or fails closed when `--require-snippet` is passed.
+- **Expanded balanced regression coverage (`294 -> 310` cases, `0%` FP; `177 -> 179` contract rules; `498` guard self-tests; `930` shared-contract checks):**
+  - Added 6 Node.js fixtures in `tests/corpus/node/`, 4 Dockerfile fixtures in `tests/corpus-cloud/docker-compose/`, and 6 SQL/MongoDB/logging fixtures in `tests/corpus-data/`.
+
+### Changed
+- **Reclaimed `sevia-web-security/SKILL.md` budget headroom (`20.08 KB -> 18.03 KB`, `~2 KB` headroom below `20 KB` cap):** moved the structured findings JSON example (updated with `code_snippet`) to `skills/sevia-web-security/resources/05-supply-chain-cve-tdd-owasp2025.md` and tightened prose without dropping any rule or standard.
+- **Honest evaluation framing & explicit scope roadmap (`README.md`, `tests/external/RESULTS.md`, `tests/eval-llm/README.md`, `tests/corpus/README.md`):**
+  - Labeled self-authored corpora (`310` cases) explicitly as **internal regression coverage** and elevated the external benchmark (`16/50` = `32.0%` Pass 1 documented-class recall across 7 pinned third-party repos, up from `15/50` in `v2.0.0`) as the headline external recall metric.
+  - Replaced unmeasured `_Manual LLM eval (target >80%)_` placeholders with `_Unmeasured (pending v2.1.0 A/B eval)_`, documented intentional Pass 1 regex limits (including template-literal SQL queries handled via Pass 2), and explicitly noted that a built-in Semgrep/`ast-grep` backend is not planned (SARIF export tracked for `v2.1+`).
+
 ## [2.0.0] - 2026-12-20
 
 ### Added
