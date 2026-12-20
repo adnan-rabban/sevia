@@ -21,13 +21,18 @@ execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-bas
 execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-advisories.mjs")], {
   stdio: "inherit",
 });
+execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "verify-shared-contracts.mjs")], {
+  stdio: "inherit",
+});
 execFileSync(process.execPath, [path.join(ROOT, "scripts", "check-advisories.mjs"), "--check-watchlist"], {
   stdio: "pipe",
 });
 for (const relGuard of [
-  path.join("skills", "web-security", "scripts", "audit-guard.cjs"),
-  path.join("skills", "mobile-security", "scripts", "mobile-guard.cjs"),
-  path.join("skills", "desktop-security", "scripts", "desktop-guard.cjs"),
+  path.join("skills", "sevia-web-security", "scripts", "audit-guard.cjs"),
+  path.join("skills", "sevia-mobile-security", "scripts", "mobile-guard.cjs"),
+  path.join("skills", "sevia-desktop-security", "scripts", "desktop-guard.cjs"),
+  path.join("skills", "sevia-cloud-security", "scripts", "cloud-guard.cjs"),
+  path.join("skills", "sevia-data-security", "scripts", "data-guard.cjs"),
 ]) {
   execFileSync(process.execPath, ["--check", path.join(ROOT, relGuard)], { stdio: "inherit" });
 }
@@ -52,53 +57,97 @@ const assert = (cond, msg) => {
 };
 
 try {
-  run(["--skill", "web-security", "--target", "agents", "--dir", workDir]);
-  assert(fs.existsSync(path.join(workDir, ".agents", "skills", "web-security", "SKILL.md")), "web-security installed");
-  assert(fs.existsSync(path.join(workDir, ".agents", "skills", "web-security", "baselines.json")), "baselines.json installed");
-  assert(!fs.existsSync(path.join(workDir, ".agents", "skills", "mobile-security")), "unselected mobile-security absent");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", workDir]);
+  assert(fs.existsSync(path.join(workDir, ".agents", "skills", "sevia-web-security", "SKILL.md")), "sevia-web-security installed");
+  assert(fs.existsSync(path.join(workDir, ".agents", "skills", "sevia-web-security", "baselines.json")), "baselines.json installed");
+  assert(!fs.existsSync(path.join(workDir, ".agents", "skills", "sevia-mobile-security")), "unselected sevia-mobile-security absent");
 
-  const staleFile = path.join(workDir, ".agents", "skills", "web-security", "scripts", "legacy.js");
+  const staleFile = path.join(workDir, ".agents", "skills", "sevia-web-security", "scripts", "legacy.js");
   fs.writeFileSync(staleFile, "// stale\n", "utf8");
-  run(["--skill", "web-security", "--target", "agents", "--dir", workDir, "--update"]);
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", workDir, "--update"]);
   assert(!fs.existsSync(staleFile), "--update removes stale files");
 
-  const marker = JSON.parse(fs.readFileSync(path.join(workDir, ".agents", "skills", "web-security", ".sevia.json"), "utf8"));
-  assert(marker.managed_by === "sevia" && marker.skill === "web-security", "install writes .sevia.json ownership marker");
+  const marker = JSON.parse(fs.readFileSync(path.join(workDir, ".agents", "skills", "sevia-web-security", ".sevia.json"), "utf8"));
+  assert(marker.managed_by === "sevia" && marker.skill === "sevia-web-security", "install writes .sevia.json ownership marker");
 
   // Same-named skill from another vendor survives --update and --uninstall unless --force is passed.
-  const foreignDir = path.join(workDir, ".cursor", "skills", "web-security");
+  const foreignDir = path.join(workDir, ".cursor", "skills", "sevia-web-security");
   fs.mkdirSync(foreignDir, { recursive: true });
-  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: web-security\n---\nforeign vendor skill\n", "utf8");
-  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--update"]);
+  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: sevia-web-security\n---\nforeign vendor skill\n", "utf8");
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--update"]);
   assert(fs.readFileSync(path.join(foreignDir, "SKILL.md"), "utf8").includes("foreign vendor skill"), "--update leaves foreign skill untouched without --force");
-  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
   assert(fs.existsSync(path.join(foreignDir, "SKILL.md")), "--uninstall leaves foreign skill untouched without --force");
 
-  // Legacy installs (no .sevia.json) are still recognized via the sevia banner in SKILL.md.
-  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: web-security\n---\n> Part of **sevia** (`v1.0.0`).\n", "utf8");
-  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
-  assert(!fs.existsSync(foreignDir), "--uninstall removes legacy sevia install without marker");
+  // Pre-marker sevia install is still recognized via the sevia banner in SKILL.md.
+  fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: sevia-web-security\n---\n> Part of **sevia** (`v1.0.0`).\n", "utf8");
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
+  assert(!fs.existsSync(foreignDir), "--uninstall removes banner-only sevia install without marker");
 
   fs.mkdirSync(foreignDir, { recursive: true });
   fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "foreign vendor skill\n", "utf8");
-  run(["--skill", "web-security", "--target", "cursor", "--dir", workDir, "--uninstall", "--force"]);
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall", "--force"]);
   assert(!fs.existsSync(foreignDir), "--uninstall --force removes foreign skill");
 
-  run(["--skill", "all", "--target", "claude", "--dir", workDir]);
-  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "mobile-security", "SKILL.md")), "claude mobile-security installed");
-  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "mobile-security", "scripts", "mobile-guard.cjs")), "claude mobile-guard.cjs installed");
-  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "desktop-security", "SKILL.md")), "claude desktop-security installed");
-  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "desktop-security", "scripts", "desktop-guard.cjs")), "claude desktop-guard.cjs installed");
+  // Legacy alias mapping (stderr deprecation warning) + .sevia.json-safe automatic migration & foreign legacy protection.
+  const migDir = path.join(tmp, "legacy-migration");
+  const legacySeviaWeb = path.join(migDir, ".agents", "skills", "web-security");
+  const legacyForeignMob = path.join(migDir, ".agents", "skills", "mobile-security");
+  fs.mkdirSync(legacySeviaWeb, { recursive: true });
+  fs.mkdirSync(legacyForeignMob, { recursive: true });
+  fs.writeFileSync(path.join(legacySeviaWeb, "SKILL.md"), "---\nname: web-security\n---\n> Part of **sevia** (`v1.4.1`).\n", "utf8");
+  fs.writeFileSync(path.join(legacySeviaWeb, ".sevia.json"), JSON.stringify({ managed_by: "sevia", skill: "web-security", version: "1.4.1" }), "utf8");
+  fs.writeFileSync(path.join(legacyForeignMob, "SKILL.md"), "---\nname: mobile-security\n---\nforeign third-party mobile skill\n", "utf8");
 
-  run(["--skill", "desktop-security", "--custom-dir", "./.hermes/skills", "--dir", workDir]);
-  assert(fs.existsSync(path.join(workDir, ".hermes", "skills", "desktop-security", "SKILL.md")), "relative custom-dir installed");
+  const docLegacy = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", migDir], {
+    encoding: "utf8",
+  });
+  assert(
+    docLegacy.status === 0 &&
+      docLegacy.stdout.includes("Legacy installs") &&
+      docLegacy.stdout.includes("web-security") &&
+      !docLegacy.stdout.includes("mobile-security"),
+    "--doctor flags sevia-owned legacy installs without flagging foreign same-named folders"
+  );
+
+  const aliasInstall = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "web-security,mobile-security", "--target", "agents", "--dir", migDir, "--update"],
+    { encoding: "utf8" }
+  );
+  assert(aliasInstall.status === 0, "legacy --skill alias install succeeds");
+  assert(
+    aliasInstall.stderr.includes('skill name "web-security" is deprecated') &&
+      aliasInstall.stderr.includes('mapped to "sevia-web-security"'),
+    "legacy --skill alias emits deprecation warning to stderr"
+  );
+  assert(fs.existsSync(path.join(migDir, ".agents", "skills", "sevia-web-security", "SKILL.md")), "alias installed sevia-web-security");
+  assert(!fs.existsSync(legacySeviaWeb), "migration cleanly removed sevia-owned legacy web-security folder");
+  assert(
+    fs.existsSync(path.join(legacyForeignMob, "SKILL.md")) &&
+      fs.readFileSync(path.join(legacyForeignMob, "SKILL.md"), "utf8").includes("foreign third-party"),
+    "migration preserves foreign third-party legacy mobile-security folder untouched"
+  );
+
+  run(["--skill", "all", "--target", "claude", "--dir", workDir]);
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-mobile-security", "SKILL.md")), "claude sevia-mobile-security installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-mobile-security", "scripts", "mobile-guard.cjs")), "claude mobile-guard.cjs installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-desktop-security", "SKILL.md")), "claude sevia-desktop-security installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-desktop-security", "scripts", "desktop-guard.cjs")), "claude desktop-guard.cjs installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-cloud-security", "SKILL.md")), "claude sevia-cloud-security installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-cloud-security", "scripts", "cloud-guard.cjs")), "claude cloud-guard.cjs installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-data-security", "SKILL.md")), "claude sevia-data-security installed");
+  assert(fs.existsSync(path.join(workDir, ".claude", "skills", "sevia-data-security", "scripts", "data-guard.cjs")), "claude data-guard.cjs installed");
+
+  run(["--skill", "sevia-desktop-security", "--custom-dir", "./.hermes/skills", "--dir", workDir]);
+  assert(fs.existsSync(path.join(workDir, ".hermes", "skills", "sevia-desktop-security", "SKILL.md")), "relative custom-dir installed");
 
   run(
-    ["--skill", "desktop-security", "--custom-dir", "~/.my-agent/skills", "--dir", workDir],
+    ["--skill", "sevia-desktop-security", "--custom-dir", "~/.my-agent/skills", "--dir", workDir],
     { HOME: fakeHome, USERPROFILE: fakeHome }
   );
   assert(
-    fs.existsSync(path.join(fakeHome, ".my-agent", "skills", "desktop-security", "SKILL.md")),
+    fs.existsSync(path.join(fakeHome, ".my-agent", "skills", "sevia-desktop-security", "SKILL.md")),
     "tilde custom-dir expands to home directory"
   );
   assert(!fs.existsSync(path.join(workDir, "~")), "tilde custom-dir does not create literal ~ folder");
@@ -114,6 +163,8 @@ try {
   run(["inventory", workDir, "--fail-on-red-flags"]);
   run(["inventory", workDir, "--platform", "mobile", "--fail-on-red-flags"]);
   run(["inventory", workDir, "--platform", "desktop", "--fail-on-red-flags"]);
+  run(["inventory", workDir, "--platform", "cloud", "--fail-on-red-flags"]);
+  run(["inventory", workDir, "--platform", "data", "--fail-on-red-flags"]);
   const allClean = spawnSync(
     process.execPath,
     [path.join(ROOT, "cli", "index.mjs"), "inventory", workDir, "--platform", "all", "--fail-on-red-flags"],
@@ -121,7 +172,7 @@ try {
   );
   assert(allClean.status === 0, "inventory --platform all --fail-on-red-flags exits 0 when clean");
   const allCleanJson = JSON.parse(allClean.stdout);
-  assert(allCleanJson.platforms.length === 3 && allCleanJson.total_red_flags === 0, "inventory --platform all aggregates all 3 guards");
+  assert(allCleanJson.platforms.length === 5 && allCleanJson.total_red_flags === 0, "inventory --platform all aggregates all 5 guards");
 
   // Verify --fail-on-red-flags exits with code 2 when red flags are detected (single-platform & multi-platform)
   const flagDir = path.join(tmp, "flagged");
@@ -460,6 +511,25 @@ try {
     stdio: "pipe",
   });
   assert(missingRoot.status !== 0, "validate rejects missing --root value");
+  const defaultRequiresRoot = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "validate", findingsFile], {
+    encoding: "utf8",
+  });
+  assert(
+    defaultRequiresRoot.status !== 0 && defaultRequiresRoot.stdout.includes("--allow-unverified-locations"),
+    "validate requires --root by default and hints --allow-unverified-locations"
+  );
+  const allowUnverified = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", findingsFile, "--allow-unverified-locations"],
+    { encoding: "utf8" }
+  );
+  assert(allowUnverified.status === 0, "validate --allow-unverified-locations opts out of --root requirement");
+  const withValidRoot = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", findingsFile, "--root", workDir],
+    { encoding: "utf8" }
+  );
+  assert(withValidRoot.status === 0, "validate --root <dir> succeeds");
   const unknownFlag = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", "--bogus"], {
     stdio: "pipe",
   });
@@ -571,6 +641,375 @@ try {
     "root build/ and tests/ files skipped by default appear in coverage with complete=false"
   );
 
+  // Regression (Fase 68B): Capacitor & Kotlin Multiplatform auto-detect in CLI inventory and --doctor
+  const capDir = path.join(tmp, "capacitor-mobile");
+  fs.mkdirSync(capDir, { recursive: true });
+  fs.writeFileSync(path.join(capDir, "package.json"), JSON.stringify({ dependencies: { "@capacitor/core": "8.5.1" } }), "utf8");
+  fs.writeFileSync(path.join(capDir, "capacitor.config.ts"), 'export default { server: { cleartext: true } };\n', "utf8");
+  const capAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", capDir, "--fail-on-red-flags"], {
+    encoding: "utf8",
+  });
+  assert(
+    capAuto.status === 2 && JSON.parse(capAuto.stdout).platform === "mobile",
+    "Capacitor repo routes to mobile guard and exits 2 on cleartext: true"
+  );
+  const capDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", capDir], {
+    encoding: "utf8",
+  });
+  assert(capDoctor.status === 0 && capDoctor.stdout.includes("Mobile"), "doctor detects Mobile for Capacitor repo");
+
+  const kmpDir = path.join(tmp, "kmp-mobile");
+  fs.mkdirSync(path.join(kmpDir, "shared", "src", "commonMain", "kotlin"), { recursive: true });
+  fs.mkdirSync(path.join(kmpDir, "shared", "src", "iosMain", "kotlin"), { recursive: true });
+  fs.writeFileSync(path.join(kmpDir, "shared", "build.gradle.kts"), 'plugins { kotlin("multiplatform") }\n', "utf8");
+  fs.writeFileSync(path.join(kmpDir, "shared", "src", "commonMain", "kotlin", "Api.kt"), "class Api\n", "utf8");
+  fs.writeFileSync(path.join(kmpDir, "shared", "src", "iosMain", "kotlin", "Darwin.kt"), "class Darwin\n", "utf8");
+  const kmpAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", kmpDir], { encoding: "utf8" });
+  const kmpAutoJson = JSON.parse(kmpAuto.stdout);
+  assert(
+    kmpAuto.status === 0 &&
+      kmpAutoJson.platform === "mobile" &&
+      kmpAutoJson.detected_stacks.includes("kotlin_multiplatform") &&
+      kmpAutoJson.recommended_resources.includes("resources/stacks/kotlin-multiplatform.md"),
+    "KMP repo auto-detects mobile + kotlin_multiplatform stack and recommends kotlin-multiplatform.md"
+  );
+  const kmpDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", kmpDir], {
+    encoding: "utf8",
+  });
+  assert(kmpDoctor.status === 0 && kmpDoctor.stdout.includes("Mobile"), "doctor detects Mobile for KMP repo");
+
+  // Regression (Fase 68B.5): monorepo with Expo mobile + manifest-less Python backend (backend/main.py)
+  const manifestlessMonoDir = path.join(tmp, "mono-expo-py-no-manifest");
+  fs.mkdirSync(path.join(manifestlessMonoDir, "mobile"), { recursive: true });
+  fs.mkdirSync(path.join(manifestlessMonoDir, "backend"), { recursive: true });
+  fs.writeFileSync(
+    path.join(manifestlessMonoDir, "mobile", "package.json"),
+    JSON.stringify({ dependencies: { expo: "54.0.0", "react-native": "0.81.0" } }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(manifestlessMonoDir, "backend", "main.py"),
+    "import requests\nrequests.get(url, verify=False)\n",
+    "utf8"
+  );
+  const manifestlessRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", manifestlessMonoDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const manifestlessJson = JSON.parse(manifestlessRes.stdout);
+  assert(
+    manifestlessRes.status === 2 &&
+      Array.isArray(manifestlessJson.platforms) &&
+      manifestlessJson.platforms.includes("web") &&
+      manifestlessJson.platforms.includes("mobile") &&
+      manifestlessJson.red_flags_by_platform.web >= 1,
+    `monorepo with Expo + manifest-less backend/main.py must run web+mobile guards and exit 2 (got status=${manifestlessRes.status})`
+  );
+  const mobileOnlyCoverageRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", manifestlessMonoDir, "--platform", "mobile"],
+    { encoding: "utf8" }
+  );
+  const mobileOnlyCovJson = JSON.parse(mobileOnlyCoverageRes.stdout);
+  const pyUnscanned = mobileOnlyCovJson.coverage?.unscanned_languages?.find((l) => l.language === "Python");
+  assert(
+    mobileOnlyCovJson.coverage?.complete === false &&
+      Boolean(pyUnscanned && Array.isArray(pyUnscanned.directories) && pyUnscanned.directories.includes("backend")),
+    "mobile-only inventory lists backend directory under coverage.unscanned_languages for .py files"
+  );
+
+  // Guardrail: pure Android Java repo must NOT falsely route to web platform
+  const androidJavaDir = path.join(tmp, "pure-android-java");
+  fs.mkdirSync(path.join(androidJavaDir, "android", "app", "src", "main", "java"), { recursive: true });
+  fs.writeFileSync(
+    path.join(androidJavaDir, "android", "app", "src", "main", "AndroidManifest.xml"),
+    '<manifest><application android:allowBackup="false" /></manifest>\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(androidJavaDir, "android", "app", "src", "main", "java", "MainActivity.java"),
+    "public class MainActivity {}\n",
+    "utf8"
+  );
+  const androidJavaAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", androidJavaDir],
+    { encoding: "utf8" }
+  );
+  assert(
+    androidJavaAuto.status === 0 && JSON.parse(androidJavaAuto.stdout).platform === "mobile",
+    "pure Android repo with .java files routes to mobile-only without triggering web"
+  );
+
+  // Regression (Fase 68C): Avalonia .csproj & Qt .qml auto-detect in CLI inventory and --doctor
+  const avaloniaDir = path.join(tmp, "avalonia-desktop");
+  fs.mkdirSync(avaloniaDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(avaloniaDir, "App.csproj"),
+    '<Project><ItemGroup><PackageReference Include="Avalonia" Version="11.2.0" /></ItemGroup></Project>\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(avaloniaDir, "Loader.cs"), "var f = new BinaryFormatter();\n", "utf8");
+  const avaloniaAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", avaloniaDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const avaloniaJson = JSON.parse(avaloniaAuto.stdout);
+  assert(
+    avaloniaAuto.status === 2 &&
+      avaloniaJson.platform === "desktop" &&
+      avaloniaJson.detected_stacks.includes("dotnet_desktop") &&
+      avaloniaJson.recommended_resources.includes("resources/stacks/dotnet-desktop.md"),
+    "Avalonia .csproj routes to desktop guard, detects dotnet_desktop, and exits 2 on BinaryFormatter"
+  );
+  const avaloniaDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", avaloniaDir], {
+    encoding: "utf8",
+  });
+  assert(avaloniaDoctor.status === 0 && avaloniaDoctor.stdout.includes("Desktop"), "doctor detects Desktop for Avalonia repo");
+
+  const qtDir = path.join(tmp, "qt-desktop");
+  fs.mkdirSync(qtDir, { recursive: true });
+  fs.writeFileSync(path.join(qtDir, "Main.qml"), "import QtQuick\nWindow {}\n", "utf8");
+  const qtAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", qtDir], { encoding: "utf8" });
+  const qtJson = JSON.parse(qtAuto.stdout);
+  assert(
+    qtAuto.status === 0 &&
+      qtJson.platform === "desktop" &&
+      qtJson.detected_stacks.includes("qt") &&
+      qtJson.recommended_resources.includes("resources/stacks/qt-desktop.md"),
+    "Qt .qml repo routes to desktop guard and recommends qt-desktop.md"
+  );
+  const qtDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", qtDir], {
+    encoding: "utf8",
+  });
+  assert(qtDoctor.status === 0 && qtDoctor.stdout.includes("Desktop"), "doctor detects Desktop for Qt repo");
+
+  // Regression (Fase 69): Cloud/IaC Terraform + Kubernetes auto-detect, --doctor, validate CLD-*, and --fail-on-red-flags
+  const cloudDir = path.join(tmp, "cloud-tf-k8s");
+  fs.mkdirSync(path.join(cloudDir, "k8s"), { recursive: true });
+  fs.writeFileSync(
+    path.join(cloudDir, "main.tf"),
+    'resource "aws_launch_template" "ec2" { metadata_options { http_tokens = "optional" } }\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(cloudDir, ".terraform.lock.hcl"), "# lock\n", "utf8");
+  fs.writeFileSync(
+    path.join(cloudDir, "k8s", "pod.yaml"),
+    "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: app\n      securityContext:\n        privileged: true\n",
+    "utf8"
+  );
+  const cloudAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", cloudDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const cloudAutoJson = JSON.parse(cloudAuto.stdout);
+  assert(
+    cloudAuto.status === 2 &&
+      cloudAutoJson.platform === "cloud" &&
+      cloudAutoJson.detected_stacks.includes("terraform") &&
+      cloudAutoJson.detected_stacks.includes("kubernetes") &&
+      cloudAutoJson.recommended_resources.includes("resources/stacks/terraform-iac.md") &&
+      cloudAutoJson.recommended_resources.includes("resources/03-kubernetes-containers.md"),
+    "Terraform + Kubernetes repo auto-routes to cloud guard and exits 2 on IMDSv1 + privileged pod"
+  );
+  const cloudDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", cloudDir], {
+    encoding: "utf8",
+  });
+  assert(
+    cloudDoctor.status === 0 && cloudDoctor.stdout.includes("Cloud/IaC") && cloudDoctor.stdout.includes("present"),
+    "doctor detects Cloud/IaC stack and .terraform.lock.hcl lockfile"
+  );
+  const cloudFindingsFile = path.join(tmp, "cloud-findings.json");
+  fs.writeFileSync(
+    cloudFindingsFile,
+    JSON.stringify({
+      findings: [
+        {
+          id: "CLD-SMOKE-01",
+          rule: "CLD-02",
+          status: "EXPLOITABLE",
+          severity: "HIGH",
+          location: "main.tf:1",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "EC2 launch template metadata endpoint permits IMDSv1",
+            data_flow: "Application SSRF reaches 169.254.169.254 without IMDSv2 token",
+            failed_control: "http_tokens is set to optional instead of required",
+            impact: "Attacker exfiltrates instance IAM credentials for AWS account pivoting",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const cloudVal = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", cloudFindingsFile, "--root", cloudDir],
+    { encoding: "utf8" }
+  );
+  assert(
+    cloudVal.status === 0 && JSON.parse(cloudVal.stdout).locations_verified === true,
+    "CLI validate auto-routes CLD-* findings to cloud-guard.cjs"
+  );
+
+  // Regression (Fase 69.0A): standalone docker-compose DB port exposure, Azure Bicep, Serverless, and AWS CDK auto-detect
+  const composeDbDir = path.join(tmp, "standalone-compose-db");
+  fs.mkdirSync(composeDbDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(composeDbDir, "docker-compose.yml"),
+    'services:\n  db:\n    image: postgres:17\n    ports:\n      - "5432:5432"\n',
+    "utf8"
+  );
+  const composeDbAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", composeDbDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const composeDbJson = JSON.parse(composeDbAuto.stdout);
+  assert(
+    composeDbAuto.status === 2 &&
+      composeDbJson.platform === "cloud" &&
+      composeDbJson.red_flags.some((rf) => rf.id === "compose_public_db_port"),
+    "standalone docker-compose.yml with bare 5432:5432 routes to cloud guard and exits 2"
+  );
+
+  const bicepDir = path.join(tmp, "azure-bicep-iac");
+  fs.mkdirSync(bicepDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(bicepDir, "main.bicep"),
+    "resource st 'Microsoft.Storage/storageAccounts@2023-01-01' = {\n  name: 'stpub01'\n  properties: {\n    allowBlobPublicAccess: true\n  }\n}\n",
+    "utf8"
+  );
+  const bicepAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", bicepDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const bicepJson = JSON.parse(bicepAuto.stdout);
+  assert(
+    bicepAuto.status === 2 &&
+      bicepJson.platform === "cloud" &&
+      bicepJson.detected_stacks.includes("azure") &&
+      bicepJson.red_flags.some((rf) => rf.id === "tf_azure_storage_public_or_http"),
+    "Azure Bicep repo routes to cloud guard, detects azure, and exits 2 on allowBlobPublicAccess: true"
+  );
+  const bicepDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", bicepDir], {
+    encoding: "utf8",
+  });
+  assert(bicepDoctor.status === 0 && bicepDoctor.stdout.includes("Cloud/IaC"), "doctor detects Cloud/IaC for Azure Bicep repo");
+
+  const slsDir = path.join(tmp, "serverless-sam");
+  fs.mkdirSync(slsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(slsDir, "serverless.yml"),
+    "service: orders-api\nprovider:\n  name: aws\nresources:\n  Resources:\n    ApiUrl:\n      Type: AWS::Lambda::Url\n      Properties:\n        AuthType: NONE\n",
+    "utf8"
+  );
+  const slsAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", slsDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const slsJson = JSON.parse(slsAuto.stdout);
+  assert(
+    slsAuto.status === 2 &&
+      slsJson.platform === "cloud" &&
+      slsJson.red_flags.some((rf) => rf.id === "tf_lambda_public_function_url"),
+    "serverless.yml routes to cloud guard and exits 2 on AWS::Lambda::Url AuthType: NONE"
+  );
+  const slsDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", slsDir], {
+    encoding: "utf8",
+  });
+  assert(slsDoctor.status === 0 && slsDoctor.stdout.includes("Cloud/IaC"), "doctor detects Cloud/IaC for serverless.yml repo");
+
+  const cdkDir = path.join(tmp, "aws-cdk-pkg");
+  fs.mkdirSync(cdkDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(cdkDir, "package.json"),
+    JSON.stringify({ name: "infra-cdk", dependencies: { "aws-cdk-lib": "2.200.0" } }),
+    "utf8"
+  );
+  const cdkAuto = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "inventory", cdkDir], {
+    encoding: "utf8",
+  });
+  const cdkJson = JSON.parse(cdkAuto.stdout);
+  assert(
+    cdkAuto.status === 0 &&
+      cdkJson.platform === "cloud" &&
+      cdkJson.detected_stacks.includes("terraform") &&
+      cdkJson.detected_stacks.includes("aws"),
+    "pure aws-cdk-lib package.json auto-routes cleanly to cloud guard (terraform + aws stacks)"
+  );
+  const cdkDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", cdkDir], {
+    encoding: "utf8",
+  });
+  assert(cdkDoctor.status === 0 && cdkDoctor.stdout.includes("Cloud/IaC"), "doctor detects Cloud/IaC for aws-cdk-lib package.json");
+
+  // Regression (Fase 70): database/privacy configs auto-route to data guard, doctor detects Database/Data, and validate auto-routes DAT-*
+  const dataDir = path.join(tmp, "data-stack");
+  fs.mkdirSync(path.join(dataDir, "migrations"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, "pg_hba.conf"), "host all all 0.0.0.0/0 trust\n", "utf8");
+  fs.writeFileSync(path.join(dataDir, "redis.conf"), "protected-mode no\n", "utf8");
+  fs.writeFileSync(path.join(dataDir, "migrations", "001_init.sql"), "ALTER TABLE app.invoices DISABLE ROW LEVEL SECURITY;\n", "utf8");
+  const dataAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", dataDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const dataJson = JSON.parse(dataAuto.stdout);
+  assert(
+    dataAuto.status === 2 &&
+      dataJson.platform === "data" &&
+      dataJson.detected_stacks.includes("postgresql") &&
+      dataJson.detected_stacks.includes("redis") &&
+      dataJson.red_flags.some((rf) => rf.id === "pg_hba_trust_or_md5") &&
+      dataJson.red_flags.some((rf) => rf.id === "redis_protected_mode_no") &&
+      dataJson.red_flags.some((rf) => rf.id === "pg_disable_row_level_security"),
+    "database config repo auto-routes to data guard and exits 2 on pg_hba/redis/RLS red flags"
+  );
+  const dataDoctor = spawnSync(process.execPath, [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", dataDir], {
+    encoding: "utf8",
+  });
+  assert(
+    dataDoctor.status === 0 && dataDoctor.stdout.includes("Database/Data"),
+    "doctor detects Database/Data stack for pg_hba/redis/migrations repo"
+  );
+  const dataFindingsFile = path.join(tmp, "data-findings.json");
+  fs.writeFileSync(
+    dataFindingsFile,
+    JSON.stringify({
+      findings: [
+        {
+          id: "D-01",
+          rule: "DAT-01",
+          status: "EXPLOITABLE",
+          severity: "CRITICAL",
+          location: "pg_hba.conf:1",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "PostgreSQL TCP listener exposed to 0.0.0.0/0",
+            data_flow: "Unauthenticated caller connects via trust rule without credentials",
+            failed_control: "pg_hba.conf line 1 uses trust instead of scram-sha-256 + hostssl",
+            impact: "Full database read/write takeover across all customer tables",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const dataVal = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", dataFindingsFile, "--root", dataDir],
+    { encoding: "utf8" }
+  );
+  assert(
+    dataVal.status === 0 && JSON.parse(dataVal.stdout).locations_verified === true,
+    "CLI validate auto-routes DAT-* findings to data-guard.cjs"
+  );
+
   const agentsDoc = path.join(workDir, "AGENTS.md");
   fs.writeFileSync(
     agentsDoc,
@@ -583,13 +1022,150 @@ try {
   assert(!afterUninstallDoc.includes("<!-- sevia:start -->"), "--uninstall cleans up managed sevia pointer block");
   assert(afterUninstallDoc.includes("# Custom Rules"), "--uninstall preserves surrounding AGENTS.md content");
   run(["--skill", "all", "--target", "claude", "--dir", workDir, "--uninstall"]);
-  run(["--skill", "desktop-security", "--custom-dir", "./.hermes/skills", "--dir", workDir, "--uninstall"]);
+  run(["--skill", "sevia-desktop-security", "--custom-dir", "./.hermes/skills", "--dir", workDir, "--uninstall"]);
   run(
-    ["--skill", "desktop-security", "--custom-dir", "~/.my-agent/skills", "--dir", workDir, "--uninstall"],
+    ["--skill", "sevia-desktop-security", "--custom-dir", "~/.my-agent/skills", "--dir", workDir, "--uninstall"],
     { HOME: fakeHome, USERPROFILE: fakeHome }
   );
-  assert(!fs.existsSync(path.join(workDir, ".agents", "skills", "web-security")), "agents web-security uninstalled");
-  assert(!fs.existsSync(path.join(fakeHome, ".my-agent", "skills", "desktop-security")), "tilde custom-dir uninstalled");
+  assert(!fs.existsSync(path.join(workDir, ".agents", "skills", "sevia-web-security")), "agents sevia-web-security uninstalled");
+  assert(!fs.existsSync(path.join(fakeHome, ".my-agent", "skills", "sevia-desktop-security")), "tilde custom-dir uninstalled");
+
+  // Regression (Fase 2): symlink traversal rejection, non-TTY --uninstall --force --custom-dir --yes gate, and mixed-platform validate (SEC + CLD + DAT)
+  const symRepo = path.join(tmp, "sym-repo");
+  const outsideTarget = path.join(tmp, "outside-secret");
+  fs.mkdirSync(symRepo, { recursive: true });
+  fs.mkdirSync(outsideTarget, { recursive: true });
+  const symType = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(outsideTarget, path.join(symRepo, ".agents"), symType);
+  const symInstall = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", symRepo],
+    { encoding: "utf8" }
+  );
+  assert(
+    symInstall.status !== 0 && !fs.existsSync(path.join(outsideTarget, "skills", "sevia-web-security")),
+    "CLI install rejects symlink/junction target escaping project root"
+  );
+
+  const foreignCustomRoot = path.join(tmp, "foreign-custom");
+  const foreignSkillDir = path.join(foreignCustomRoot, "sevia-web-security");
+  fs.mkdirSync(foreignSkillDir, { recursive: true });
+  fs.writeFileSync(path.join(foreignSkillDir, "SKILL.md"), "# Third-party skill not owned by sevia\n", "utf8");
+  const forceNoYes = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, "cli", "index.mjs"),
+      "--skill",
+      "sevia-web-security",
+      "--custom-dir",
+      foreignCustomRoot,
+      "--uninstall",
+      "--force",
+    ],
+    { encoding: "utf8" }
+  );
+  assert(
+    forceNoYes.status !== 0 && fs.existsSync(foreignSkillDir),
+    "non-TTY --uninstall --force --custom-dir fails closed without --yes and preserves foreign directory"
+  );
+  const forceWithYes = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, "cli", "index.mjs"),
+      "--skill",
+      "sevia-web-security",
+      "--custom-dir",
+      foreignCustomRoot,
+      "--uninstall",
+      "--force",
+      "--yes",
+    ],
+    { encoding: "utf8" }
+  );
+  assert(
+    forceWithYes.status === 0 && !fs.existsSync(foreignSkillDir),
+    "non-TTY --uninstall --force --custom-dir succeeds when explicit --yes is passed"
+  );
+
+  const mixedRoot = path.join(tmp, "mixed-validate-root");
+  fs.mkdirSync(mixedRoot, { recursive: true });
+  fs.writeFileSync(path.join(mixedRoot, "server.ts"), "app.get('/x', (req, res) => res.send(req.query.q));\n", "utf8");
+  fs.writeFileSync(path.join(mixedRoot, "main.tf"), 'resource "aws_db_instance" "db" { publicly_accessible = true }\n', "utf8");
+  fs.writeFileSync(path.join(mixedRoot, "pg_hba.conf"), "host all all 0.0.0.0/0 trust\n", "utf8");
+  const mixedFindingsFile = path.join(tmp, "mixed-findings.json");
+  fs.writeFileSync(
+    mixedFindingsFile,
+    JSON.stringify({
+      findings: [
+        {
+          id: "MIX-01",
+          rule: "SEC-01",
+          status: "HARDENING",
+          severity: "LOW",
+          location: "server.ts:1",
+        },
+        {
+          id: "MIX-02",
+          rule: "CLD-04",
+          status: "HARDENING",
+          severity: "LOW",
+          location: "main.tf:1",
+        },
+        {
+          id: "MIX-03",
+          rule: "DAT-01",
+          status: "HARDENING",
+          severity: "LOW",
+          location: "pg_hba.conf:1",
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const mixedVal = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", mixedFindingsFile, "--root", mixedRoot],
+    { encoding: "utf8" }
+  );
+  assert(
+    mixedVal.status === 0 && JSON.parse(mixedVal.stdout).locations_verified === true && JSON.parse(mixedVal.stdout).total_findings === 3,
+    "CLI validate accepts mixed-platform findings (SEC-01 + CLD-04 + DAT-01) with --root"
+  );
+
+  // Verify cross-skill red_flag deduplication & precedence on overlapping Docker/CI files
+  const dedupRoot = path.join(tmp, "dedup-root");
+  fs.mkdirSync(path.join(dedupRoot, ".github", "workflows"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dedupRoot, "docker-compose.yml"),
+    "services:\n  db:\n    image: postgres:18\n    privileged: true\n    ports:\n      - '5432:5432'\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(dedupRoot, ".github", "workflows", "pr.yml"),
+    "on:\n  pull_request_target:\njobs: {}\n",
+    "utf8"
+  );
+  const dedupInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", dedupRoot, "--platform", "all"],
+    { encoding: "utf8" }
+  );
+  assert(dedupInv.status === 0, "multi-platform inventory with overlapping Docker/CI files succeeds");
+  const dedupJson = JSON.parse(dedupInv.stdout);
+  assert(
+    dedupJson.deduplication?.enabled === true &&
+      dedupJson.superseded_red_flags >= 3 &&
+      dedupJson.total_red_flags === dedupJson.raw_total_red_flags - dedupJson.superseded_red_flags &&
+      dedupJson.results.web.red_flags.every((rf) => rf.superseded_by && rf.superseded_by.platform === "cloud") &&
+      dedupJson.red_flags_by_platform.web === 0,
+    `cross-skill deduplication supersedes web SEC-31/32 overlaps in favor of cloud CLD-* (got ${JSON.stringify({
+      total: dedupJson.total_red_flags,
+      raw: dedupJson.raw_total_red_flags,
+      superseded: dedupJson.superseded_red_flags,
+      byPlat: dedupJson.red_flags_by_platform,
+    })})`
+  );
+
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

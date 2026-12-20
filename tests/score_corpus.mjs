@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * Multi-platform evaluation corpus scorer for audit-guard.cjs (web-security),
- * mobile-guard.cjs (mobile-security), and desktop-guard.cjs (desktop-security).
+ * Multi-platform evaluation corpus scorer for audit-guard.cjs (sevia-web-security),
+ * mobile-guard.cjs (sevia-mobile-security), desktop-guard.cjs (sevia-desktop-security),
+ * cloud-guard.cjs (sevia-cloud-security), and data-guard.cjs (sevia-data-security).
  *
  * Computes TPR, FPR, precision, F1, Youden's J, and entry-point coverage
- * across all 6 backend stacks (web), 5 mobile stacks (mobile), and 5 desktop
- * stacks (desktop) while tracking known gaps without failing CI.
+ * across all 6 backend stacks (web), 5 mobile stacks (mobile), 5 desktop
+ * stacks (desktop), 5 cloud/IaC stacks (cloud), and 5 database/privacy stacks
+ * (data) while tracking known gaps.
  *
  * Usage:
- *   node tests/score_corpus.mjs [--platform <web|mobile|desktop|all>] [--corpus <dir>] [--json]
+ *   node tests/score_corpus.mjs [--platform <web|mobile|desktop|cloud|data|all>] [--corpus <dir>] [--json]
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -21,11 +23,15 @@ const DEFAULT_CORPUS_DIRS = {
   web: path.join(__dirname, "corpus"),
   mobile: path.join(__dirname, "corpus-mobile"),
   desktop: path.join(__dirname, "corpus-desktop"),
+  cloud: path.join(__dirname, "corpus-cloud"),
+  data: path.join(__dirname, "corpus-data"),
 };
 const require = createRequire(import.meta.url);
-const webGuard = require(path.join(ROOT, "skills", "web-security", "scripts", "audit-guard.cjs"));
-const mobileGuard = require(path.join(ROOT, "skills", "mobile-security", "scripts", "mobile-guard.cjs"));
-const desktopGuard = require(path.join(ROOT, "skills", "desktop-security", "scripts", "desktop-guard.cjs"));
+const webGuard = require(path.join(ROOT, "skills", "sevia-web-security", "scripts", "audit-guard.cjs"));
+const mobileGuard = require(path.join(ROOT, "skills", "sevia-mobile-security", "scripts", "mobile-guard.cjs"));
+const desktopGuard = require(path.join(ROOT, "skills", "sevia-desktop-security", "scripts", "desktop-guard.cjs"));
+const cloudGuard = require(path.join(ROOT, "skills", "sevia-cloud-security", "scripts", "cloud-guard.cjs"));
+const dataGuard = require(path.join(ROOT, "skills", "sevia-data-security", "scripts", "data-guard.cjs"));
 
 const GUARD_CONFIGS = {
   web: {
@@ -58,6 +64,26 @@ const GUARD_CONFIGS = {
     knownEntryCategories: new Set([
       ...desktopGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "desktop_manifest_or_config",
+    ]),
+  },
+  cloud: {
+    buildInventory: cloudGuard.buildInventory,
+    isValidRule: cloudGuard.isValidCloudRule,
+    isTestOrFixturePath: cloudGuard.isTestOrFixturePath,
+    knownRedFlagIds: new Set(cloudGuard.RED_FLAG_RULES.map((r) => r.id)),
+    knownEntryCategories: new Set([
+      ...cloudGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
+      "cloud_manifest_or_config",
+    ]),
+  },
+  data: {
+    buildInventory: dataGuard.buildInventory,
+    isValidRule: dataGuard.isValidDataRule,
+    isTestOrFixturePath: dataGuard.isTestOrFixturePath,
+    knownRedFlagIds: new Set(dataGuard.RED_FLAG_RULES.map((r) => r.id)),
+    knownEntryCategories: new Set([
+      ...dataGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
+      "data_manifest_or_config",
     ]),
   },
 };
@@ -108,18 +134,18 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
-      console.error("Usage: node tests/score_corpus.mjs [--platform <web|mobile|desktop|all>] [--corpus <dir>] [--json]");
+      console.error("Usage: node tests/score_corpus.mjs [--platform <web|mobile|desktop|cloud|data|all>] [--corpus <dir>] [--json]");
       process.exit(0);
     } else if (arg === "--json") {
       jsonOnly = true;
     } else if (arg === "--platform") {
       const nextVal = argv[++i];
       if (!nextVal || nextVal.startsWith("-")) {
-        console.error("Missing value for --platform (expected web, mobile, desktop, or all).");
+        console.error("Missing value for --platform (expected web, mobile, desktop, cloud, data, or all).");
         process.exit(1);
       }
-      if (!["web", "mobile", "desktop", "all"].includes(nextVal)) {
-        console.error(`Invalid --platform "${nextVal}" (expected web, mobile, desktop, or all).`);
+      if (!["web", "mobile", "desktop", "cloud", "data", "all"].includes(nextVal)) {
+        console.error(`Invalid --platform "${nextVal}" (expected web, mobile, desktop, cloud, data, or all).`);
         process.exit(1);
       }
       platform = nextVal;
@@ -139,7 +165,7 @@ function parseCliArgs(argv) {
     platform = corpusDir ? "web" : "all";
   }
   if (corpusDir && platform === "all") {
-    console.error("Cannot combine --corpus with --platform all; specify --platform web, mobile, or desktop.");
+    console.error("Cannot combine --corpus with --platform all; specify --platform web, mobile, desktop, cloud, or data.");
     process.exit(1);
   }
   return { corpusDir, platform, jsonOnly };
@@ -486,7 +512,7 @@ function scoreSingleCorpus(corpusDir, platformName) {
 
 function main() {
   const { corpusDir, platform, jsonOnly } = parseCliArgs(process.argv.slice(2));
-  const targetPlatforms = platform === "all" ? ["web", "mobile", "desktop"] : [platform];
+  const targetPlatforms = platform === "all" ? ["web", "mobile", "desktop", "cloud", "data"] : [platform];
   const results = {};
   const allFailures = [];
 
