@@ -438,6 +438,63 @@
       "rule": "DAT-09",
       "vulnerable": false,
       "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-13",
+      "stack": "postgresql",
+      "file": "postgresql/grant_table_public_vuln.sql",
+      "line": 2,
+      "rule": "DAT-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_grant_public_schema_create"
+    },
+    {
+      "id": "DAT-PG-14",
+      "stack": "postgresql",
+      "file": "postgresql/grant_table_scoped_safe.sql",
+      "line": 2,
+      "rule": "DAT-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MG-07",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongod_bind_all_vuln.conf",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mongo_bind_all_interfaces"
+    },
+    {
+      "id": "DAT-MG-08",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongod_bind_loopback_safe.conf",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-13",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/console_log_password_vuln.ts",
+      "line": 2,
+      "rule": "DAT-10",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "console_log_sensitive_field"
+    },
+    {
+      "id": "DAT-MP-14",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/console_log_msg_safe.ts",
+      "line": 2,
+      "rule": "DAT-10",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
     }
   ]
 }

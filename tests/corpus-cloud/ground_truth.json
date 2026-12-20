@@ -10,7 +10,7 @@
       "rule": "CLD-02",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "tf_imdsv1_optional"
+      "expected_red_flag_id": "cloud_legacy_metadata_imds_enabled"
     },
     {
       "id": "CLD-TF-02",
@@ -29,7 +29,7 @@
       "rule": "CLD-03",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "tf_s3_public_acl"
+      "expected_red_flag_id": "tf_s3_public_acl_or_access_block_disabled"
     },
     {
       "id": "CLD-TF-04",
@@ -570,6 +570,44 @@
       "file": "ci-cd-gitops/.github/workflows/pinned_action_safe.yml",
       "line": 9,
       "rule": "CLD-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-DCK-09",
+      "stack": "docker-compose",
+      "file": "docker-compose/latest_tag_vuln.dockerfile",
+      "line": 1,
+      "rule": "CLD-12",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "dockerfile_latest_or_final_root"
+    },
+    {
+      "id": "CLD-DCK-10",
+      "stack": "docker-compose",
+      "file": "docker-compose/digest_pinned_safe.dockerfile",
+      "line": 1,
+      "rule": "CLD-12",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "CLD-DCK-11",
+      "stack": "docker-compose",
+      "file": "docker-compose/final_root_vuln.dockerfile",
+      "line": 3,
+      "rule": "CLD-12",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "dockerfile_latest_or_final_root"
+    },
+    {
+      "id": "CLD-DCK-12",
+      "stack": "docker-compose",
+      "file": "docker-compose/multistage_nonroot_safe.dockerfile",
+      "line": 9,
+      "rule": "CLD-12",
       "vulnerable": false,
       "expected_tier": "safe_decoy"
     }

@@ -1,0 +1,10 @@
+FROM node:22-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS builder
+USER root
+WORKDIR /src
+COPY package*.json ./
+RUN npm ci && npm run build
+
+FROM gcr.io/distroless/nodejs22-debian12@sha256:0000000000000000000000000000000000000000000000000000000000000000
+COPY --from=builder /src/dist /app/dist
+USER 65532:65532
+CMD ["/app/dist/server.js"]
