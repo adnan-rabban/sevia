@@ -1,5 +1,7 @@
 # LLM-in-the-Loop Evaluation Harness (`tests/eval-llm/`)
 
+> **Status (`v2.0.1`):** **Unmeasured.** This harness currently provides offline fixture/manifest integrity checks (`--dry-run`) and deterministic findings scoring (`--score`). No live LLM A/B evaluation runs have been executed or published yet; controlled A/B runs (`>= 5` runs per arm, same model/prompt with `sevia` skill as the only variable, raw findings committed) are scheduled for `v2.1.0`.
+
 Optional maintainer evaluation harness (manual / scheduled — excluded from fast unit CI and npm tarballs) measuring AI agent security audit accuracy across two dimensions that deterministic regex tests cannot cover alone:
 
 1. **Pass 2 Semantic Falsification:** Distinguishing true semantic vulnerabilities (BOLA, TOCTOU, RLS bypass, missing `auth_admin` policy) from hardened decoys.

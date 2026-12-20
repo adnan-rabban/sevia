@@ -7,7 +7,7 @@ Reproducible, non-vendored evaluation harness measuring `sevia` against **real t
 `sevia` splits auditing into two distinct stages:
 
 1. **Pass 1 (`*-guard.cjs` deterministic offline locator):** Fast, zero-dependency, `0%` false-positive (`<= 40` rules per platform) triage that maps **entry points**, **recommended resources**, **coverage gaps**, and unambiguous single-line / bounded-block **red flags**. It intentionally excludes semantic business-logic flaws (BOLA, TOCTOU, multi-file taint, missing cloud resources) to avoid drowning developers in noisy regex alerts.
-2. **Pass 2 (`agent + sevia` semantic audit & falsification):** The AI coding agent reads `SKILL.md` + only the matching on-demand `resources/*.md` packs, inspects Pass 1 entry points and red flags, falsifies false leads, and catches semantic flaws that regex guards cannot detect. **Target end-to-end recall for `agent + sevia`: `> 80%`** across supported vulnerability classes.
+2. **Pass 2 (`agent + sevia` semantic audit & falsification):** The AI coding agent reads `SKILL.md` + only the matching on-demand `resources/*.md` packs, inspects Pass 1 entry points and red flags, falsifies false leads, and catches semantic flaws that regex guards cannot detect. **Pass 2 A/B recall is currently unmeasured** (scheduled for controlled `>= 5`-run/arm A/B evaluation with raw committed findings in `v2.1.0`; see [`../eval-llm/README.md`](../eval-llm/README.md)).
 
 ## Pinned Targets (`targets.json`)
 

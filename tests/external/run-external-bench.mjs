@@ -173,17 +173,24 @@ function renderResultsMarkdown(dateStr, seviaVersion, results) {
     "| :--- | :--- | :--- | ---: | ---: | ---: | :--- | :--- |",
   ];
 
+  let totalMatched = 0;
+  let totalDocumented = 0;
   for (const r of results) {
     const shortSha = `\`${r.commit.slice(0, 12)}\``;
     const plats = r.platforms.map((p) => `\`${p}\``).join(", ");
+    totalMatched += r.pass1_matched_classes.length;
+    totalDocumented += r.documented_vuln_classes.length;
     const hitCount = `${r.pass1_matched_classes.length}/${r.documented_vuln_classes.length}`;
     const hitList = r.pass1_matched_classes.length > 0 ? ` (${r.pass1_matched_classes.join(", ")})` : "";
     lines.push(
-      `| [${r.name}](${r.repo}) | ${shortSha} | ${plats} | ${r.files_scanned} | ${r.pass1_entry_points} | ${r.pass1_red_flags} | ${hitCount}${hitList} | _Manual LLM eval (target >80%)_ |`
+      `| [${r.name}](${r.repo}) | ${shortSha} | ${plats} | ${r.files_scanned} | ${r.pass1_entry_points} | ${r.pass1_red_flags} | ${hitCount}${hitList} | _Unmeasured (pending v2.1.0 A/B eval)_ |`
     );
   }
 
+  const pct = totalDocumented > 0 ? ((totalMatched / totalDocumented) * 100).toFixed(1) : "0.0";
   lines.push(
+    "",
+    `**Headline Pass 1 documented-class recall (external benchmark):** \`${totalMatched}/${totalDocumented}\` (\`${pct}%\`) across ${results.length} pinned third-party targets. Pass 2 (\`agent + sevia\`) recall is **currently unmeasured** and scheduled for controlled A/B runs (\`>= 5\` runs per arm with raw findings committed) in \`v2.1.0\` (\`tests/eval-llm/\`).`,
     "",
     "## Explicit Pass 1 Guard Limitations & Out-of-Scope Classes",
     "",
