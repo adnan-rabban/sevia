@@ -1,15 +1,15 @@
 {
   "name": "sevia",
-  "version": "1.4.2",
-  "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+  "version": "2.0.0",
+  "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
   "owner": {
     "name": "Adnan Rabbani"
   },
   "plugins": [
     {
       "name": "sevia",
-      "version": "1.4.2",
-      "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+      "version": "2.0.0",
+      "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
       "source": "./",
       "skills": [
         "./skills"

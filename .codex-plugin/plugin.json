@@ -1,7 +1,7 @@
 {
   "name": "sevia",
-  "version": "1.4.2",
-  "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+  "version": "2.0.0",
+  "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
   "author": {
     "name": "Adnan Rabbani",
     "url": "https://github.com/adnan-rabban/sevia"
@@ -15,13 +15,15 @@
     "owasp",
     "web",
     "mobile",
-    "desktop"
+    "desktop",
+    "cloud",
+    "data"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "sevia",
-    "shortDescription": "Modular web, mobile & desktop security skills",
-    "longDescription": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+    "shortDescription": "Modular web, mobile, desktop, cloud & data security skills",
+    "longDescription": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
     "developerName": "Adnan Rabbani",
     "category": "Security",
     "capabilities": [
@@ -31,8 +33,8 @@
     "websiteURL": "https://github.com/adnan-rabban/sevia",
     "defaultPrompt": [
       "Audit this web/backend module using sevia in after mode",
-      "Review this API endpoint for BOLA, SSRF, and injection",
-      "Check this desktop/mobile app against sevia security rules"
+      "Review this desktop or mobile app against sevia security rules",
+      "Audit this Terraform, Kubernetes, and database setup with sevia cloud and data skills"
     ],
     "logo": "./assets/sevia-icon.png",
     "composerIcon": "./assets/sevia-icon.png",

@@ -1,7 +1,7 @@
 {
   "name": "sevia",
-  "version": "1.4.2",
-  "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+  "version": "2.0.0",
+  "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
   "type": "module",
   "license": "MIT",
   "author": "Adnan Rabbani",
@@ -35,9 +35,19 @@
     "security",
     "appsec",
     "owasp",
+    "sevia-web-security",
+    "sevia-mobile-security",
+    "sevia-desktop-security",
+    "sevia-cloud-security",
+    "sevia-data-security",
     "web-security",
     "mobile-security",
     "desktop-security",
+    "cloud-security",
+    "data-security",
+    "kubernetes-security",
+    "terraform-security",
+    "privacy-by-code",
     "electron-security",
     "tauri-security",
     "owasp-masvs",
@@ -66,6 +76,8 @@
     "test:corpus": "node tests/score_corpus.mjs",
     "test:smoke": "node tests/smoke_cli.mjs",
     "test:cli": "node cli/index.mjs --help",
-    "test": "npm run validate && npm run test:guard && npm run test:bench && npm run test:corpus && npm run test:smoke && npm run test:cli"
+    "lint:snippets": "node scripts/lint-resource-snippets.mjs",
+    "verify:contracts": "node scripts/verify-shared-contracts.mjs",
+    "test": "npm run validate && npm run lint:snippets && npm run test:guard && npm run test:bench && npm run test:corpus && npm run test:smoke && npm run test:cli && npm run verify:contracts"
   }
 }

@@ -9,11 +9,11 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 `tests/validate_skills.py` and `tests/benchmark_guard.mjs` enforce these constraints in CI:
 
 - Zero external runtime dependencies across `package.json`, `cli/`, `scripts/`, and all `*-guard.cjs` scripts (Node.js `>= 22`).
-- Standalone skills only: `web-security`, `mobile-security`, and `desktop-security` must work when installed alone, with no cross-skill file dependencies.
+- Standalone skills only: `sevia-web-security`, `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security` must work when installed alone, with no cross-skill file dependencies (verified by `scripts/verify-shared-contracts.mjs`).
 - Recurring security vulnerability classes only: skip single-app quirks, UX tweaks, and non-security performance advice.
-- `SKILL.md` size caps: `<= 20 KB` for `skills/web-security/SKILL.md`, and `<= 12 KB` each for `skills/mobile-security/SKILL.md` and `skills/desktop-security/SKILL.md`.
-- `RED_FLAG_RULES` cap: at most `40` deterministic rules per guard script, with `0%` false positives on hardened fixtures (`tests/benchmark_guard.mjs`) and `safe_decoy` fixtures (`tests/corpus/`). Leave multi-line dataflow and business-logic reasoning to the reviewing agent and `resources/`.
-- Single source of truth for version floors: update `skills/web-security/baselines.json` instead of hardcoding baseline `X.Y.Z` versions in `.md` or `.cjs` files. Always verify candidate tags and advisories against primary registries and OSV/GHSA.
+- `SKILL.md` size caps: `<= 20 KB` for `skills/sevia-web-security/SKILL.md`, and `<= 12 KB` each for `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security`.
+- `RED_FLAG_RULES` cap: at most `40` deterministic rules per guard script, with `0%` false positives on hardened fixtures (`tests/benchmark_guard.mjs`) and `safe_decoy` fixtures (`tests/corpus*`). Leave multi-line dataflow and business-logic reasoning to the reviewing agent and `resources/`.
+- Single source of truth for version floors: update the relevant platform `skills/sevia-*-security/baselines.json` instead of hardcoding baseline `X.Y.Z` versions in `.md` or `.cjs` files. Always verify candidate tags and advisories against primary registries and OSV/GHSA.
 - Strict YAML frontmatter: quote scalar values in `SKILL.md` whenever they contain `: `.
 - Version sync on releases: keep `package.json`, `CHANGELOG.md`, and all 12 plugin manifests on the same version, and keep `"strict": true` in `.claude-plugin/marketplace.json`.
 
@@ -21,12 +21,12 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 
 | Change type | Target location |
 | :--- | :--- |
-| New CVE or patched runtime/package floor | `skills/web-security/baselines.json` (and `scripts/check-baselines.mjs` if OSV-trackable) |
+| New CVE or patched runtime/package floor | Matching `skills/sevia-*-security/baselines.json` (and `scripts/check-baselines.mjs` if OSV-trackable) |
 | New attack variant inside an existing rule | Relevant on-demand file under `skills/<skill>/resources/` (Tell / Why / Fix + checklist), plus at most one short clause in `SKILL.md` |
 | High-signal deterministic sink or config check | Relevant `skills/<skill>/scripts/*-guard.cjs` (`0` prompt tokens added) |
 | New language or framework stack | Conditional resource under `skills/<skill>/resources/stacks/` loaded only when that stack is detected |
 | Industry-specific application domain | Conditional resource under `skills/<skill>/resources/domains/` loaded only when that domain is in scope |
-| Multi-stack evaluation cases | `tests/corpus/`, `tests/corpus-mobile/`, or `tests/corpus-desktop/` (follow [tests/corpus/README.md](tests/corpus/README.md)) |
+| Multi-stack evaluation cases | `tests/corpus/`, `tests/corpus-mobile/`, `tests/corpus-desktop/`, `tests/corpus-cloud/`, or `tests/corpus-data/` (follow [tests/corpus/README.md](tests/corpus/README.md)) |
 
 ## Local Checks
 
@@ -39,7 +39,7 @@ node scripts/check-advisories.mjs --check-watchlist           # when changing ad
 npm pack --dry-run                                            # when changing cli/, skills/, or package.json
 ```
 
-`npm test` runs `validate` (`tests/validate_skills.py`), `test:guard` (3-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:smoke` (cross-OS CLI smoke tests), and `test:cli`.
+`npm test` runs `validate` (`tests/validate_skills.py`), `lint:snippets` (`scripts/lint-resource-snippets.mjs`), `test:guard` (5-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:smoke` (cross-OS CLI smoke tests), `test:cli`, and `verify:contracts` (`scripts/verify-shared-contracts.mjs`).
 
 ## Corpus Contributions
 
@@ -53,6 +53,7 @@ Automated feeds (`scripts/check-baselines.mjs` and `scripts/check-advisories.mjs
 - **Real-World Bug Bounty Disclosures:** HackerOne Hacktivity, Bugcrowd, Intigriti, YesWeHack, and PentesterLand Writeups.
 - **Mobile (Android & iOS):** Android Security Bulletins (AOSP), Apple Security Releases, Oversecured Blog, NowSecure / Ostorlab Research, and OWASP MASTG / MASWE GitHub.
 - **Desktop (Windows, macOS & Linux):** Microsoft Security Response Center (MSRC), Apple Security Releases, Doyensec Research (Electron/Desktop), Objective-See (macOS), Zero Day Initiative (ZDI), Google Project Zero, Synacktiv, Trail of Bits, Black Hat / DEF CON / USENIX / NDSS, and RustSec / Electron / Tauri Security Advisories.
+- **Cloud, IaC & Databases:** AWS/GCP/Azure Security Bulletins, Kubernetes Official CVE Feed, CIS Benchmarks (Cloud/K8s/Docker/PostgreSQL/MySQL/MongoDB), NSA-CISA Kubernetes Hardening Guide, PostgreSQL/MySQL/MongoDB/Redis/Valkey advisories, and NIST Privacy Framework / UU PDP / GDPR engineering guidance.
 
 Apply this strict **3-step curation filter** so skills stay compact and actionable:
 

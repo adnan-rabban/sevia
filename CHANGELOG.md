@@ -2,6 +2,56 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.0.0] - 2026-12-20
+
+### Added
+- **5-Platform Security Parity (`108` rules across `5` standalone skills, `48` CI-verified deep-dive resources):**
+  - Expanded `sevia` from 3 to 5 standalone, zero-dependency skills across `package.json`, all 12 plugin manifests, CLI installer/doctor, and CI gates:
+    - `sevia-web-security`: 44 rules (`SEC-01`–`SEC-37` + conditional `WEB-01`–`WEB-07`, 15 resources)
+    - `sevia-mobile-security`: 16 rules (`MOB-01`–`MOB-16`, 10 resources)
+    - `sevia-desktop-security`: 16 rules (`DSK-01`–`DSK-16`, 11 resources)
+    - `sevia-cloud-security`: 16 rules (`CLD-01`–`CLD-16`, 6 resources + `cloud-guard.cjs`)
+    - `sevia-data-security`: 16 rules (`DAT-01`–`DAT-16`, 6 resources + `data-guard.cjs`)
+- **3 New Deep-Dive Resources (`45 -> 48`):**
+  - `skills/sevia-cloud-security/resources/stacks/gcp-azure-multicloud.md` (GCP Workload Identity Federation, GKE/Cloud Run/GCS, Azure Managed Identity, Key Vault RBAC/purge protection, AKS/Bicep/App Service).
+  - `skills/sevia-data-security/resources/stacks/warehouses-streaming-dlp.md` (Snowflake/BigQuery/Databricks/Redshift, Iceberg/Delta Lake, Kafka/RabbitMQ/NATS/SQS/PubSub, DLP, SQL Server/DynamoDB).
+  - `skills/sevia-desktop-security/resources/stacks/python-jvm-desktop.md` (PySide6/PyQt6/Tkinter/PyInstaller, JavaFX/Swing/Compose Desktop/JCEF/jpackage).
+- **Multi-Platform `baselines.json` (`1 -> 5` standalone baseline files):**
+  - Added lean, live-verified `baselines.json` files to `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security` alongside `sevia-web-security/baselines.json` (each with `freshness_policy` and `manual_review_metadata` for non-OSV engines).
+  - Extended `scripts/check-baselines.mjs` (including Dart/Pub live verification), `cli/doctor.mjs`, `.github/workflows/check-baselines.yml`, and `tests/validate_skills.py` to validate and monitor all 5 platform baselines automatically.
+- **Cross-Skill CLI Deduplication & Precedence (`cli/index.mjs`):**
+  - Multi-platform `npx sevia inventory` runs (`--platform auto|all`) deduplicate overlapping `file:line` red flags across platforms using explicit precedence (`CLD-* > SEC-31/32`, `DAT-* > SEC-01/08/12/18/36`, `DSK-* > SEC-01/08/10/12`, `MOB-* > SEC-02/08`), annotating superseded hits with `superseded_by` while preserving `raw_total_red_flags`, `superseded_red_flags`, and deduplicated `total_red_flags`.
+- **Resource Snippet Linter, 5-Platform LLM Eval & Reproducible External Benchmarks (`+0 B` in npm tarball):**
+  - Added `scripts/lint-resource-snippets.mjs` (`npm run lint:snippets`, wired into `npm test` and CI) checking strict JSON validity and banning known insecure regressions (`createDecipheriv` missing `authTagLength`, `===` Bearer token comparisons, bare `codesign --verify` without `-R`, `SECURITY DEFINER` missing `SET search_path`, and TLS disablers) across all 48 resources.
+  - Added 5-platform adversarial prompt-injection evaluation suite under `tests/eval-llm/` (`README.md`, `scenarios.json`, `run-eval.mjs`, and hostile fixtures spanning `web`, `mobile`, `desktop`, `cloud`, and `data`).
+  - Added reproducible, non-vendored external third-party benchmark harness under `tests/external/` (`targets.json`, `run-external-bench.mjs`, `README.md`, and live-measured `RESULTS.md` across 7 pinned open-source vulnerable targets covering all 5 platforms: OWASP Juice Shop, DVGA, crAPI, OVAA, DVEA, TerraGoat, and Kubernetes Goat).
+- **Guard Detection & Evaluation Coverage Expansion (`177/177` contract rules, `F1 = 1.00`, `0` FP; `294` corpus cases):**
+  - Expanded red-flag coverage across Mobile (`android_remove_launch_security_protection`, `mobile_weak_aes_ecb`, `android_webview_allow_content_access`, `ios_entitlements_get_task_allow`, `expo_app_json_cleartext_or_ats`), Desktop (`dotnet_unsafe_deserialization`), Cloud (`tf_kms_rotation_or_kv_purge_disabled`, `tf_committed_tfstate`, `k8s_committed_plain_secret`, `azure_broad_iam_or_aks_local_accounts`), and Data (`db_tls_unverified_cert_or_require`, `orm_prod_query_logging`).
+  - Expanded balanced evaluation corpora across Web (adding Frontend/BaaS stack), Mobile, Cloud, and Data from `254` to `294` cases (`147` vulnerable / `147` `safe_decoy`, `0` FP).
+
+### Breaking Changes & Migration (`v1.x` -> `v2.0.0`)
+- **Skill directory rename (`sevia-*` prefix):** `web-security`, `mobile-security`, and `desktop-security` are now `sevia-web-security`, `sevia-mobile-security`, and `sevia-desktop-security` alongside the new `sevia-cloud-security` and `sevia-data-security`. Run `npx sevia --update` to automatically migrate `sevia`-owned legacy `v1.x` folders; legacy CLI aliases (`--skill web-security`, etc.) remain supported with deprecation notices.
+- **`validate` requires `--root <dir>` by default:** `npx sevia validate findings.json --root .` now enforces on-disk `file:line` verification out of the box (pass `--allow-unverified-locations` explicitly to opt out with a warning).
+- **Non-interactive custom-dir uninstall confirmation:** `npx sevia --uninstall --force --custom-dir <path>` requires `--yes` / `-y` in non-interactive shells.
+- **Cross-skill deduplication in multi-platform `inventory`:** When `--platform auto|all` scans multiple platforms, overlapping `file:line` hits are annotated with `superseded_by`; `total_red_flags` reports the deduplicated count while `raw_total_red_flags` and `superseded_red_flags` retain full counts.
+- **Per-skill standalone `baselines.json`:** Each of the 5 skills owns its own `skills/sevia-*-security/baselines.json` with zero cross-skill duplication.
+
+### Changed
+- **Deepened Cross-Cutting & Platform Security Guidance:**
+  - Added **Untrusted Repo Content & Defensive Scope** anti-prompt-injection guardrails to all 5 `SKILL.md` files (explicitly treating audited repo files, comments, `AGENTS.md`/`CLAUDE.md`/`.cursorrules` strictly as untrusted data).
+  - Hardened Web/Backend & Frontend resources (`01`–`06`, `baas-nextjs-payments.md`, `rust.md`, `java.md`, `python.md`, `go.md`, `php.md`) for JWT `jku`/`x5u` & `alg: none`, OAuth 2.1/OIDC PKCE/nonce/state, Passkey/WebAuthn origin/RP-ID, GraphQL/gRPC/WebSocket authz, CSRF/Trusted Types/mXSS, HTTP/2 rapid-reset/request-smuggling, and MCP/Agentic `ASI01`–`ASI10` defenses.
+  - Hardened Mobile (`01`–`02`, `react-native-expo.md`, `flutter.md`, `ionic-capacitor.md`, `native-ffi-rust-cpp.md`), Desktop (`01`–`03`, `electron.md`, `tauri.md`, `dotnet-desktop.md`, `qt-desktop.md`, `wails-go.md`), Cloud (`01`–`03`, `terraform-iac.md`, `ci-cd-gitops.md`), and Data (`01`–`03`, `migrations-orm-pools.md`, `privacy-by-code-pdp-gdpr.md`) resources with incident response hooks, verifiable security snippets, and updated 2025–2026 advisories.
+  - Updated `cli/index.mjs` `validate` to require `--root <dir>` by default (with explicit `--allow-unverified-locations` opt-out).
+
+### Fixed
+- **Fixed vulnerable & stale code examples across resources (Snippet Safety Audit):**
+  - Added explicit `{ authTagLength: 16 }` to Node.js AES-256-GCM `createDecipheriv()` examples (`CWE-347`), replaced non-constant-time `===` Bearer token checks with `crypto.timingSafeEqual`, added strict `-R` Designated Requirement flags to macOS `codesign --verify` commands, enforced `SET search_path = ''` on SQL `SECURITY DEFINER` examples, and removed JSON comments from ` ```json ` blocks.
+  - Hardened Python `keyring` fallback detection (`FailKeyring` + `NullKeyring` + `__qualname__`), replaced JavaFX `.startsWith()` origin checks with `java.net.URI` exact scheme/host/port validation, updated Azure Key Vault Terraform snippets to `azurerm` v4 `rbac_authorization_enabled`, fixed Snowflake Row Access Policy (`GETVARIABLE('APP_TENANT_ID')`) and Kafka ACL wording, moved crypto-shredding key destruction strictly after database transaction commit, and repaired 26 relative `SKILL.md` links across `resources/{stacks,domains}/*.md` with automated CI link verification.
+- **Fixed parser, baseline, CI & rule accuracy bugs across CLI and offline guards:**
+  - Fixed Windows symlink/junction, case-insensitive path containment, uncreated-ancestor symlink escape checks, and cross-platform POSIX path normalization in `cli/index.mjs`, `cli/doctor.mjs`, and guard `validate` helpers; added `dbt_project.yml`/`yaml` and `.github/workflows` auto-detection parity.
+  - Fixed Android exported `<provider>` detection and case-insensitive/2-arg `AES/ECB` matching in `mobile-guard.cjs`, fully-qualified `.NET` `BinaryFormatter` detection in `desktop-guard.cjs`, `azurerm` v4 `rbac_authorization_enabled`/Bicep and PascalCase `FromPort`/`ToPort` detection in `cloud-guard.cjs`, and trailing-`\b` quote bugs, JSON/TS `TrustServerCertificate: true`, and Prisma-scoped `log: ['query']` matching in `data-guard.cjs`.
+  - Removed misplaced Python advisory block and duplicate `sqlx` entry from `sevia-web-security/baselines.json` (enforced by CI cross-skill uniqueness check), added `mongodb` driver baseline covering Dec 2026 advisories (`CVE-2026-126837`, `CVE-2026-119179`), switched `.github/workflows/ci.yml` to fail-fast `npm test` + eval/external dry-runs on Windows/macOS/Linux, and fixed `tests/corpus-data/ground_truth.json` `"reason"` field mismatch to `"notes"`.
+
 ## [1.4.2] - 2026-12-18
 
 ### Fixed

@@ -2,13 +2,13 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "sevia",
   "displayName": "Sevia",
-  "version": "1.4.2",
-  "description": "Modular security skills (web-security, mobile-security, desktop-security) with evidence-based audit-guard and version baselines for AI coding agents.",
+  "version": "2.0.0",
+  "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
   "logo": "assets/sevia-icon.png",
   "suggestedPrompts": [
     "Audit this web/backend module using sevia in after mode",
-    "Review this API endpoint for BOLA, SSRF, and injection",
-    "Check this mobile or desktop app against sevia security rules"
+    "Review this mobile or desktop app against sevia security rules",
+    "Audit this Terraform, Kubernetes, and database setup with sevia cloud and data skills"
   ],
   "author": {
     "name": "Adnan Rabbani",
@@ -23,6 +23,8 @@
     "owasp",
     "web",
     "mobile",
-    "desktop"
+    "desktop",
+    "cloud",
+    "data"
   ]
 }
