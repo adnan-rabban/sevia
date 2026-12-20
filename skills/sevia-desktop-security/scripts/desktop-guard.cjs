@@ -5,7 +5,7 @@
  *
  * Usage:
  *   node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]
- *   node desktop-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations]
+ *   node desktop-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]
  *   node desktop-guard.cjs self-test
  */
 
@@ -1659,6 +1659,257 @@ function computeRecommendedResources(stacks) {
   return rec;
 }
 
+const DIAGNOSTIC_CALL_EXTS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.vue',
+  '.svelte',
+  '.py',
+  '.go',
+  '.rs',
+  '.java',
+  '.kt',
+  '.kts',
+  '.swift',
+  '.m',
+  '.mm',
+  '.dart',
+  '.cs',
+  '.php',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.h',
+  '.hpp',
+]);
+
+const DIAGNOSTIC_CALL_RE =
+  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+
+function maskDiagnosticLines(codeLines, ext = '.js') {
+  if (!Array.isArray(codeLines) || codeLines.length === 0) return codeLines;
+  if (ext === '.tf' || ext === '.hcl') {
+    return codeLines.map((lineText) => {
+      if (!lineText || lineText.length > MAX_LINE_LENGTH || !/\berror_message\s*=/.test(lineText)) return lineText;
+      return lineText.replace(
+        /(\berror_message\s*=\s*)"((?:[^"\\]|\\.)*)"/g,
+        (_m, prefix, inner) => `${prefix}"${' '.repeat(inner.length)}"`
+      );
+    });
+  }
+  if (!DIAGNOSTIC_CALL_EXTS.has(ext)) return codeLines;
+
+  const isJs =
+    ext === '.ts' ||
+    ext === '.tsx' ||
+    ext === '.js' ||
+    ext === '.jsx' ||
+    ext === '.mjs' ||
+    ext === '.cjs' ||
+    ext === '.vue' ||
+    ext === '.svelte';
+  const isRust = ext === '.rs';
+  const isGo = ext === '.go';
+  const isPy = ext === '.py';
+  const isAtString = ext === '.cs' || ext === '.m' || ext === '.mm';
+  const MAX_DIAG_SPAN_LINES = 8;
+
+  let diagDepth = 0;
+  let spanRemaining = 0;
+  let inBacktick = false;
+  let interpDepth = 0;
+
+  return codeLines.map((lineText) => {
+    if (!lineText || lineText.length > MAX_LINE_LENGTH) {
+      if (diagDepth > 0 && --spanRemaining <= 0) {
+        diagDepth = 0;
+        inBacktick = false;
+        interpDepth = 0;
+      }
+      return lineText;
+    }
+    if (diagDepth === 0) {
+      DIAGNOSTIC_CALL_RE.lastIndex = 0;
+      if (!DIAGNOSTIC_CALL_RE.test(lineText)) return lineText;
+    }
+
+    const chars = lineText.split('');
+    let i = 0;
+
+    const scanDiagRange = (startIdx) => {
+      let pos = startIdx;
+      while (pos < lineText.length && diagDepth > 0) {
+        const ch = lineText[pos];
+        if (inBacktick) {
+          if (interpDepth > 0) {
+            if (ch === '{') interpDepth++;
+            else if (ch === '}') interpDepth--;
+            pos++;
+            continue;
+          }
+          if (ch === '\\' && pos + 1 < lineText.length) {
+            if (diagDepth === 1) {
+              chars[pos] = ' ';
+              chars[pos + 1] = ' ';
+            }
+            pos += 2;
+            continue;
+          }
+          if (ch === '$' && lineText[pos + 1] === '{') {
+            interpDepth = 1;
+            pos += 2;
+            continue;
+          }
+          if (ch === '`') {
+            inBacktick = false;
+            pos++;
+            continue;
+          }
+          if (diagDepth === 1) chars[pos] = ' ';
+          pos++;
+          continue;
+        }
+        if (isAtString && ch === '@' && lineText[pos + 1] === '"') {
+          let j = pos + 2;
+          while (j < lineText.length) {
+            if (ext === '.cs' && lineText[j] === '"' && lineText[j + 1] === '"') {
+              if (diagDepth === 1) {
+                chars[j] = ' ';
+                chars[j + 1] = ' ';
+              }
+              j += 2;
+              continue;
+            }
+            if (ext !== '.cs' && lineText[j] === '\\' && j + 1 < lineText.length) {
+              if (diagDepth === 1) {
+                chars[j] = ' ';
+                chars[j + 1] = ' ';
+              }
+              j += 2;
+              continue;
+            }
+            if (lineText[j] === '"') break;
+            if (diagDepth === 1) chars[j] = ' ';
+            j++;
+          }
+          pos = j < lineText.length ? j + 1 : lineText.length;
+          continue;
+        }
+        if (ch === '`' && isJs) {
+          inBacktick = true;
+          interpDepth = 0;
+          pos++;
+          continue;
+        }
+        if (ch === '`' && isGo) {
+          let j = pos + 1;
+          while (j < lineText.length && lineText[j] !== '`') {
+            if (diagDepth === 1) chars[j] = ' ';
+            j++;
+          }
+          pos = j < lineText.length ? j + 1 : lineText.length;
+          continue;
+        }
+        if (ch === '"' || (ch === "'" && !isRust)) {
+          const quote = ch;
+          const isPyFString =
+            isPy &&
+            pos > 0 &&
+            /(?:^|[^A-Za-z0-9_])(?:[rRuUbB]?[fF]|[fF][rR])$/.test(lineText.slice(Math.max(0, pos - 3), pos));
+          let j = pos + 1;
+          let pyBrace = 0;
+          while (j < lineText.length) {
+            const c = lineText[j];
+            if (isPyFString) {
+              if (pyBrace > 0) {
+                if (c === '{') pyBrace++;
+                else if (c === '}') pyBrace--;
+                j++;
+                continue;
+              }
+              if (c === '{') {
+                if (lineText[j + 1] === '{') {
+                  if (diagDepth === 1) {
+                    chars[j] = ' ';
+                    chars[j + 1] = ' ';
+                  }
+                  j += 2;
+                  continue;
+                }
+                pyBrace = 1;
+                j++;
+                continue;
+              }
+            }
+            if (c === '\\' && j + 1 < lineText.length) {
+              if (diagDepth === 1) {
+                chars[j] = ' ';
+                chars[j + 1] = ' ';
+              }
+              j += 2;
+              continue;
+            }
+            if (c === quote) break;
+            if (diagDepth === 1) chars[j] = ' ';
+            j++;
+          }
+          pos = j < lineText.length ? j + 1 : lineText.length;
+          continue;
+        }
+        if (ch === '(') diagDepth++;
+        else if (ch === ')') diagDepth--;
+        pos++;
+      }
+      return pos;
+    };
+
+    if (diagDepth > 0) {
+      i = scanDiagRange(0);
+    }
+
+    while (i < lineText.length) {
+      DIAGNOSTIC_CALL_RE.lastIndex = i;
+      const m = DIAGNOSTIC_CALL_RE.exec(lineText);
+      if (!m) break;
+      let preQuote = null;
+      let preEsc = false;
+      for (let k = 0; k < m.index; k++) {
+        const c = lineText[k];
+        if (preQuote) {
+          if (preEsc) preEsc = false;
+          else if (c === '\\' && !(isGo && preQuote === '`')) preEsc = true;
+          else if (c === preQuote) preQuote = null;
+        } else if (c === '"' || (c === "'" && !isRust) || (c === '`' && (isJs || isGo))) {
+          preQuote = c;
+        }
+      }
+      if (preQuote) {
+        i = m.index + m[0].length;
+        continue;
+      }
+      diagDepth = 1;
+      spanRemaining = MAX_DIAG_SPAN_LINES;
+      i = scanDiagRange(m.index + m[0].length);
+    }
+
+    if (diagDepth > 0 && --spanRemaining <= 0) {
+      diagDepth = 0;
+      inBacktick = false;
+      interpDepth = 0;
+    }
+
+    return chars.join('');
+  });
+}
+
+function maskDiagnosticMessageStrings(lineText, ext = '.js') {
+  return maskDiagnosticLines([lineText], ext)[0];
+}
+
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
@@ -1738,10 +1989,13 @@ function buildInventory(targetDir = '.', options = {}) {
     const isFlatpakManifest = FLATPAK_MANIFEST_RE.test(posixRel) || (REVERSE_DNS_FLATPAK_RE.test(base) && FLATPAK_CONTENT_RE.test(content));
     const rawLines = content.split(/\r?\n/);
     const lines = maskFileComments(rawLines, ext);
-    const codeLines = lines.map((lineText) => {
-      if (lineText.length > MAX_LINE_LENGTH) return '';
-      return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
-    });
+    const codeLines = maskDiagnosticLines(
+      lines.map((lineText) => {
+        if (lineText.length > MAX_LINE_LENGTH) return '';
+        return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
+      }),
+      ext
+    );
     const fileHasElectronContext = JS_TS_EXTS.has(ext)
       ? ELECTRON_CONTEXT_RE.test(codeLines.join('\n'))
       : false;
@@ -1944,11 +2198,33 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   ) {
     return `location "${location}" points at a comment-only line; EXPLOITABLE findings must cite executable code or config.`;
   }
+  if (options.codeSnippet !== undefined && options.codeSnippet !== null) {
+    if (typeof options.codeSnippet !== 'string' || options.codeSnippet.replace(/\s+/g, '').length < MIN_CODE_SNIPPET_CHARS) {
+      return `code_snippet must be a string with at least ${MIN_CODE_SNIPPET_CHARS} non-whitespace characters.`;
+    }
+    const snippetTrimmed = options.codeSnippet.trim();
+    const snippetLineCount = Math.max(1, snippetTrimmed.split(/\r?\n/).length);
+    const startIdx = lineNum - 1;
+    const endIdx = Math.min(cached.rawLines.length - 1, lineNum - 1 + snippetLineCount - 1);
+    const sourceSlice =
+      options.rejectCommentLine && cached.maskedLines !== null
+        ? cached.maskedLines.slice(startIdx, endIdx + 1)
+        : cached.rawLines.slice(startIdx, endIdx + 1);
+    const comparableSlice = options.rejectCommentLine
+      ? sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
+      : sourceSlice;
+    const windowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
+    const snippetNorm = snippetTrimmed.replace(/\s+/g, ' ');
+    if (!windowNorm.includes(snippetNorm)) {
+      return `code_snippet does not match actual code around "${location}" on disk.`;
+    }
+  }
   return null;
 }
 
 const TRACE_LINKS = ['entry_point', 'data_flow', 'failed_control', 'impact'];
 const MIN_TRACE_LINK_CHARS = 8;
+const MIN_CODE_SNIPPET_CHARS = 4;
 
 function checkTraceQuality(trace) {
   if (!TRACE_LINKS.every((key) => isNonEmptyString(trace[key]))) return [];
@@ -2007,6 +2283,9 @@ function validateFindings(payload, options = {}) {
     }
   }
 
+  let snippetsVerified = 0;
+  const missingSnippetExploitableIds = [];
+
   payload.findings.forEach((item, index) => {
     const prefix = `findings[${index}] (${item && isNonEmptyString(item.id) ? item.id : 'no-id'})`;
     if (!item || typeof item !== 'object') {
@@ -2023,13 +2302,23 @@ function validateFindings(payload, options = {}) {
     if (!isValidDesktopRule(item.rule)) {
       errors.push(`${prefix}: missing or invalid "rule" (expected DSK-01..16).`);
     }
+    const hasSnippetField = item.code_snippet !== undefined;
+    let snippetFormatValid = true;
+    if (hasSnippetField) {
+      if (typeof item.code_snippet !== 'string' || item.code_snippet.replace(/\s+/g, '').length < MIN_CODE_SNIPPET_CHARS) {
+        errors.push(`${prefix}: "code_snippet" must be a string with at least ${MIN_CODE_SNIPPET_CHARS} non-whitespace characters.`);
+        snippetFormatValid = false;
+      }
+    }
     if (!isNonEmptyString(item.location)) {
       errors.push(`${prefix}: missing "location" (expected "file:line").`);
     } else if (rootDir && rootValid) {
       const locErr = verifyLocationOnDisk(rootDir, item.location, fileLinesCache, {
         rejectCommentLine: item.status === 'EXPLOITABLE',
+        codeSnippet: hasSnippetField && snippetFormatValid ? item.code_snippet : undefined,
       });
       if (locErr) errors.push(`${prefix}: ${locErr}`);
+      else if (hasSnippetField && snippetFormatValid) snippetsVerified++;
     }
     if (!allowedStatuses.has(item.status)) {
       errors.push(`${prefix}: invalid "status" "${item.status}" (must be EXPLOITABLE, UNVERIFIED, or HARDENING).`);
@@ -2058,6 +2347,15 @@ function validateFindings(payload, options = {}) {
       if (item.falsification_checked !== true) {
         errors.push(`${prefix}: EXPLOITABLE finding must set "falsification_checked": true.`);
       }
+      if (!hasSnippetField) {
+        if (options.requireSnippet) {
+          errors.push(
+            `${prefix}: EXPLOITABLE finding requires non-empty "code_snippet" matching the cited location when --require-snippet is set.`
+          );
+        } else if (rootDir && rootValid) {
+          missingSnippetExploitableIds.push(isNonEmptyString(item.id) ? item.id : `findings[${index}]`);
+        }
+      }
     }
     if (item.status === 'UNVERIFIED') {
       if (item.severity !== null && item.severity !== undefined) {
@@ -2074,14 +2372,23 @@ function validateFindings(payload, options = {}) {
     }
   });
 
+  const warnings = [];
+  if (!rootDir && payload.findings.length > 0) {
+    warnings.push('Locations were NOT verified on disk. Re-run with --root <dir> so file:line evidence is checked.');
+  } else if (missingSnippetExploitableIds.length > 0) {
+    warnings.push(
+      `EXPLOITABLE finding(s) omitted "code_snippet" (${missingSnippetExploitableIds.join(', ')}). Quote the cited code so --root verifies content, not only line bounds (or pass --require-snippet to enforce).`
+    );
+  }
   const result = {
     valid: errors.length === 0,
     total_findings: payload.findings.length,
     errors,
     locations_verified: Boolean(rootDir && rootValid),
+    snippets_verified: snippetsVerified,
   };
-  if (!rootDir && payload.findings.length > 0) {
-    result.warnings = ['Locations were NOT verified on disk. Re-run with --root <dir> so file:line evidence is checked.'];
+  if (warnings.length > 0) {
+    result.warnings = warnings;
   }
   return result;
 }
@@ -2731,7 +3038,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node desktop-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations]\n  node desktop-guard.cjs self-test'
+    'Usage:\n  node desktop-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node desktop-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]\n  node desktop-guard.cjs self-test'
   );
 }
 
@@ -2824,6 +3131,7 @@ if (require.main === module) {
     let findingsPath = null;
     let rootDir = null;
     let requireRoot = true;
+    let requireSnippet = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
       if (arg === '--help' || arg === '-h') {
@@ -2833,6 +3141,8 @@ if (require.main === module) {
         requireRoot = true;
       } else if (arg === '--allow-unverified-locations') {
         requireRoot = false;
+      } else if (arg === '--require-snippet') {
+        requireSnippet = true;
       } else if (arg === '--root') {
         const nextVal = rest[++i];
         if (nextVal === undefined || nextVal.startsWith('-')) {
@@ -2868,7 +3178,7 @@ if (require.main === module) {
       console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
       process.exit(1);
     }
-    const result = validateFindings(raw, { rootDir, requireRoot });
+    const result = validateFindings(raw, { rootDir, requireRoot, requireSnippet });
     console.log(JSON.stringify(result, null, 2));
     if (!result.valid) process.exit(1);
   } else if (command === 'self-test') {
@@ -2884,6 +3194,7 @@ const SHARED_CONTRACT = {
   MAX_LINE_LENGTH,
   DEFAULT_MAX_FILES,
   MIN_TRACE_LINK_CHARS,
+  MIN_CODE_SNIPPET_CHARS,
   MAX_COVERAGE_LIST,
   QUIET_IGNORE_DIRS: [...QUIET_IGNORE_DIRS].sort(),
   TRACE_LINKS: [...TRACE_LINKS],
@@ -2900,6 +3211,8 @@ module.exports = {
   isTestOrFixturePath,
   stripInlineComment,
   maskMultilineBlockComments,
+  maskDiagnosticMessageStrings,
+  maskDiagnosticLines,
   checkTraceQuality,
   SHARED_CONTRACT,
   ENTRY_POINT_PATTERNS,

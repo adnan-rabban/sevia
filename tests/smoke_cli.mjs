@@ -1166,6 +1166,100 @@ try {
     })})`
   );
 
+  // Regression (Fase 72): diagnostic error message strings yield 0 FP across web/data & validate enforces code_snippet
+  const diagRoot = path.join(tmp, "diag-and-snippet");
+  fs.mkdirSync(path.join(diagRoot, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(diagRoot, "src", "config.ts"),
+    [
+      'export function validateDb(url: string) {',
+      '  if (url.includes("disable")) throw new Error("sslmode=disable is forbidden in prod");',
+      '  if (!url) throw new Error("rejectUnauthorized: false is forbidden");',
+      '  const b = 1 + 2; // rejectUnauthorized: false',
+      '  return b;',
+      '}',
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const diagInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", diagRoot, "--platform", "all"],
+    { encoding: "utf8" }
+  );
+  const diagJson = JSON.parse(diagInv.stdout);
+  assert(
+    diagInv.status === 0 && diagJson.total_red_flags === 0,
+    `diagnostic Error() strings must yield 0 red flags across all platforms (got ${diagJson.total_red_flags})`
+  );
+
+  const fabricatedFindings = path.join(tmp, "fabricated-findings.json");
+  fs.writeFileSync(
+    fabricatedFindings,
+    JSON.stringify({
+      findings: [
+        {
+          id: "FAB-01",
+          rule: "SEC-08",
+          status: "EXPLOITABLE",
+          severity: "CRITICAL",
+          location: "src/config.ts:4",
+          code_snippet: "rejectUnauthorized: false",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "Public HTTPS request handler connects to upstream API",
+            data_flow: "Upstream client passes TLS config with rejectUnauthorized false",
+            failed_control: "TLS certificate verification disabled in production",
+            impact: "MITM attacker can intercept credentials and session tokens",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const fabVal = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", fabricatedFindings, "--root", diagRoot, "--require-snippet"],
+    { encoding: "utf8" }
+  );
+  assert(
+    fabVal.status !== 0 && fabVal.stdout.includes("code_snippet does not match"),
+    "CLI validate rejects fabricated CRITICAL finding citing inline comment/mismatched code_snippet"
+  );
+
+  const realSnippetFindings = path.join(tmp, "real-snippet-findings.json");
+  fs.writeFileSync(
+    realSnippetFindings,
+    JSON.stringify({
+      findings: [
+        {
+          id: "REAL-01",
+          rule: "SEC-08",
+          status: "EXPLOITABLE",
+          severity: "HIGH",
+          location: "src/config.ts:4",
+          code_snippet: "const b = 1 + 2;",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "Public HTTPS request handler executes config helper",
+            data_flow: "Unvalidated numeric computation flows to response",
+            failed_control: "Missing domain constraint on configuration value",
+            impact: "Demonstrates exact on-disk code_snippet verification succeeds",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const realSnippetVal = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", realSnippetFindings, "--root", diagRoot, "--require-snippet"],
+    { encoding: "utf8" }
+  );
+  assert(
+    realSnippetVal.status === 0 && JSON.parse(realSnippetVal.stdout).snippets_verified === 1,
+    "CLI validate --require-snippet passes when code_snippet matches actual executable code on disk"
+  );
+
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

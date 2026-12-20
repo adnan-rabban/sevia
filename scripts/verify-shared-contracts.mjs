@@ -406,6 +406,7 @@ function checkGuardContracts(skills) {
   check(baseContract.MAX_LINE_LENGTH === 4096, `SHARED_CONTRACT.MAX_LINE_LENGTH must be 4096`);
   check(baseContract.DEFAULT_MAX_FILES === 15000, `SHARED_CONTRACT.DEFAULT_MAX_FILES must be 15000`);
   check(baseContract.MIN_TRACE_LINK_CHARS === 8, `SHARED_CONTRACT.MIN_TRACE_LINK_CHARS must be 8`);
+  check(baseContract.MIN_CODE_SNIPPET_CHARS === 4, `SHARED_CONTRACT.MIN_CODE_SNIPPET_CHARS must be 4`);
   check(baseContract.MAX_COVERAGE_LIST === 50, `SHARED_CONTRACT.MAX_COVERAGE_LIST must be 50`);
   check(
     deepEqual(baseContract.TRACE_LINKS, ["entry_point", "data_flow", "failed_control", "impact"]),
@@ -430,6 +431,7 @@ function checkGuardContracts(skills) {
       "MAX_LINE_LENGTH",
       "DEFAULT_MAX_FILES",
       "MIN_TRACE_LINK_CHARS",
+      "MIN_CODE_SNIPPET_CHARS",
       "MAX_COVERAGE_LIST",
       "QUIET_IGNORE_DIRS",
       "TRACE_LINKS",
@@ -451,6 +453,8 @@ function checkGuardContracts(skills) {
       "isTestOrFixturePath",
       "stripInlineComment",
       "maskMultilineBlockComments",
+      "maskDiagnosticMessageStrings",
+      "maskDiagnosticLines",
       "checkTraceQuality",
     ]) {
       check(typeof entry.mod[fnName] === "function", `${entry.name}: missing exported function ${fnName}`);
@@ -484,6 +488,7 @@ function checkGuardContracts(skills) {
         "/* multi-line block comment start",
         "   inside block comment",
         "*/ const afterBlock = 1;",
+        "const b = a + 1; // rejectUnauthorized: false",
       ].join("\n") + "\n",
       "utf8"
     );
@@ -515,6 +520,59 @@ function checkGuardContracts(skills) {
       check(
         maskedBacktick[3].includes("const after = true;"),
         `${entry.name}: multi-line backtick template literal containing /* must not blind subsequent lines`
+      );
+
+      // 3a. Diagnostic/error message string masking parity (Issue #4)
+      check(
+        !m.maskDiagnosticMessageStrings('throw new Error("sslmode=disable is forbidden in prod");', ".ts").includes("sslmode=disable"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask error message strings (sslmode=disable)`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings('throw new Error("rejectUnauthorized: false is forbidden");', ".js").includes("rejectUnauthorized"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask error message strings (rejectUnauthorized)`
+      );
+      const multiDiag = m.maskDiagnosticLines(
+        ['throw new Error(', '  "sslmode=disable is forbidden"', ');', 'const keep = "sslmode=disable";'],
+        ".ts"
+      );
+      check(
+        !multiDiag[1].includes("sslmode=disable") && multiDiag[3].includes("sslmode=disable"),
+        `${entry.name}: maskDiagnosticLines must mask multi-line Error() strings without blinding subsequent config strings`
+      );
+      const consoleMixed = m.maskDiagnosticMessageStrings('console.log("Invalid password", user.password);', ".ts");
+      check(
+        !consoleMixed.includes("Invalid password") && consoleMixed.includes("user.password"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask log message literals while preserving variable arguments`
+      );
+      const tplDiag = m.maskDiagnosticMessageStrings('console.log(`password=${user.password}`);', ".ts");
+      check(
+        !tplDiag.includes("password=") && tplDiag.includes("${user.password}"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask static template text while preserving \${expr}`
+      );
+      const nestedSink = m.maskDiagnosticMessageStrings('console.log(execSync("rm -rf /"));', ".js");
+      check(
+        nestedSink.includes('execSync("rm -rf /")'),
+        `${entry.name}: maskDiagnosticMessageStrings must preserve nested function call arguments at depth >= 2`
+      );
+      check(
+        m.maskDiagnosticMessageStrings('const PG_URL = "postgresql://app@db.prod/app?sslmode=disable";', ".ts").includes("sslmode=disable"),
+        `${entry.name}: maskDiagnosticMessageStrings must never mask non-diagnostic config strings`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings("fn f<'a>() { panic!(\"danger_accept_invalid_certs(true)\"); }", ".rs").includes("danger_accept_invalid_certs"),
+        `${entry.name}: maskDiagnosticMessageStrings must handle Rust lifetimes before panic!()`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings('raise ValueError("verify=False is forbidden")', ".py").includes("verify=False"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask Python raise exception strings`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings('return fmt.Errorf("InsecureSkipVerify: true not allowed")', ".go").includes("InsecureSkipVerify"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask Go fmt.Errorf strings`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings('  error_message = "http_tokens = optional is forbidden"', ".tf").includes("http_tokens"),
+        `${entry.name}: maskDiagnosticMessageStrings must mask Terraform validation error_message strings`
       );
 
       // 3b. Missing/unreadable inventory target & unscanned_languages directories coverage parity
@@ -560,6 +618,41 @@ function checkGuardContracts(skills) {
       });
 
       check(m.validateFindings(mkPayload(), { rootDir: tmpDir }).valid, `${entry.name}: valid finding passes with rootDir`);
+      // 4b. code_snippet on-disk verification & --require-snippet parity (Issue #3)
+      const withValidSnippet = m.validateFindings(mkPayload({ code_snippet: "const liveCode = true;" }), {
+        rootDir: tmpDir,
+        requireSnippet: true,
+      });
+      check(
+        withValidSnippet.valid && withValidSnippet.snippets_verified === 1 && !withValidSnippet.warnings,
+        `${entry.name}: valid matching code_snippet passes --require-snippet with snippets_verified=1 and no warnings`
+      );
+      const withWrongSnippet = m.validateFindings(
+        mkPayload({ location: "app.js:7", code_snippet: "rejectUnauthorized: false" }),
+        { rootDir: tmpDir }
+      );
+      check(
+        !withWrongSnippet.valid && withWrongSnippet.errors.some((e) => e.includes("code_snippet does not match")),
+        `${entry.name}: rejects fabricated or comment-only code_snippet that does not match actual executable code on disk`
+      );
+      const withShortSnippet = m.validateFindings(mkPayload({ code_snippet: ";" }), { rootDir: tmpDir });
+      check(
+        !withShortSnippet.valid && withShortSnippet.errors.some((e) => e.includes("code_snippet")),
+        `${entry.name}: rejects trivial short code_snippet (< 4 non-whitespace chars)`
+      );
+      const omittedSnippetWarn = m.validateFindings(mkPayload(), { rootDir: tmpDir });
+      check(
+        omittedSnippetWarn.valid &&
+          omittedSnippetWarn.snippets_verified === 0 &&
+          Array.isArray(omittedSnippetWarn.warnings) &&
+          omittedSnippetWarn.warnings.some((w) => w.includes("code_snippet")),
+        `${entry.name}: warns when EXPLOITABLE finding omits code_snippet with --root`
+      );
+      const omittedSnippetStrict = m.validateFindings(mkPayload(), { rootDir: tmpDir, requireSnippet: true });
+      check(
+        !omittedSnippetStrict.valid && omittedSnippetStrict.errors.some((e) => e.includes("--require-snippet")),
+        `${entry.name}: requireSnippet rejects EXPLOITABLE finding without code_snippet`
+      );
       check(!m.validateFindings(mkPayload({ location: "app.js:2" }), { rootDir: tmpDir }).valid, `${entry.name}: rejects blank line`);
       check(!m.validateFindings(mkPayload({ location: "app.js:3" }), { rootDir: tmpDir }).valid, `${entry.name}: rejects // comment EXPLOITABLE`);
       check(!m.validateFindings(mkPayload({ location: "app.js:5" }), { rootDir: tmpDir }).valid, `${entry.name}: rejects /* */ comment EXPLOITABLE`);
@@ -619,6 +712,29 @@ function checkGuardContracts(skills) {
       check(
         withRoot.status === 0 && parsedWithRoot?.valid === true && parsedWithRoot?.locations_verified === true,
         `${entry.name}: CLI validate --root must pass with locations_verified=true`
+      );
+
+      const cliRequireSnippetFail = spawnSync(
+        process.execPath,
+        [entry.guardPath, "validate", findingsFile, "--root", tmpDir, "--require-snippet"],
+        { encoding: "utf8" }
+      );
+      check(
+        cliRequireSnippetFail.status !== 0 && cliRequireSnippetFail.stdout.includes("--require-snippet"),
+        `${entry.name}: CLI validate --require-snippet rejects EXPLOITABLE finding without code_snippet`
+      );
+
+      const snippetFindingsFile = path.join(tmpDir, `${entry.name}-findings-snippet.json`);
+      fs.writeFileSync(snippetFindingsFile, JSON.stringify(mkPayload({ code_snippet: "const liveCode = true;" }), null, 2), "utf8");
+      const cliRequireSnippetPass = spawnSync(
+        process.execPath,
+        [entry.guardPath, "validate", snippetFindingsFile, "--root", tmpDir, "--require-snippet"],
+        { encoding: "utf8" }
+      );
+      const parsedSnippetPass = cliRequireSnippetPass.status === 0 ? JSON.parse(cliRequireSnippetPass.stdout) : null;
+      check(
+        cliRequireSnippetPass.status === 0 && parsedSnippetPass?.valid === true && parsedSnippetPass?.snippets_verified === 1,
+        `${entry.name}: CLI validate --require-snippet passes when code_snippet matches disk`
       );
     }
   } finally {

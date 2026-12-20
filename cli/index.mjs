@@ -231,7 +231,7 @@ function printHelp(themeMode) {
       "",
       palette.boldFg("Audit Guard Subcommands"),
       `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --fail-on-red-flags, --include-tests)`,
-      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --allow-unverified-locations)`,
+      `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --require-snippet, --allow-unverified-locations)`,
       `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, desktop, cloud, and data guards`,
       `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | cloud | data | all (default: auto)`,
     ],
@@ -594,7 +594,7 @@ function printGuardHelp() {
     [
       "Usage:",
       "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|cloud|data|all] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
-      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop|cloud|data] --root <dir> [--allow-unverified-locations]",
+      "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop|cloud|data] --root <dir> [--require-snippet] [--allow-unverified-locations]",
       "  npx sevia self-test [--platform auto|web|mobile|desktop|cloud|data|all]",
     ].join("\n")
   );
