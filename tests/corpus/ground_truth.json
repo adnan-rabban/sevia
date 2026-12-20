@@ -2,7 +2,7 @@
   "schema_version": 1,
   "corpus_name": "sevia-multi-stack-corpus-v1",
   "license": "MIT",
-  "provenance": "Balanced multi-stack evaluation corpus (45 vulnerable cases and 45 safe counterparts across 7 stacks: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS).",
+  "provenance": "Balanced multi-stack evaluation corpus (48 vulnerable cases and 48 safe counterparts across 7 stacks: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS).",
   "cases": [
     {
       "id": "node-tls-reject-false",
@@ -23,7 +23,7 @@
       "rule": "SEC-02",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "js_fallback_secret",
+      "expected_red_flag_id": "hardcoded_fallback_secret",
       "notes": "Hardcoded fallback JWT secret via || operator"
     },
     {
@@ -171,6 +171,69 @@
       "notes": "Scopes order lookup by authenticated req.user.id"
     },
     {
+      "id": "node-secret-backtick-fallback",
+      "stack": "node",
+      "file": "node/secret_backtick_vuln.js",
+      "line": 4,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "hardcoded_fallback_secret",
+      "notes": "STRIPE_SECRET_KEY / NEXTAUTH_SECRET fallback via static backtick template literal"
+    },
+    {
+      "id": "node-safe-secret-fallback-decoy",
+      "stack": "node",
+      "file": "node/secret_fallback_safe.js",
+      "line": 4,
+      "rule": "SEC-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Env-to-env fallback and non-secret public Firebase key default must produce 0 FP"
+    },
+    {
+      "id": "node-secret-direct-literal",
+      "stack": "node",
+      "file": "node/secret_literal_vuln.js",
+      "line": 4,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "hardcoded_provider_or_literal_secret",
+      "notes": "Direct string literal assigned to JWT_SECRET constant"
+    },
+    {
+      "id": "node-safe-secret-literal-decoy",
+      "stack": "node",
+      "file": "node/secret_literal_safe.js",
+      "line": 4,
+      "rule": "SEC-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Header constant name JWT_SECRET_HEADER and template placeholder <INSERT_SECRET> must produce 0 FP"
+    },
+    {
+      "id": "node-exec-template-injection",
+      "stack": "node",
+      "file": "node/exec_template_vuln.js",
+      "line": 6,
+      "rule": "SEC-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "node_shell_command_injection",
+      "notes": "Interpolated template literal passed to child_process exec()"
+    },
+    {
+      "id": "node-safe-exec-decoy",
+      "stack": "node",
+      "file": "node/exec_safe.js",
+      "line": 6,
+      "rule": "SEC-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "execFile with argv array, spawn shell: false with ['shell: true'] arg, and RegExp.exec() must produce 0 FP"
+    },
+    {
       "id": "py-getenv-fallback",
       "stack": "python",
       "file": "python/getenv_fallback_vuln.py",
@@ -178,7 +241,7 @@
       "rule": "SEC-02",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "py_fallback_secret",
+      "expected_red_flag_id": "hardcoded_fallback_secret",
       "notes": "Hardcoded fallback secret via os.getenv() default argument"
     },
     {
@@ -188,8 +251,9 @@
       "line": 2,
       "rule": "SEC-02",
       "vulnerable": true,
-      "expected_tier": "known_regex_gap",
-      "notes": "Direct string literal assigned to SECRET_KEY (synthetic non-provider string)"
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "hardcoded_provider_or_literal_secret",
+      "notes": "Direct string literal assigned to SECRET_KEY constant"
     },
     {
       "id": "py-pickle-loads",
