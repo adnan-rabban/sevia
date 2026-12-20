@@ -5,8 +5,8 @@ Briefly describe what this PR changes and why.
 ## Scope
 
 - [ ] Security rule or deep-dive resource (`skills/*/SKILL.md`, `skills/*/resources/`)
-- [ ] Guard script (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`)
-- [ ] Version baselines (`skills/web-security/baselines.json` or `scripts/check-baselines.mjs`)
+- [ ] Guard script (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`, `cloud-guard.cjs`, `data-guard.cjs`)
+- [ ] Version baselines (`skills/sevia-*-security/baselines.json` or `scripts/check-baselines.mjs`)
 - [ ] Evaluation corpus or tests (`tests/`)
 - [ ] CLI installer or documentation (`cli/`, `README.md`, `CONTRIBUTING.md`)
 
@@ -19,8 +19,8 @@ Briefly describe what this PR changes and why.
 ## Guardrail Checklist
 
 - [ ] Zero new runtime dependencies (Node.js `>= 22`)
-- [ ] No cross-skill file dependencies between `web-security`, `mobile-security`, and `desktop-security`
+- [ ] No cross-skill file dependencies between `sevia-web-security`, `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security`
 - [ ] `RED_FLAG_RULES` stays within `<= 40` per guard with `0%` false positives on hardened and `safe_decoy` fixtures
-- [ ] `SKILL.md` stays within size caps (`<= 20 KB` web, `<= 12 KB` mobile/desktop) and quotes any frontmatter scalar containing `: `
+- [ ] `SKILL.md` stays within size caps (`<= 20 KB` web, `<= 12 KB` mobile/desktop/cloud/data) and quotes any frontmatter scalar containing `: `
 - [ ] No hardcoded baseline `X.Y.Z` versions in `.md` or `.cjs` files
 - [ ] Synthetic placeholder values only in any `tests/corpus/` additions (no real provider secret prefixes)

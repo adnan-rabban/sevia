@@ -8,9 +8,9 @@ body:
       label: Proposal area
       options:
         - Security rule / deep-dive resource (Tell / Why / Fix)
-        - Version floor update (skills/web-security/baselines.json)
-        - Evaluation corpus case (tests/corpus/)
-        - Guard pattern (audit-guard.cjs / mobile-guard.cjs / desktop-guard.cjs)
+        - Version floor update (skills/sevia-*-security/baselines.json)
+        - Evaluation corpus case (tests/corpus*/)
+        - Guard pattern (audit-guard.cjs / mobile-guard.cjs / desktop-guard.cjs / cloud-guard.cjs / data-guard.cjs)
     validations:
       required: true
 
@@ -19,9 +19,11 @@ body:
     attributes:
       label: Target platform
       options:
-        - web-security
-        - mobile-security
-        - desktop-security
+        - sevia-web-security
+        - sevia-mobile-security
+        - sevia-desktop-security
+        - sevia-cloud-security
+        - sevia-data-security
         - All platforms
     validations:
       required: true

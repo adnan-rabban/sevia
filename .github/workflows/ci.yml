@@ -21,6 +21,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -30,16 +32,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate all skills, rules, baselines, and plugin manifests
-        run: python tests/validate_skills.py
+      - name: Run full validation, snippet linter, 5-guard self-test, benchmark, corpus, smoke tests, and contract verifier
+        run: npm test
 
-      - name: Run audit-guard self-test, contract benchmark, corpus eval, and cross-OS CLI smoke tests
-        run: |
-          node cli/index.mjs self-test
-          node tests/benchmark_guard.mjs
-          node tests/score_corpus.mjs
-          node tests/smoke_cli.mjs
-          node cli/index.mjs --help
+      - name: Verify adversarial LLM eval and external benchmark manifests (offline dry-run)
+        run: node tests/eval-llm/run-eval.mjs --dry-run && node tests/external/run-external-bench.mjs --dry-run
 
       - name: Verify npm package contents
         run: npm pack --dry-run

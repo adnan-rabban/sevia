@@ -11,22 +11,26 @@ on:
         default: "14"
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+permissions: {}
 
 concurrency:
   group: check-baselines
   cancel-in-progress: false
 
 jobs:
-  check:
+  baselines:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      updated: ${{ steps.check.outputs.updated }}
+      date: ${{ steps.check.outputs.date }}
+      stale_count: ${{ steps.check.outputs.stale_count }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          token: ${{ secrets.PR_USER_TOKEN || github.token }}
+          persist-credentials: false
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -46,6 +50,67 @@ jobs:
         if: steps.check.outputs.updated == 'true'
         run: python3 tests/validate_skills.py
 
+      - name: Append sanitized baseline summary to Step Summary
+        if: always()
+        env:
+          BASELINE_REPORT_PATH: ${{ runner.temp }}/baselines-report.json
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cleanText = (s, max = 180) =>
+              String(s || "")
+                .replace(/[\r\n\t]+/g, " ")
+                .replace(/[<>]/g, "")
+                .replace(/\|/g, "\\|")
+                .replace(/[`*~[\]]/g, "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, max);
+
+            let base = null;
+            try {
+              const p = process.env.BASELINE_REPORT_PATH;
+              if (p && fs.existsSync(p)) base = JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
+            } catch {}
+
+            const today = new Date().toISOString().slice(0, 10);
+            const baseChanges = Array.isArray(base?.changes) ? base.changes : [];
+            const staleWarnings = Array.isArray(base?.stale_warnings) ? base.stale_warnings : [];
+            const lines = [
+              `## sevia Security Baselines (${today})`,
+              "",
+              `- Trigger: \`${cleanText(process.env.EVENT_NAME || "manual", 40)}\``,
+              `- Baselines status: ${base ? (base.updated ? `**Updated (${baseChanges.length} bumps)**` : `Up to date (last updated \`${cleanText(base.last_updated || "unknown", 20)}\`)`) : "**Unavailable**"}`,
+              `- Stale manual baselines (>30d): **${staleWarnings.length}**`,
+              "",
+            ];
+            if (Array.isArray(base?.fetch_warnings) && base.fetch_warnings.length > 0) {
+              lines.push("### Baselines Upstream Warnings", "");
+              for (const w of base.fetch_warnings.slice(0, 10)) {
+                lines.push(`- ${cleanText(w, 180)}`);
+              }
+              lines.push("");
+            }
+            if (baseChanges.length > 0) {
+              lines.push("### Baseline Version Bumps", "");
+              for (const c of baseChanges.slice(0, 40)) {
+                lines.push(`- ${cleanText(c.replace(/^\s*-\s*/, ""), 200)}`);
+              }
+              lines.push("");
+            }
+            if (staleWarnings.length > 0) {
+              lines.push("### Stale Manual Baselines", "");
+              for (const w of staleWarnings) {
+                lines.push(`- \`${cleanText(w.target, 60)}\`: ${cleanText(w.message, 200)}`);
+              }
+              lines.push("");
+            }
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`, "utf8");
+            }
+          '
+
       - name: Open or update rolling Pull Request for updated baselines
         if: steps.check.outputs.updated == 'true'
         env:
@@ -55,10 +120,11 @@ jobs:
           UPDATE_DATE: ${{ steps.check.outputs.date }}
         run: |
           BRANCH="chore/security-baselines"
+          gh auth setup-git
           git config user.name "$COMMIT_NAME"
           git config user.email "$COMMIT_EMAIL"
           git checkout -B "$BRANCH"
-          git add skills/web-security/baselines.json
+          git add skills/sevia-*-security/baselines.json
           git commit -m "chore(baselines): bump patched versions (${UPDATE_DATE})"
           git fetch origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null || true
           git push --force-with-lease origin "$BRANCH"
@@ -76,7 +142,25 @@ jobs:
               --body-file .baseline-summary.md
           fi
 
-      - name: Run multi-platform advisory radar (Web, Mobile, Desktop)
+  radar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has_issue_items: ${{ steps.summary.outputs.has_issue_items }}
+      radar_ok: ${{ steps.summary.outputs.radar_ok }}
+      radar_healthy: ${{ steps.summary.outputs.radar_healthy }}
+      issue_body_gz_b64: ${{ steps.summary.outputs.issue_body_gz_b64 }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+
+      - name: Run multi-platform advisory radar (Web, Mobile, Desktop, Cloud, Data)
         id: radar
         continue-on-error: true
         env:
@@ -104,15 +188,14 @@ jobs:
         id: summary
         if: always()
         env:
-          BASELINE_REPORT_PATH: ${{ runner.temp }}/baselines-report.json
           RADAR_REPORT_PATH: ${{ runner.temp }}/radar-report.json
-          ISSUE_BODY_PATH: ${{ runner.temp }}/rolling-issue.md
           RADAR_OUTCOME: ${{ steps.radar.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           node -e '
             const fs = require("node:fs");
+            const zlib = require("node:zlib");
 
             const readJsonSafe = (p) => {
               try {
@@ -134,14 +217,59 @@ jobs:
             const today = new Date().toISOString().slice(0, 10);
             const runUrl = process.env.RUN_URL || "";
             const eventName = process.env.EVENT_NAME || "manual";
-            const base = readJsonSafe(process.env.BASELINE_REPORT_PATH);
+            const baselineFiles = [
+              "skills/sevia-web-security/baselines.json",
+              "skills/sevia-mobile-security/baselines.json",
+              "skills/sevia-desktop-security/baselines.json",
+              "skills/sevia-cloud-security/baselines.json",
+              "skills/sevia-data-security/baselines.json",
+            ];
             const radar = process.env.RADAR_OUTCOME === "success" ? readJsonSafe(process.env.RADAR_REPORT_PATH) : null;
             const radarOk = Boolean(radar && radar.platforms);
             const radarWarnings = radarOk && Array.isArray(radar.warnings) ? radar.warnings : [];
             const radarHealthy = radarOk && radarWarnings.length === 0;
 
-            const staleWarnings = Array.isArray(base?.stale_warnings) ? base.stale_warnings : [];
-            const baseChanges = Array.isArray(base?.changes) ? base.changes : [];
+            const staleWarnings = [];
+            const nowMs = Date.now();
+            const dayMs = 24 * 60 * 60 * 1000;
+            for (const bPath of baselineFiles) {
+              const baselines = readJsonSafe(bPath);
+              if (!baselines || typeof baselines !== "object") continue;
+              const staleAfterDays = baselines.freshness_policy?.stale_after_days ?? 45;
+              const lastUpd = typeof baselines.last_updated === "string" ? Date.parse(baselines.last_updated) : NaN;
+              if (!Number.isNaN(lastUpd)) {
+                const ageDays = Math.floor((nowMs - lastUpd) / dayMs);
+                if (ageDays > staleAfterDays) {
+                  staleWarnings.push({
+                    target: bPath,
+                    message: `${bPath} last_updated is ${ageDays} days old (${baselines.last_updated}, policy stale_after_days=${staleAfterDays}); review upstream runtimes and advisories.`,
+                  });
+                }
+              }
+              for (const [ecoName, eco] of Object.entries(baselines.ecosystems || {})) {
+                const meta = eco?.manual_review_metadata;
+                if (!meta || typeof meta !== "object") continue;
+                for (const [key, entry] of Object.entries(meta)) {
+                  const reviewed = entry && typeof entry.last_reviewed === "string" ? Date.parse(entry.last_reviewed) : NaN;
+                  const target = `${bPath}:${ecoName}.${key}`;
+                  if (Number.isNaN(reviewed)) {
+                    staleWarnings.push({
+                      target,
+                      message: `${target} is missing a valid last_reviewed date.`,
+                    });
+                    continue;
+                  }
+                  const ageDays = Math.floor((nowMs - reviewed) / dayMs);
+                  if (ageDays > 30) {
+                    staleWarnings.push({
+                      target,
+                      message: `manual baseline "${target}" was last reviewed ${ageDays} days ago (${entry.last_reviewed}); verify upstream releases.`,
+                    });
+                  }
+                }
+              }
+            }
+
             const kevUncovered = [];
             const highLeads = [];
             const otherUncovered = [];
@@ -173,39 +301,18 @@ jobs:
 
             const kevVersionNote = radarOk && radar.kev_catalog_version ? `, CISA KEV \`${cleanText(radar.kev_catalog_version, 24)}\`` : "";
             const summaryLines = [
-              `## sevia Security Baselines & Radar (${today})`,
+              `## sevia Multi-Platform Security Radar (${today})`,
               "",
               `- Trigger: \`${cleanText(eventName, 40)}\``,
-              `- Baselines status: ${base ? (base.updated ? `**Updated (${baseChanges.length} bumps)**` : `Up to date (last updated \`${cleanText(base.last_updated || "unknown", 20)}\`)`) : "**Unavailable**"}`,
               `- Stale manual baselines (>30d): **${staleWarnings.length}**`,
-              `- Multi-platform radar: ${radarOk ? (radarHealthy ? `OK (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`, sources: \`${(radar.sources || []).join("+")}\`${kevVersionNote})` : `**Partial / degraded (${radarWarnings.length} feed warning(s))** (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`${kevVersionNote})`) : "**Degraded / failed**"}`,
+              `- Multi-platform radar (5 platforms): ${radarOk ? (radarHealthy ? `OK (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`, sources: \`${(radar.sources || []).join("+")}\`${kevVersionNote})` : `**Partial / degraded (${radarWarnings.length} feed warning(s))** (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`${kevVersionNote})`) : "**Degraded / failed**"}`,
               `- Uncovered CISA \`[KEV]\` actively exploited CVEs: **${kevUncovered.length}**`,
               "",
             ];
 
-            if (Array.isArray(base?.fetch_warnings) && base.fetch_warnings.length > 0) {
-              summaryLines.push("### Baselines Upstream Warnings", "");
-              for (const w of base.fetch_warnings.slice(0, 10)) {
-                summaryLines.push(`- ${cleanText(w, 180)}`);
-              }
-              summaryLines.push("");
-            }
-
-            if (baseChanges.length > 0) {
-              summaryLines.push("### Baseline Version Bumps", "", ...baseChanges, "");
-            }
-
-            if (staleWarnings.length > 0) {
-              summaryLines.push("### Stale Manual Baselines", "");
-              for (const w of staleWarnings) {
-                summaryLines.push(`- \`${cleanText(w.target, 60)}\`: ${cleanText(w.message, 200)}`);
-              }
-              summaryLines.push("");
-            }
-
             if (radarOk) {
               summaryLines.push(
-                "### Multi-Platform Advisory Radar",
+                "### Multi-Platform Advisory Radar (Web, Mobile, Desktop, Cloud, Data)",
                 "",
                 "| Platform | Watched (pkgs/repos/nvd) | Advisories | `[KEV]` | Covered | Uncovered | HIGH/CRIT Leads |",
                 "|---|---:|---:|---:|---:|---:|---:|"
@@ -213,7 +320,7 @@ jobs:
               for (const [platform, data] of Object.entries(radar.platforms)) {
                 const platHighLeads = highLeads.filter((x) => x.platform === platform).length;
                 summaryLines.push(
-                  `| \`${platform}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | **${data.kev_count || 0}** | ${data.covered_count} | ${data.uncovered_count} | **${platHighLeads}** |`
+                  `| \`${cleanText(platform, 20)}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | **${data.kev_count || 0}** | ${data.covered_count} | ${data.uncovered_count} | **${platHighLeads}** |`
                 );
               }
               summaryLines.push("");
@@ -224,7 +331,7 @@ jobs:
                 summaryLines.push("|---|---|---|---|---|---|---|");
                 for (const item of kevUncovered.slice(0, 40)) {
                   summaryLines.push(
-                    `| **[KEV] ${item.severity}** | \`${item.platform}\` | ${cleanText(item.published, 16)} | \`${cleanText(item.id, 40)}\` | \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\` | \`${cleanText(item.source, 20)}\` | ${cleanText(item.summary, 120)} |`
+                    `| **[KEV] ${item.severity}** | \`${cleanText(item.platform, 20)}\` | ${cleanText(item.published, 16)} | \`${cleanText(item.id, 40)}\` | \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\` | \`${cleanText(item.source, 20)}\` | ${cleanText(item.summary, 120)} |`
                   );
                 }
                 summaryLines.push("");
@@ -236,7 +343,7 @@ jobs:
                 summaryLines.push("|---|---|---|---|---|---|---|");
                 for (const item of highLeads.slice(0, 40)) {
                   summaryLines.push(
-                    `| **${item.severity}** | \`${item.platform}\` | ${cleanText(item.published, 16)} | \`${cleanText(item.id, 40)}\` | \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\` | \`${cleanText(item.source, 20)}\` | ${cleanText(item.summary, 120)} |`
+                    `| **${item.severity}** | \`${cleanText(item.platform, 20)}\` | ${cleanText(item.published, 16)} | \`${cleanText(item.id, 40)}\` | \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\` | \`${cleanText(item.source, 20)}\` | ${cleanText(item.summary, 120)} |`
                   );
                 }
                 if (highLeads.length > 40) {
@@ -249,7 +356,7 @@ jobs:
                 summaryLines.push(`<details><summary>Other uncovered advisories (BUMP-only or MEDIUM): ${otherUncovered.length}</summary>`, "");
                 for (const item of otherUncovered.slice(0, 40)) {
                   summaryLines.push(
-                    `- [${item.severity}] \`${item.platform}\` ${cleanText(item.published, 16)} \`${cleanText(item.id, 40)}\` (\`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`) — ${cleanText(item.summary, 120)}`
+                    `- [${item.severity}] \`${cleanText(item.platform, 20)}\` ${cleanText(item.published, 16)} \`${cleanText(item.id, 40)}\` (\`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`) — ${cleanText(item.summary, 120)}`
                   );
                 }
                 summaryLines.push("", "</details>", "");
@@ -272,7 +379,7 @@ jobs:
             const issueLines = [
               "<!-- sevia-security-radar-rolling-issue -->",
               `> Automated rolling tracker updated in-place by [Check Security Baselines](${runUrl}) on **${today}**.`,
-              "> Covers uncovered CISA `[KEV]` actively exploited CVEs, `HIGH`/`CRITICAL` pattern or config leads across Web, Mobile, and Desktop, plus manual baselines older than 30 days.",
+              "> Covers uncovered CISA `[KEV]` actively exploited CVEs, `HIGH`/`CRITICAL` pattern or config leads across Web, Mobile, Desktop, Cloud, and Data, plus manual baselines older than 30 days.",
               "",
             ];
 
@@ -285,7 +392,7 @@ jobs:
                     : "";
                   const due = item.kev_due_date ? ` due:\`${cleanText(item.kev_due_date, 16)}\`` : "";
                   issueLines.push(
-                    `- [ ] **[KEV] ${item.severity}** \`${item.platform}\` \`${cleanText(item.id, 40)}\` (${cleanText(item.published, 16)}${due}) — \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`${fix} [\`${cleanText(item.source, 20)}\`]: ${cleanText(item.summary, 140)}`
+                    `- [ ] **[KEV] ${item.severity}** \`${cleanText(item.platform, 20)}\` \`${cleanText(item.id, 40)}\` (${cleanText(item.published, 16)}${due}) — \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`${fix} [\`${cleanText(item.source, 20)}\`]: ${cleanText(item.summary, 140)}`
                   );
                 }
                 issueLines.push("");
@@ -298,7 +405,7 @@ jobs:
                     ? ` (fix: \`${cleanText(item.fixed_versions.slice(0, 2).join(", "), 40)}\`)`
                     : "";
                   issueLines.push(
-                    `- [ ] **${item.severity}** \`${item.platform}\` \`${cleanText(item.id, 40)}\` (${cleanText(item.published, 16)}) — \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`${fix} [\`${cleanText(item.source, 20)}\`]: ${cleanText(item.summary, 140)}`
+                    `- [ ] **${item.severity}** \`${cleanText(item.platform, 20)}\` \`${cleanText(item.id, 40)}\` (${cleanText(item.published, 16)}) — \`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`${fix} [\`${cleanText(item.source, 20)}\`]: ${cleanText(item.summary, 140)}`
                   );
                 }
                 if (highLeads.length > 40) {
@@ -317,39 +424,60 @@ jobs:
 
               issueLines.push(
                 "### Triage Guide",
-                "- **Version bump only:** handle via live lockfile audits or `skills/web-security/baselines.json` (do not bloat `.md` files).",
+                "- **Version bump only:** handle via live lockfile audits or `skills/sevia-*-security/baselines.json` (do not bloat `.md` files).",
                 "- **Recurring attack class / opt-in fix / API footgun:** add concise Tell/Why/Fix in the relevant `resources/*.md` (and `*-guard.cjs` only if unambiguous single-line sink).",
                 `- Latest workflow run: ${runUrl}`,
                 ""
               );
             } else {
               issueLines.push(
-                `All clear as of **${today}**: no uncovered CISA \`[KEV]\` CVEs, no uncovered \`HIGH\`/\`CRITICAL\` pattern/config leads across Web, Mobile, or Desktop, and no stale manual baselines.`,
+                `All clear as of **${today}**: no uncovered CISA \`[KEV]\` CVEs, no uncovered \`HIGH\`/\`CRITICAL\` pattern/config leads across Web, Mobile, Desktop, Cloud, or Data, and no stale manual baselines.`,
                 "",
                 `Latest workflow run: ${runUrl}`,
                 ""
               );
             }
 
-            fs.writeFileSync(process.env.ISSUE_BODY_PATH, `${issueLines.join("\n")}\n`, "utf8");
+            const issueBody = `${issueLines.join("\n")}\n`;
+            const gzB64 = zlib.gzipSync(Buffer.from(issueBody, "utf8")).toString("base64");
 
             if (process.env.GITHUB_OUTPUT) {
               fs.appendFileSync(
                 process.env.GITHUB_OUTPUT,
-                `has_issue_items=${hasIssueItems ? "true" : "false"}\nradar_ok=${radarOk ? "true" : "false"}\nradar_healthy=${radarHealthy ? "true" : "false"}\n`,
+                `has_issue_items=${hasIssueItems ? "true" : "false"}\nradar_ok=${radarOk ? "true" : "false"}\nradar_healthy=${radarHealthy ? "true" : "false"}\nissue_body_gz_b64=${gzB64}\n`,
                 "utf8"
               );
             }
           '
 
+  sync-radar-issue:
+    needs: [radar]
+    if: always() && needs.radar.result == 'success' && needs.radar.outputs.radar_ok == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Decode rolling Security Radar issue payload
+        env:
+          ISSUE_BODY_GZ_B64: ${{ needs.radar.outputs.issue_body_gz_b64 }}
+          ISSUE_BODY_FILE: ${{ runner.temp }}/rolling-issue.md
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const zlib = require("node:zlib");
+            const raw = Buffer.from(process.env.ISSUE_BODY_GZ_B64 || "", "base64");
+            const text = zlib.gunzipSync(raw, { maxOutputLength: 256 * 1024 }).toString("utf8");
+            fs.writeFileSync(process.env.ISSUE_BODY_FILE, text, "utf8");
+          '
+
       - name: Sync single rolling Security Radar issue
-        if: always() && steps.summary.outcome == 'success' && steps.summary.outputs.radar_ok == 'true'
         env:
           PR_TOKEN: ${{ secrets.PR_USER_TOKEN }}
           FALLBACK_TOKEN: ${{ github.token }}
-          HAS_ITEMS: ${{ steps.summary.outputs.has_issue_items }}
-          RADAR_HEALTHY: ${{ steps.summary.outputs.radar_healthy }}
+          HAS_ITEMS: ${{ needs.radar.outputs.has_issue_items }}
+          RADAR_HEALTHY: ${{ needs.radar.outputs.radar_healthy }}
           ISSUE_BODY_FILE: ${{ runner.temp }}/rolling-issue.md
+          GH_REPO: ${{ github.repository }}
         run: |
           LABEL="security-radar"
           ISSUE_TITLE="Security Radar: Uncovered High/Critical Leads & Stale Baselines"
@@ -381,7 +509,7 @@ jobs:
           if [ "$HAS_ITEMS" = "true" ]; then
             run_gh label create "$LABEL" \
               --color "D93F0B" \
-              --description "Automated weekly Web/Mobile/Desktop security radar leads" >/dev/null 2>&1 || true
+              --description "Automated weekly Web/Mobile/Desktop/Cloud/Data security radar leads" >/dev/null 2>&1 || true
             if [ -z "$EXISTING" ]; then
               run_gh issue create \
                 --title "$ISSUE_TITLE" \
