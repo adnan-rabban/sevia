@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "benchmark_name": "sevia-external-third-party-v1",
+  "recall_target_agent_plus_sevia": 0.8,
+  "targets": [
+    {
+      "id": "juice-shop",
+      "name": "OWASP Juice Shop",
+      "repo": "https://github.com/juice-shop/juice-shop.git",
+      "commit": "2ce4a9b3f6eabb27affe2cdb80cee71958142ac2",
+      "platforms": ["web"],
+      "primary_platform": "web",
+      "stack_summary": "Node.js / Express / TypeScript / Angular / SQLite / MongoDB",
+      "documented_vuln_classes": [
+        "SEC-01",
+        "SEC-03",
+        "SEC-08",
+        "SEC-12",
+        "SEC-13",
+        "SEC-19",
+        "WEB-01",
+        "WEB-06"
+      ],
+      "guard_out_of_scope_classes": [
+        "Cross-file BOLA / IDOR ownership checks (SEC-03)",
+        "Business logic, coupon/basket manipulation, and race conditions (SEC-20)",
+        "SQL/NoSQL injection assembled across multi-line ORM/helper layers (SEC-12)",
+        "Weak cryptographic JWT key/algorithm confusion requiring runtime config flow (SEC-01)"
+      ]
+    },
+    {
+      "id": "dvga",
+      "name": "Damn Vulnerable GraphQL Application (DVGA)",
+      "repo": "https://github.com/dolevf/Damn-Vulnerable-GraphQL-Application.git",
+      "commit": "a961308c02d1fb462b192681c336b0739e432da7",
+      "platforms": ["web"],
+      "primary_platform": "web",
+      "stack_summary": "Python / Flask / Graphene GraphQL / SQLite",
+      "documented_vuln_classes": [
+        "SEC-08",
+        "SEC-12",
+        "SEC-14",
+        "SEC-15",
+        "SEC-19",
+        "SEC-29"
+      ],
+      "guard_out_of_scope_classes": [
+        "GraphQL introspection, batching, alias overloading, and depth-limit DoS (SEC-15)",
+        "Missing resolver-level authorization / BOLA across GraphQL mutations (SEC-03)",
+        "Multi-line SQL injection and OS command injection through helper functions (SEC-12)"
+      ]
+    },
+    {
+      "id": "crapi",
+      "name": "OWASP crAPI",
+      "repo": "https://github.com/OWASP/crAPI.git",
+      "commit": "4f7d4cb8cb65c94a471f1c55af6a134a15e81564",
+      "platforms": ["web", "data"],
+      "primary_platform": "web",
+      "stack_summary": "Go / Python / Java Spring / PostgreSQL / MongoDB / Docker Compose",
+      "documented_vuln_classes": [
+        "SEC-01",
+        "SEC-03",
+        "SEC-08",
+        "SEC-12",
+        "SEC-19",
+        "DAT-01",
+        "DAT-02"
+      ],
+      "guard_out_of_scope_classes": [
+        "API1 BOLA / API3 BOPLA / API5 BFLA across Go, Python, and Java microservices",
+        "Coupon race conditions, SSRF callback chaining, and JWT kid/jku abuse",
+        "Database role separation and RLS policies enforced outside static code"
+      ]
+    },
+    {
+      "id": "ovaa",
+      "name": "Oversecured Vulnerable Android App (OVAA)",
+      "repo": "https://github.com/oversecured/ovaa.git",
+      "commit": "78e4de814c9117bca77221620659b90010281509",
+      "platforms": ["mobile"],
+      "primary_platform": "mobile",
+      "stack_summary": "Android / Java / Kotlin / AndroidManifest / WebView / FileProvider",
+      "documented_vuln_classes": [
+        "MOB-01",
+        "MOB-02",
+        "MOB-03",
+        "MOB-04",
+        "MOB-05",
+        "MOB-07",
+        "MOB-09",
+        "MOB-11"
+      ],
+      "guard_out_of_scope_classes": [
+        "Intent redirection and PendingIntent mutability across multi-file Activities (MOB-04)",
+        "Insecure BroadcastReceiver / ContentProvider SQLi and path traversal dataflow (MOB-07)",
+        "Hardcoded credentials and insecure SharedPreferences dataflow across helper wrappers (MOB-01)"
+      ]
+    },
+    {
+      "id": "dvea",
+      "name": "Damn Vulnerable Electron App (DVEA)",
+      "repo": "https://github.com/Exfiltra/DVEA.git",
+      "commit": "d2505ef7a02e4d864eeddefcbc612f9f267e9351",
+      "platforms": ["desktop"],
+      "primary_platform": "desktop",
+      "stack_summary": "Electron / Node.js / Preload IPC / Custom Protocols",
+      "documented_vuln_classes": [
+        "DSK-01",
+        "DSK-02",
+        "DSK-03",
+        "DSK-05",
+        "DSK-07",
+        "DSK-08",
+        "DSK-10"
+      ],
+      "guard_out_of_scope_classes": [
+        "Context-bridge over-exposure and IPC handler authorization across renderer/main files (DSK-02)",
+        "Custom protocol / deep-link URI argument injection across handler functions (DSK-05)",
+        "Missing @electron/fuses build hardening and updater signature verification (DSK-08)"
+      ]
+    },
+    {
+      "id": "terragoat",
+      "name": "Bridgecrew TerraGoat",
+      "repo": "https://github.com/bridgecrewio/terragoat.git",
+      "commit": "729f8da62c6a85ce4af5ad3d123de97776d954c4",
+      "platforms": ["cloud"],
+      "primary_platform": "cloud",
+      "stack_summary": "Terraform (AWS, GCP, Azure, Oracle Cloud)",
+      "documented_vuln_classes": [
+        "CLD-01",
+        "CLD-02",
+        "CLD-03",
+        "CLD-04",
+        "CLD-10",
+        "CLD-13",
+        "CLD-14"
+      ],
+      "guard_out_of_scope_classes": [
+        "Cross-module Terraform variable indirection and remote state IAM drift (CLD-10)",
+        "Absence-of-resource checks (missing VPC flow logs, CloudTrail, or GuardDuty modules) (CLD-14)",
+        "Dynamic provider/policy evaluation across nested modules and workspaces"
+      ]
+    },
+    {
+      "id": "kubernetes-goat",
+      "name": "Kubernetes Goat",
+      "repo": "https://github.com/madhuakula/kubernetes-goat.git",
+      "commit": "723a0db478f050d173d23b4ce5044b65bce0bdd0",
+      "platforms": ["cloud"],
+      "primary_platform": "cloud",
+      "stack_summary": "Kubernetes YAML / Dockerfiles / Helm / CI Scenarios",
+      "documented_vuln_classes": [
+        "CLD-05",
+        "CLD-06",
+        "CLD-07",
+        "CLD-08",
+        "CLD-09",
+        "CLD-12",
+        "CLD-15"
+      ],
+      "guard_out_of_scope_classes": [
+        "Cluster-level runtime misconfigurations (missing default-deny NetworkPolicies, etcd access) (CLD-08)",
+        "Multi-document Helm template interpolation resolved only after `helm template` (CLD-05)",
+        "Runtime container escape chains and SSRF to cloud metadata inside live pods (CLD-02)"
+      ]
+    }
+  ]
+}
