@@ -19,12 +19,12 @@
 
 ### Cleartext or Unverified Database TLS (`sslmode=disable`/`prefer`/`require` vs `verify-full`) (`DAT-02`)
 
-- **Tell:** Configuring production connection strings with `sslmode=disable`, `sslmode=allow`, `sslmode=prefer`, `ssl-mode=DISABLED`, `tls=false`, `tlsAllowInvalidCertificates=true`, or assuming PostgreSQL `sslmode=require` verifies server certificates.
-- **Why:** `disable`/`allow`/`prefer` silently downgrade to plaintext under active network tampering; crucially, PostgreSQL's `sslmode=require` encrypts the channel **without verifying the CA chain or hostname**, leaving connections exposed to active MitM credential and row capture (`CIS`, `CWE-295`, `CWE-319`).
-- **Fix:** Enforce **`sslmode=verify-full`** (PostgreSQL) and **`ssl-mode=VERIFY_IDENTITY`** (MySQL) with an explicit pinned CA certificate bundle (`sslrootcert=/etc/ssl/certs/db-ca.pem`) and `TLSv1.2+`/`TLSv1.3` across all non-local environments (`DAT-02`):
+- **Tell:** Configuring production connection strings with `sslmode=disable`, `sslmode=allow`, `sslmode=prefer`, `ssl-mode=DISABLED`, `tls=false`, `tlsAllowInvalidCertificates=true`, assuming PostgreSQL `sslmode=require` verifies server certificates, or relying on client `channel_binding=require` / SCRAM while `pg_hba.conf` or the DB driver still permits non-SCRAM auth downgrade.
+- **Why:** `disable`/`allow`/`prefer` silently downgrade to plaintext under active network tampering; PostgreSQL's `sslmode=require` encrypts the channel **without verifying the CA chain or hostname**; and buggy drivers can ignore `channel_binding=require` outside SCRAM or skip server authentication checks so an on-path attacker impersonates PostgreSQL (**`CVE-2026-153824`**, **`CVE-2026-151446`**) (`CIS`, `CWE-295`, `CWE-287`, `CWE-319`).
+- **Fix:** Enforce **`sslmode=verify-full&channel_binding=require`** (PostgreSQL, paired with strict `hostssl ... scram-sha-256` rules in `pg_hba.conf` and patched DB drivers) and **`ssl-mode=VERIFY_IDENTITY`** (MySQL) with an explicit pinned CA certificate bundle (`sslrootcert=/etc/ssl/certs/db-ca.pem`) and `TLSv1.2+`/`TLSv1.3` across all non-local environments (`DAT-02`):
   ```ini
-  # Verified full-certificate + hostname TLS connection string (PostgreSQL)
-  DATABASE_URL="postgresql://app_dml@db.internal.example.com:5432/app_prod?sslmode=verify-full&sslrootcert=/etc/ssl/certs/rds-global-bundle.pem"
+  # Verified full-certificate + hostname + SCRAM channel-binding TLS connection string (PostgreSQL)
+  DATABASE_URL="postgresql://app_dml@db.internal.example.com:5432/app_prod?sslmode=verify-full&channel_binding=require&sslrootcert=/etc/ssl/certs/rds-global-bundle.pem"
   ```
 
 ### Hardcoded SQL `pgcrypto` Keys & Unversioned Column Encryption (`DAT-07`)
@@ -92,7 +92,7 @@
 
 ## Encryption, Backups & Audit Verification Checklist
 
-- [ ] Every non-local database connection enforces `sslmode=verify-full` / `VERIFY_IDENTITY` / `rediss://` with pinned CA roots (zero `disable`/`allow`/`prefer`/`tlsAllowInvalidCertificates`) (`DAT-02`).
+- [ ] Every non-local database connection enforces `sslmode=verify-full&channel_binding=require` (with strict `hostssl ... scram-sha-256` on PostgreSQL — `CVE-2026-153824`, `CVE-2026-151446`) / `VERIFY_IDENTITY` / `rediss://` with pinned CA roots (zero `disable`/`allow`/`prefer`/`tlsAllowInvalidCertificates`) (`DAT-02`).
 - [ ] Regulated PII/PCI columns use application AEAD + KMS DEK/KEK envelope encryption with `key_id` versioning and record-bound AAD—zero hardcoded SQL key literals in `pgp_sym_encrypt` (`DAT-07`).
 - [ ] Encrypted PII search relies on KMS-keyed HMAC-SHA-256 blind indexes (never plain `SHA-256`) or a dedicated Tokenization Vault emitting opaque tokens (`DAT-08`).
 - [ ] Message/cache workers enforce JSON-only serialization (zero `pickle`) and pass opaque IDs rather than raw PII records (`DAT-07`).
