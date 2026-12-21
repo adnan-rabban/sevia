@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-20",
+  "last_updated": "2026-12-21",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -219,7 +219,7 @@
         "symfony_security_http_7": "7.4.27",
         "symfony_http_kernel_8": "8.1.15",
         "symfony_http_kernel_7": "7.4.27",
-        "twig": "3.31.1",
+        "twig": "3.32.1",
         "livewire_4": "4.4.9",
         "livewire_3": "3.8.12",
         "guzzle_8": "8.8.1",
