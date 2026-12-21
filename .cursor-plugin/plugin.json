@@ -1,7 +1,7 @@
 {
   "name": "sevia",
   "displayName": "sevia: Security Skills",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
   "author": {
     "name": "Adnan Rabbani"

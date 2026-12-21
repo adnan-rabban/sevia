@@ -4,7 +4,7 @@ description: "Cloud, Kubernetes, container, IaC, and CI/CD security filter and s
 ---
 # sevia-cloud-security
 
-> Part of **sevia** (`v2.0.1`). Cloud, Container, IaC & CI/CD Security Module (`CLD-01`–`CLD-16`) for **AWS, GCP, Azure, Kubernetes, Docker, Terraform/OpenTofu, GitHub Actions, GitLab CI, and ArgoCD/Flux GitOps**, aligned with **OWASP Kubernetes Top 10:2025 (`K01`–`K10`)**, **NSA-CISA Kubernetes Hardening Guide**, **CIS Benchmarks (AWS/GCP/Azure/K8s/Docker)**, **MITRE ATT&CK (Cloud/Containers)**, **SLSA `v1.2`**, and **NIST SSDF (`SP 800-218`)**.
+> Part of **sevia** (`v2.0.2`). Cloud, Container, IaC & CI/CD Security Module (`CLD-01`–`CLD-16`) for **AWS, GCP, Azure, Kubernetes, Docker, Terraform/OpenTofu, GitHub Actions, GitLab CI, and ArgoCD/Flux GitOps**, aligned with **OWASP Kubernetes Top 10:2025 (`K01`–`K10`)**, **NSA-CISA Kubernetes Hardening Guide**, **CIS Benchmarks (AWS/GCP/Azure/K8s/Docker)**, **MITRE ATT&CK (Cloud/Containers)**, **SLSA `v1.2`**, and **NIST SSDF (`SP 800-218`)**.
 
 A single wildcard IAM policy, IMDSv1 endpoint, public bucket, privileged pod, `docker.sock` mount, or `pull_request_target` workflow hands full cloud or cluster control to an attacker. Block misconfigurations before they enter IaC or pipeline diffs.
 

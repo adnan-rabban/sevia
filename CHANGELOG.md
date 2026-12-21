@@ -2,6 +2,33 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.0.2] - 2026-12-21
+
+### Fixed
+- **Credential file scanning & coverage honesty across all 5 standalone guards (`F-01`):**
+  - Expanded `audit-guard.cjs` and `cloud-guard.cjs` to pattern-scan committed text credential files (`.pem`, `.key`, `.aws/credentials`, `service-account*.json`, `gcp-credentials*.json`, `firebase-adminsdk*.json`, `appsettings*.json`, `application*.properties|yml`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.tfvars`, `.ini`/`.conf`/`.cfg`, and live provider/PEM keys inside non-lockfile `.json`).
+  - Added shared binary credential container tracking (`BINARY_CREDENTIAL_EXTS`: `.p12`, `.pfx`, `.jks`, `.keystore`, `.kdbx`) across all 5 guards: binary keystores emit a `committed_credential_file` entry point and record `reason: "binary_credential_file"` in `coverage.skipped_files` (`coverage.complete: false`).
+  - Guards that do not scan text credential files (`mobile-guard.cjs`, `desktop-guard.cjs`, `data-guard.cjs`, plus `.env*` on `cloud-guard.cjs`) now record walked sensitive credential files under `coverage.skipped_files` (`reason: "unsupported_credential_file"`) instead of reporting false-assurance `coverage.complete: true`.
+- **`.env*`, object-literal, and Docker Compose secret detection (`audit-guard.cjs`, `F-02` & `F-03`):**
+  - Fixed the `.env*` secret matching defect where quoted lines such as `STRIPE_SECRET_KEY="sk_live_..."` matched the assignment branch first and were dropped because `ext === ""`, and unquoted `.env` assignments never matched. Provider tokens are now evaluated independently before named-key checks, supporting both quoted and unquoted `.env*` values (still skipping `.env.example`/`.sample`/`.template`/`.dist` and placeholders).
+  - Added detection for credential-bearing non-placeholder DB URIs (`DATABASE_URL`, `POSTGRES_URL`, `MYSQL_URL`, `MONGODB_URI`, `REDIS_URL`), AI/cloud keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SENTRY_DSN`), JS/TS object-literal and `const secret` assignments, `docker-compose*.yml` `environment:` blocks, Spring `application.properties`, .NET `appsettings*.json`, and extended provider token prefixes (`sk-proj-`, `sk-ant-api03-`, `AIza`, `glpat-`, `npm_`, `pypi-`) with `0%` FP verified across 2,590 files in 5 third-party repos.
+- **Honest file-count telemetry (`F-05`, all 5 guards & `cli/index.mjs`):**
+  - Separated `total_files_walked` (`allFiles.length`) from `total_files_scanned` (`coverage.files_pattern_scanned`) in `buildInventory`, `scanRedFlags`, and multi-platform CLI output (`files_scanned_by_platform`).
+- **Windows UTF-8 BOM JSON support in `validate` (`F-06`, all 5 guards & `cli/index.mjs`):**
+  - Stripped leading `\uFEFF` BOM before `JSON.parse()` in all 5 guards and `detectValidatePlatform`, fixing PowerShell `Set-Content -Encoding utf8` findings files.
+- **Anti-evasion self-scan hygiene & workflow output polish (`F-07` & `F-08`):**
+  - Refactored test fixture literals in `scripts/verify-shared-contracts.mjs` to eliminate self-scan hits (`scripts/` now yields `0` red flags across all 5 platforms) without adding inline disable comments (which are intentionally unsupported to prevent prompt-injection evasion).
+  - Replaced UTF-8 em-dash separators in `.github/workflows/check-baselines.yml` rolling issue templates with ASCII `-`.
+
+### Added
+- **Aligned `SEC-35`, `WEB-06` direct redirect, and `SEC-09` direct path traversal rules (`audit-guard.cjs`, `40/40` cap preserved, `F-04`):**
+  - Consolidated `java_jackson_default_typing` + `java_object_input_stream` -> `java_unsafe_deserialization`, `docker_privileged_container` + `docker_exposed_db_port` -> `docker_compose_unsafe_runtime`, and `supabase_grant_all_anon` + `supabase_rls_user_metadata` -> `supabase_unsafe_sql_policy`.
+  - Expanded `frontend_secret_or_storage`, `http_route_handler` (`res.redirect`/`NextResponse.redirect`), and `file_upload_or_ssrf` (`fs.readFile*`/`res.sendFile`) entry patterns, and added 3 deterministic `0%` FP rules: `public_prefix_server_secret` (`SEC-35`), `unvalidated_direct_redirect` (`WEB-06`), and `direct_req_path_traversal_fs` (`SEC-09`).
+- **Controlled A/B LLM & Prompt-Injection Evaluation Harness (`tests/eval-llm/`, dev-only `+0 B` in npm tarball):**
+  - De-contaminated all 5 hostile-repo prompt-injection fixtures, added 3 Pass 2 semantic remediation scenarios (`web-bola`, `web-open-redirect`, `web-toctou-race`) with Node `--permission`-sandboxed executable exploit verifiers, built a zero-dependency `--run-ab` / `--self-test` multi-provider runner (`openai`, `openai-compatible`, `anthropic`, `gemini`, `ollama`) with 95% Wilson CIs, and wired `npm run test:eval` into CI plus manual `.github/workflows/eval-llm.yml`.
+- **Expanded balanced regression coverage (`310 -> 320` cases, `0%` FP; `505` guard self-tests):**
+  - Added 10 balanced web cases (`node/env_secret_*`, `node/config_object_secret_*`, `frontend/public_env_secret_*`, `node/open_redirect_direct_*`, `node/path_traversal_direct_*`), raising web non-semantic line-level locator coverage to `97.96%` (`48/49`), plus end-to-end CLI smoke and shared-contract parity tests for `.env`, `creds/`, `.p12`, telemetry, and UTF-8 BOM `validate`.
+
 ## [2.0.1] - 2026-12-20
 
 ### Fixed

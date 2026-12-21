@@ -1,5 +1,5 @@
 /**
- * cloud-guard.cjs (sevia v2.0.1)
+ * cloud-guard.cjs (sevia v2.0.2)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency cloud, Kubernetes, container, IaC, and CI/CD
  * attack-surface inventory and evidence-based findings validator.

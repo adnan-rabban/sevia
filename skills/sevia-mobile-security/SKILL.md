@@ -4,7 +4,7 @@ description: "Mobile client security filter and structured auditor (MOB-01 to MO
 ---
 # sevia-mobile-security
 
-> Part of **sevia** (`v2.0.1`). Mobile Security (`MOB-01`–`MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**) for **Expo/RN, Flutter, KMP, Capacitor, native Android (10+ / API 29+), and iOS (18+)**.
+> Part of **sevia** (`v2.0.2`). Mobile Security (`MOB-01`–`MOB-16`, **OWASP MASVS v2.1 / MASWE v1.0 / MASTG v2 & Mobile Top 10:2024**) for **Expo/RN, Flutter, KMP, Capacitor, native Android (10+ / API 29+), and iOS (18+)**.
 
 Mobile clients are **untrusted execution environments**; pair with backend API checks for authz and billing integrity.
 
