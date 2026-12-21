@@ -123,6 +123,27 @@ const SENSITIVE_ADMIN_DB_PORT_SET = new Set([22, 3389, 5432, 3306, 6379, 27017, 
 
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|\.tftest\.hcl$|_test\.(?:tf|go|rs|py)$)/i;
+const BINARY_CREDENTIAL_EXTS = new Set(['.p12', '.pfx', '.jks', '.keystore', '.kdbx']);
+const SENSITIVE_CREDENTIAL_EXTS = new Set(['.pem', '.key']);
+const SENSITIVE_CREDENTIAL_BASENAME_RE =
+  /^(?:credentials|\.npmrc|\.pypirc|\.netrc|\.git-credentials|service[-_]?account(?:[._-][a-z0-9_-]+)?\.json|gcp[-_]?credentials(?:[._-][a-z0-9_-]+)?\.json|firebase[-_]?adminsdk(?:[._-][a-z0-9_-]+)?\.json)$/i;
+const ENV_TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)$/i;
+const CLOUD_CREDENTIAL_TEXT_BASENAME_RE = /^(?:credentials|\.npmrc|\.pypirc|\.netrc|\.git-credentials)$/i;
+
+function isBinaryCredentialFile(ext) {
+  return BINARY_CREDENTIAL_EXTS.has(ext);
+}
+
+function isSensitiveCredentialFile(ext, base) {
+  if (SENSITIVE_CREDENTIAL_EXTS.has(ext)) return true;
+  if (SENSITIVE_CREDENTIAL_BASENAME_RE.test(base)) return true;
+  if (base.startsWith('.env') && !ENV_TEMPLATE_FILE_RE.test(base)) return true;
+  return false;
+}
+
+function isCloudCredentialTextFile(ext, base) {
+  return SENSITIVE_CREDENTIAL_EXTS.has(ext) || CLOUD_CREDENTIAL_TEXT_BASENAME_RE.test(base);
+}
 
 const RED_FLAGS_NOTE =
   'Heuristic single-line and bounded-block IaC/K8s/CI pattern leads only (test/fixture files skipped unless --include-tests is set). Verify surrounding cloud context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for full IaC policy engines (trivy/checkov/conftest) or live cloud posture checks.';
@@ -426,9 +447,18 @@ function isNonEmptyK8sSecretData(codeLines, idx) {
 }
 
 const AWS_DOC_EXAMPLE_KEY_RE = /^A(?:KI|SI)A(?:[0-9A-Z]{9}EXAMPLE|([0-9A-Z])\1{15})$/;
+const AWS_DOC_EXAMPLE_SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCY' + 'EXAMPLEKEY';
+const CLOUD_PLACEHOLDER_SECRET_RE = /^(?:<[^>]+>|\$\{[^}]+\}|REDACTED|CHANGE[-_]?ME|YOUR[-_]?SECRET|\*{4,}|X{8,}|0{8,})$/i;
 
 function isCloudHardcodedProviderSecret(_codeLines, _idx, match) {
-  return !AWS_DOC_EXAMPLE_KEY_RE.test(match[0]);
+  const full = match[0];
+  if (AWS_DOC_EXAMPLE_KEY_RE.test(full)) return false;
+  const captured = match[1] ?? match[2];
+  if (captured !== undefined) {
+    const val = captured.trim().replace(/^['"]|['"]$/g, '');
+    if (val === AWS_DOC_EXAMPLE_SECRET || CLOUD_PLACEHOLDER_SECRET_RE.test(val)) return false;
+  }
+  return true;
 }
 
 function isDockerfileLatestOrFinalRoot(codeLines, idx, match) {
@@ -781,11 +811,15 @@ const RED_FLAG_RULES = [
     id: 'cloud_hardcoded_provider_secret',
     rule: 'CLD-13',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base) => isCloudYamlOrJson(ext, base) || ext === '.dockerfile' || isDockerfileName(base),
+    matchFile: (ext, base) =>
+      isCloudYamlOrJson(ext, base) ||
+      ext === '.dockerfile' ||
+      isDockerfileName(base) ||
+      isCloudCredentialTextFile(ext, base),
     regex:
-      /(?:\b(?:A(?:KI|SI)A[0-9A-Z]{16}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 )?PRIVATE KEY-----)/,
+      /(?:\b(?:A(?:KI|SI)A[0-9A-Z]{16}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|sk-proj-[0-9A-Za-z_-]{20,}|sk-ant-api03-[0-9A-Za-z_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{20,}|npm_[0-9A-Za-z]{36}|pypi-[0-9A-Za-z_-]{30,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 |ENCRYPTED )?PRIVATE KEY-----|^\s*aws_secret_access_key\s*=\s*([^\s#;]{16,})|:_authToken\s*=\s*([^\s#;]{8,}))/,
     customCheck: (codeLines, idx, match) => isCloudHardcodedProviderSecret(codeLines, idx, match),
-    message: 'Hardcoded cloud/provider credential or private key committed in IaC, manifest, CI, or Dockerfile (use OIDC/Secrets Manager)',
+    message: 'Hardcoded cloud/provider credential or private key committed in IaC, manifest, CI, credential file, or Dockerfile (use OIDC/Secrets Manager)',
   },
   {
     id: 'dockerfile_latest_or_final_root',
@@ -990,7 +1024,11 @@ function stripInlineComment(lineText, ext, base = '') {
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
-  if (HASH_COMMENT_EXTS.has(ext) || isDockerfileName(base)) {
+  if (ext === '.pem' || ext === '.key' || ext === '.json') return false;
+  if (base === 'credentials' || base === '.npmrc' || base === '.pypirc') {
+    return trimmed.startsWith('#') || trimmed.startsWith(';');
+  }
+  if (HASH_COMMENT_EXTS.has(ext) || isDockerfileName(base) || base === '.netrc' || base === '.git-credentials') {
     return trimmed.startsWith('#');
   }
   if (HCL_EXTS.has(ext) && trimmed.startsWith('#')) return true;
@@ -1004,7 +1042,7 @@ function isTestOrFixturePath(posixRel, base) {
 }
 
 function isRedFlagCandidateFile(ext, base) {
-  return CODE_EXTS.has(ext) || isDockerfileName(base) || TFSTATE_FILE_RE.test(base);
+  return CODE_EXTS.has(ext) || isDockerfileName(base) || TFSTATE_FILE_RE.test(base) || isCloudCredentialTextFile(ext, base);
 }
 
 function toPosixPath(p) {
@@ -1292,6 +1330,7 @@ function isCloudManifest(base, posixRel, fullPath, fileCache) {
 
 const HIGH_PRIORITY_ENTRY_CATEGORIES = new Set([
   'cloud_manifest_or_config',
+  'committed_credential_file',
   'cloud_iam_or_identity',
   'cloud_network_or_storage',
   'cicd_or_gitops_pipeline',
@@ -1623,8 +1662,21 @@ function buildInventory(targetDir = '.', options = {}) {
     const safeRel = sanitizeOutputPath(posixRel);
     const isTestFile = isTestOrFixturePath(posixRel, base);
 
+    if (isBinaryCredentialFile(ext)) {
+      if (!includeTests && isTestFile) {
+        recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
+      } else {
+        entryPoints.push({ file: safeRel, line: 1, categories: ['committed_credential_file'] });
+        recordSkippedFile(coverageTracker, posixRel, 'binary_credential_file');
+      }
+      fileCache.delete(filePath);
+      continue;
+    }
+
     if (isCloudManifest(base, posixRel, filePath, fileCache) && (includeTests || !isTestFile)) {
       entryPoints.push({ file: safeRel, line: 1, categories: ['cloud_manifest_or_config'] });
+    } else if (isSensitiveCredentialFile(ext, base) && (includeTests || !isTestFile)) {
+      entryPoints.push({ file: safeRel, line: 1, categories: ['committed_credential_file'] });
     }
 
     const isCandidate = isRedFlagCandidateFile(ext, base);
@@ -1642,6 +1694,11 @@ function buildInventory(targetDir = '.', options = {}) {
     }
 
     if (!scanCode && applicableRedFlags.length === 0) {
+      if (isSensitiveCredentialFile(ext, base) && (includeTests || !isTestFile)) {
+        recordSkippedFile(coverageTracker, posixRel, 'unsupported_credential_file');
+      } else if (isSensitiveCredentialFile(ext, base) && !includeTests && isTestFile && !isCandidate) {
+        recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
+      }
       fileCache.delete(filePath);
       continue;
     }
@@ -1745,7 +1802,8 @@ function buildInventory(targetDir = '.', options = {}) {
     target: sanitizeOutputPath(resolvedRoot),
     detected_stacks: stacks,
     recommended_resources: computeRecommendedResources(stacks),
-    total_files_scanned: allFiles.length,
+    total_files_walked: allFiles.length,
+    total_files_scanned: coverageTracker.scannedFiles,
     coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
     files_truncated: filesTruncated,
     max_files_limit: maxFiles,
@@ -1778,6 +1836,7 @@ function scanRedFlags(targetDir = '.', options = {}) {
     paths_are_untrusted_data: true,
     target: inv.target,
     detected_stacks: inv.detected_stacks,
+    total_files_walked: inv.total_files_walked,
     total_files_scanned: inv.total_files_scanned,
     coverage: inv.coverage,
     files_truncated: inv.files_truncated,
@@ -2572,6 +2631,26 @@ function runSelfTest() {
       !computeRecommendedResources(['aws', 'terraform']).includes('resources/stacks/gcp-azure-multicloud.md'),
       'does not recommend gcp-azure-multicloud.md on AWS-only repos'
     );
+
+    // Fase 77: committed .pem, .aws/credentials, .p12 binary credential container, and honest walked vs scanned counts
+    const credCloudDir = path.join(tmpDir, 'fase77-cloud-creds');
+    fs.mkdirSync(path.join(credCloudDir, '.aws'), { recursive: true });
+    fs.writeFileSync(path.join(credCloudDir, 'jwt-signing-key.pem'), `${'-----BEGIN RSA ' + 'PRIVATE KEY-----'}\nMIIEowIBAAKCAQEA\n`);
+    fs.writeFileSync(
+      path.join(credCloudDir, '.aws', 'credentials'),
+      `[default]\naws_access_key_id = ${'AKIA' + 'Q3EXAMPL' + '7K2M9TXB'}\naws_secret_access_key = prodSecretKeyValue991122334455\n`
+    );
+    fs.writeFileSync(path.join(credCloudDir, 'cert.p12'), Buffer.from([0x30, 0x82, 0x01, 0x00]));
+    const credCloudInv = buildInventory(credCloudDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      credCloudInv.total_files_walked === 3 &&
+        credCloudInv.total_files_scanned === 2 &&
+        credCloudInv.coverage.complete === false &&
+        credCloudInv.coverage.skipped_files.some((f) => f.file === 'cert.p12' && f.reason === 'binary_credential_file') &&
+        credCloudInv.red_flags.some((rf) => rf.file === 'jwt-signing-key.pem' && rf.id === 'cloud_hardcoded_provider_secret') &&
+        credCloudInv.red_flags.filter((rf) => rf.file === '.aws/credentials' && rf.id === 'cloud_hardcoded_provider_secret').length === 2,
+      'cloud-guard flags .pem and .aws/credentials secrets, separates walked vs scanned, and marks .p12 binary_credential_file'
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -2722,7 +2801,7 @@ function main() {
       if (!st.isFile() || st.size > MAX_FILE_BYTES) {
         throw new Error(`Findings file must be a regular file <= ${MAX_FILE_BYTES} bytes`);
       }
-      raw = JSON.parse(fs.readFileSync(targetFile, 'utf8'));
+      raw = JSON.parse(fs.readFileSync(targetFile, 'utf8').replace(/^\uFEFF/, ''));
     } catch (err) {
       console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
       process.exit(1);
@@ -2746,6 +2825,7 @@ const SHARED_CONTRACT = {
   MIN_CODE_SNIPPET_CHARS,
   MAX_COVERAGE_LIST,
   QUIET_IGNORE_DIRS: [...QUIET_IGNORE_DIRS].sort(),
+  BINARY_CREDENTIAL_EXTS: [...BINARY_CREDENTIAL_EXTS].sort(),
   TRACE_LINKS: [...TRACE_LINKS],
   COVERAGE_NOTE,
   UNSCANNED_LANGUAGE_EXTS,
