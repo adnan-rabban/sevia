@@ -153,6 +153,22 @@ const JS_REGEX_PREV_KEYWORDS = new Set([
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[^/]+(?:Tests|UITests)(?:\/|$)/;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:rs|go)$|(?:Test|Tests)\.(?:cs|swift)$)/;
+const BINARY_CREDENTIAL_EXTS = new Set(['.p12', '.pfx', '.jks', '.keystore', '.kdbx']);
+const SENSITIVE_CREDENTIAL_EXTS = new Set(['.pem', '.key']);
+const SENSITIVE_CREDENTIAL_BASENAME_RE =
+  /^(?:credentials|\.npmrc|\.pypirc|\.netrc|\.git-credentials|service[-_]?account(?:[._-][a-z0-9_-]+)?\.json|gcp[-_]?credentials(?:[._-][a-z0-9_-]+)?\.json|firebase[-_]?adminsdk(?:[._-][a-z0-9_-]+)?\.json)$/i;
+const ENV_TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)$/i;
+
+function isBinaryCredentialFile(ext) {
+  return BINARY_CREDENTIAL_EXTS.has(ext);
+}
+
+function isSensitiveCredentialFile(ext, base) {
+  if (SENSITIVE_CREDENTIAL_EXTS.has(ext)) return true;
+  if (SENSITIVE_CREDENTIAL_BASENAME_RE.test(base)) return true;
+  if (base.startsWith('.env') && !ENV_TEMPLATE_FILE_RE.test(base)) return true;
+  return false;
+}
 
 const RED_FLAGS_NOTE =
   'Heuristic single-line/plist-key/bounded-lookahead pattern leads only (test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST or desktop binary/entitlement inspection.';
@@ -1606,6 +1622,7 @@ function isDesktopManifest(base, posixRel, fullPath, fileCache, rootIsIosOnly) {
 
 const HIGH_PRIORITY_ENTRY_CATEGORIES = new Set([
   'desktop_manifest_or_config',
+  'committed_credential_file',
   'desktop_ipc_or_preload',
   'desktop_webview_or_window',
   'desktop_protocol_or_updater',
@@ -1941,8 +1958,21 @@ function buildInventory(targetDir = '.', options = {}) {
     const safeRel = sanitizeOutputPath(posixRel);
     const isTestFile = isTestOrFixturePath(posixRel, base);
 
+    if (isBinaryCredentialFile(ext)) {
+      if (!includeTests && isTestFile) {
+        recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
+      } else {
+        entryPoints.push({ file: safeRel, line: 1, categories: ['committed_credential_file'] });
+        recordSkippedFile(coverageTracker, posixRel, 'binary_credential_file');
+      }
+      fileCache.delete(filePath);
+      continue;
+    }
+
     if (isDesktopManifest(base, posixRel, filePath, fileCache, rootIsIosOnly) && (includeTests || !isTestFile)) {
       entryPoints.push({ file: safeRel, line: 1, categories: ['desktop_manifest_or_config'] });
+    } else if (isSensitiveCredentialFile(ext, base) && (includeTests || !isTestFile)) {
+      entryPoints.push({ file: safeRel, line: 1, categories: ['committed_credential_file'] });
     }
 
     const isCrossOsIosApple =
@@ -1971,6 +2001,11 @@ function buildInventory(targetDir = '.', options = {}) {
     }
 
     if (!scanCode && applicableRedFlags.length === 0) {
+      if (isSensitiveCredentialFile(ext, base) && (includeTests || !isTestFile)) {
+        recordSkippedFile(coverageTracker, posixRel, 'unsupported_credential_file');
+      } else if (isSensitiveCredentialFile(ext, base) && !includeTests && isTestFile && !isCandidate) {
+        recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
+      }
       fileCache.delete(filePath);
       continue;
     }
@@ -2075,7 +2110,8 @@ function buildInventory(targetDir = '.', options = {}) {
     target: sanitizeOutputPath(resolvedRoot),
     detected_stacks: stacks,
     recommended_resources: computeRecommendedResources(stacks),
-    total_files_scanned: allFiles.length,
+    total_files_walked: allFiles.length,
+    total_files_scanned: coverageTracker.scannedFiles,
     coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
     files_truncated: filesTruncated,
     max_files_limit: maxFiles,
@@ -2108,6 +2144,7 @@ function scanRedFlags(targetDir = '.', options = {}) {
     paths_are_untrusted_data: true,
     target: inv.target,
     detected_stacks: inv.detected_stacks,
+    total_files_walked: inv.total_files_walked,
     total_files_scanned: inv.total_files_scanned,
     coverage: inv.coverage,
     files_truncated: inv.files_truncated,
@@ -2707,8 +2744,10 @@ function runSelfTest() {
     );
     const cappedDesktop = buildInventory(limitDir, { maxFiles: 2 });
     assert(
-      cappedDesktop.total_files_scanned === 2 && cappedDesktop.files_truncated === true,
-      'enforces maxFiles ceiling and sets files_truncated=true in desktop-guard'
+      cappedDesktop.total_files_walked === 2 &&
+        cappedDesktop.total_files_scanned === cappedDesktop.coverage.files_pattern_scanned &&
+        cappedDesktop.files_truncated === true,
+      'enforces maxFiles ceiling, separates total_files_walked vs total_files_scanned, and sets files_truncated=true in desktop-guard'
     );
 
     const testDirCheck = path.join(tmpDir, 'test-dir-parity');
@@ -3173,7 +3212,7 @@ if (require.main === module) {
       if (!st.isFile() || st.size > MAX_FILE_BYTES) {
         throw new Error(`Findings file must be a regular file <= ${MAX_FILE_BYTES} bytes`);
       }
-      raw = JSON.parse(fs.readFileSync(targetFile, 'utf8'));
+      raw = JSON.parse(fs.readFileSync(targetFile, 'utf8').replace(/^\uFEFF/, ''));
     } catch (err) {
       console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
       process.exit(1);
@@ -3197,6 +3236,7 @@ const SHARED_CONTRACT = {
   MIN_CODE_SNIPPET_CHARS,
   MAX_COVERAGE_LIST,
   QUIET_IGNORE_DIRS: [...QUIET_IGNORE_DIRS].sort(),
+  BINARY_CREDENTIAL_EXTS: [...BINARY_CREDENTIAL_EXTS].sort(),
   TRACE_LINKS: [...TRACE_LINKS],
   COVERAGE_NOTE,
   UNSCANNED_LANGUAGE_EXTS,

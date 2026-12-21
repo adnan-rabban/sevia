@@ -949,7 +949,7 @@ function detectValidatePlatform(rest) {
   if (!findingsPath) return "web";
   try {
     const rawFindings = readSmallRegularFile(path.resolve(findingsPath), MAX_FINDINGS_FILE_BYTES);
-    const parsed = rawFindings ? JSON.parse(rawFindings) : null;
+    const parsed = rawFindings ? JSON.parse(rawFindings.replace(/^\uFEFF/, "")) : null;
     const items = Array.isArray(parsed?.findings) ? parsed.findings : [];
     if (items.length === 0) return "web";
     const rules = items.map((f) => String(f?.rule || ""));
@@ -1078,7 +1078,9 @@ function runGuardSubcommand(rawArgs) {
   const failOnRedFlags = rest.includes("--fail-on-red-flags");
   const childArgs = rest.filter((a) => a !== "--fail-on-red-flags");
   const results = {};
-  let totalFiles = 0;
+  const filesScannedByPlatform = {};
+  let totalFilesWalked = 0;
+  let totalFilesScanned = 0;
   let totalEntries = 0;
   let rawTotalRedFlags = 0;
 
@@ -1098,7 +1100,11 @@ function runGuardSubcommand(rawArgs) {
     }
     const parsed = JSON.parse(res.stdout);
     results[p] = parsed;
-    totalFiles = Math.max(totalFiles, Number(parsed.total_files_scanned || 0));
+    const walked = Number(parsed.total_files_walked ?? parsed.coverage?.files_walked ?? 0);
+    const scanned = Number(parsed.total_files_scanned ?? parsed.coverage?.files_pattern_scanned ?? 0);
+    filesScannedByPlatform[p] = scanned;
+    totalFilesWalked = Math.max(totalFilesWalked, walked);
+    totalFilesScanned = Math.max(totalFilesScanned, scanned);
     totalEntries += Number(parsed.total_entry_points || 0);
     rawTotalRedFlags += Number(parsed.total_red_flags || 0);
   }
@@ -1111,7 +1117,9 @@ function runGuardSubcommand(rawArgs) {
       {
         target: path.resolve(targetDir || "."),
         platforms: activePlatforms,
-        total_files_scanned: totalFiles,
+        total_files_walked: totalFilesWalked,
+        total_files_scanned: totalFilesScanned,
+        files_scanned_by_platform: filesScannedByPlatform,
         total_entry_points: totalEntries,
         total_red_flags: totalRedFlags,
         raw_total_red_flags: rawTotalRedFlags,

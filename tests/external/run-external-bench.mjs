@@ -125,10 +125,10 @@ function runInventoryOnTarget(target, repoDir) {
     for (const r of Object.keys(rfByRule)) rulesTriggered.add(r);
     totalRedFlags += Number(parsed.total_red_flags || 0);
     totalEntryPoints += Number(parsed.total_entry_points || 0);
-    filesScanned = Math.max(filesScanned, Number(parsed.total_files_scanned || 0));
+    filesScanned = Math.max(filesScanned, Number(parsed.total_files_walked ?? parsed.coverage?.files_walked ?? parsed.total_files_scanned ?? 0));
     perPlatform[plat] = {
-      files_walked: parsed.coverage?.files_walked ?? parsed.total_files_scanned ?? 0,
-      files_pattern_scanned: parsed.coverage?.files_pattern_scanned ?? 0,
+      files_walked: parsed.total_files_walked ?? parsed.coverage?.files_walked ?? 0,
+      files_pattern_scanned: parsed.total_files_scanned ?? parsed.coverage?.files_pattern_scanned ?? 0,
       detected_stacks: parsed.detected_stacks || [],
       recommended_resources: parsed.recommended_resources || [],
       total_entry_points: parsed.total_entry_points || 0,

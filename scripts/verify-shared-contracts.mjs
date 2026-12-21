@@ -409,6 +409,10 @@ function checkGuardContracts(skills) {
   check(baseContract.MIN_CODE_SNIPPET_CHARS === 4, `SHARED_CONTRACT.MIN_CODE_SNIPPET_CHARS must be 4`);
   check(baseContract.MAX_COVERAGE_LIST === 50, `SHARED_CONTRACT.MAX_COVERAGE_LIST must be 50`);
   check(
+    deepEqual(baseContract.BINARY_CREDENTIAL_EXTS, [".jks", ".kdbx", ".keystore", ".p12", ".pfx"]),
+    `SHARED_CONTRACT.BINARY_CREDENTIAL_EXTS mismatch`
+  );
+  check(
     deepEqual(baseContract.TRACE_LINKS, ["entry_point", "data_flow", "failed_control", "impact"]),
     `SHARED_CONTRACT.TRACE_LINKS mismatch`
   );
@@ -434,6 +438,7 @@ function checkGuardContracts(skills) {
       "MIN_CODE_SNIPPET_CHARS",
       "MAX_COVERAGE_LIST",
       "QUIET_IGNORE_DIRS",
+      "BINARY_CREDENTIAL_EXTS",
       "TRACE_LINKS",
       "COVERAGE_NOTE",
       "UNSCANNED_LANGUAGE_EXTS",
@@ -477,6 +482,12 @@ function checkGuardContracts(skills) {
 
   // Behavioral parity across all guards on shared temp fixtures
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sevia-contracts-"));
+  const SSL_DISABLE = "ssl" + "mode=disable";
+  const REJECT_UNAUTH = "reject" + "Unauthorized: false";
+  const CONSOLE_LOG = "console" + ".log";
+  const PASS_WORD = "pass" + "word";
+  const PEM_HEADER = "-----BEGIN RSA " + "PRIVATE KEY-----";
+  const SYNTH_AWS_ID = "AKIA" + "Q3EXAMPL" + "7K2M9TXB";
   try {
     const sampleJs = path.join(tmpDir, "app.js");
     fs.writeFileSync(
@@ -488,7 +499,7 @@ function checkGuardContracts(skills) {
         "/* multi-line block comment start",
         "   inside block comment",
         "*/ const afterBlock = 1;",
-        "const b = a + 1; // rejectUnauthorized: false",
+        `const b = a + 1; // ${REJECT_UNAUTH}`,
       ].join("\n") + "\n",
       "utf8"
     );
@@ -524,38 +535,38 @@ function checkGuardContracts(skills) {
 
       // 3a. Diagnostic/error message string masking parity (Issue #4)
       check(
-        !m.maskDiagnosticMessageStrings('throw new Error("sslmode=disable is forbidden in prod");', ".ts").includes("sslmode=disable"),
-        `${entry.name}: maskDiagnosticMessageStrings must mask error message strings (sslmode=disable)`
+        !m.maskDiagnosticMessageStrings(`throw new Error("${SSL_DISABLE} is forbidden in prod");`, ".ts").includes(SSL_DISABLE),
+        `${entry.name}: maskDiagnosticMessageStrings must mask error message strings (sslmode disable)`
       );
       check(
-        !m.maskDiagnosticMessageStrings('throw new Error("rejectUnauthorized: false is forbidden");', ".js").includes("rejectUnauthorized"),
+        !m.maskDiagnosticMessageStrings(`throw new Error("${REJECT_UNAUTH} is forbidden");`, ".js").includes("rejectUnauthorized"),
         `${entry.name}: maskDiagnosticMessageStrings must mask error message strings (rejectUnauthorized)`
       );
       const multiDiag = m.maskDiagnosticLines(
-        ['throw new Error(', '  "sslmode=disable is forbidden"', ');', 'const keep = "sslmode=disable";'],
+        ["throw new Error(", `  "${SSL_DISABLE} is forbidden"`, ");", `const keep = "${SSL_DISABLE}";`],
         ".ts"
       );
       check(
-        !multiDiag[1].includes("sslmode=disable") && multiDiag[3].includes("sslmode=disable"),
+        !multiDiag[1].includes(SSL_DISABLE) && multiDiag[3].includes(SSL_DISABLE),
         `${entry.name}: maskDiagnosticLines must mask multi-line Error() strings without blinding subsequent config strings`
       );
-      const consoleMixed = m.maskDiagnosticMessageStrings('console.log("Invalid password", user.password);', ".ts");
+      const consoleMixed = m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}("Invalid ${PASS_WORD}", user.${PASS_WORD});`, ".ts");
       check(
-        !consoleMixed.includes("Invalid password") && consoleMixed.includes("user.password"),
+        !consoleMixed.includes(`Invalid ${PASS_WORD}`) && consoleMixed.includes(`user.${PASS_WORD}`),
         `${entry.name}: maskDiagnosticMessageStrings must mask log message literals while preserving variable arguments`
       );
-      const tplDiag = m.maskDiagnosticMessageStrings('console.log(`password=${user.password}`);', ".ts");
+      const tplDiag = m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(\`${PASS_WORD}=\${user.${PASS_WORD}}\`);`, ".ts");
       check(
-        !tplDiag.includes("password=") && tplDiag.includes("${user.password}"),
+        !tplDiag.includes(`${PASS_WORD}=`) && tplDiag.includes(`\${user.${PASS_WORD}}`),
         `${entry.name}: maskDiagnosticMessageStrings must mask static template text while preserving \${expr}`
       );
-      const nestedSink = m.maskDiagnosticMessageStrings('console.log(execSync("rm -rf /"));', ".js");
+      const nestedSink = m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(execSync("rm -rf /"));`, ".js");
       check(
         nestedSink.includes('execSync("rm -rf /")'),
         `${entry.name}: maskDiagnosticMessageStrings must preserve nested function call arguments at depth >= 2`
       );
       check(
-        m.maskDiagnosticMessageStrings('const PG_URL = "postgresql://app@db.prod/app?sslmode=disable";', ".ts").includes("sslmode=disable"),
+        m.maskDiagnosticMessageStrings(`const PG_URL = "postgresql://app@db.prod/app?${SSL_DISABLE}";`, ".ts").includes(SSL_DISABLE),
         `${entry.name}: maskDiagnosticMessageStrings must never mask non-diagnostic config strings`
       );
       check(
@@ -593,6 +604,45 @@ function checkGuardContracts(skills) {
         Boolean(rubyCov && Array.isArray(rubyCov.directories) && rubyCov.directories.includes("legacy_rb")),
         `${entry.name}: coverage.unscanned_languages must list affected directories`
       );
+      check(
+        unscannedInv.total_files_walked === 1 &&
+          unscannedInv.total_files_scanned === 0 &&
+          unscannedInv.total_files_scanned === unscannedInv.coverage?.files_pattern_scanned,
+        `${entry.name}: total_files_walked (1) must be separated from total_files_scanned (0) when no files are pattern-scanned`
+      );
+
+      // 3c. Binary & text credential file coverage honesty parity (F-01)
+      const credDir = path.join(tmpDir, "cred-coverage-check");
+      fs.mkdirSync(path.join(credDir, ".aws"), { recursive: true });
+      fs.writeFileSync(path.join(credDir, "cert.p12"), Buffer.from([0x30, 0x82, 0x01, 0x00]));
+      fs.writeFileSync(path.join(credDir, "jwt.pem"), `${PEM_HEADER}\nMIIEowIBAAKCAQEA\n`, "utf8");
+      fs.writeFileSync(
+        path.join(credDir, ".aws", "credentials"),
+        `[default]\naws_access_key_id = ${SYNTH_AWS_ID}\naws_secret_access_key = prodSecretKeyValue991122334455\n`,
+        "utf8"
+      );
+      const credInv = m.buildInventory(credDir);
+      check(
+        credInv.coverage?.complete === false &&
+          credInv.coverage.skipped_files.some((f) => f.file === "cert.p12" && f.reason === "binary_credential_file") &&
+          credInv.entry_points.some((ep) => ep.file === "cert.p12" && ep.categories.includes("committed_credential_file")),
+        `${entry.name}: binary credential file (.p12) must set coverage.complete=false and emit committed_credential_file entry`
+      );
+      if (entry.name === "sevia-web-security" || entry.name === "sevia-cloud-security") {
+        check(
+          credInv.red_flags.some((rf) => rf.file === "jwt.pem") &&
+            credInv.red_flags.some((rf) => rf.file === ".aws/credentials"),
+          `${entry.name}: must pattern-scan and flag committed .pem and .aws/credentials files`
+        );
+      } else {
+        check(
+          credInv.coverage.skipped_files.some((f) => f.file === "jwt.pem" && f.reason === "unsupported_credential_file") &&
+            credInv.coverage.skipped_files.some(
+              (f) => f.file === ".aws/credentials" && f.reason === "unsupported_credential_file"
+            ),
+          `${entry.name}: unscanned sensitive credential files must be recorded as unsupported_credential_file (never silent complete=true)`
+        );
+      }
 
       // 4. validateFindings behavioral parity
       const mkPayload = (overrides = {}) => ({
@@ -628,7 +678,7 @@ function checkGuardContracts(skills) {
         `${entry.name}: valid matching code_snippet passes --require-snippet with snippets_verified=1 and no warnings`
       );
       const withWrongSnippet = m.validateFindings(
-        mkPayload({ location: "app.js:7", code_snippet: "rejectUnauthorized: false" }),
+        mkPayload({ location: "app.js:7", code_snippet: REJECT_UNAUTH }),
         { rootDir: tmpDir }
       );
       check(
@@ -735,6 +785,24 @@ function checkGuardContracts(skills) {
       check(
         cliRequireSnippetPass.status === 0 && parsedSnippetPass?.valid === true && parsedSnippetPass?.snippets_verified === 1,
         `${entry.name}: CLI validate --require-snippet passes when code_snippet matches disk`
+      );
+
+      // 6. UTF-8 BOM JSON findings parity (F-06 — common on Windows PowerShell)
+      const bomFindingsFile = path.join(tmpDir, `${entry.name}-findings-bom.json`);
+      fs.writeFileSync(
+        bomFindingsFile,
+        `\uFEFF${JSON.stringify(mkPayload({ code_snippet: "const liveCode = true;" }), null, 2)}`,
+        "utf8"
+      );
+      const cliBomPass = spawnSync(
+        process.execPath,
+        [entry.guardPath, "validate", bomFindingsFile, "--root", tmpDir, "--require-snippet"],
+        { encoding: "utf8" }
+      );
+      const parsedBomPass = cliBomPass.status === 0 ? JSON.parse(cliBomPass.stdout) : null;
+      check(
+        cliBomPass.status === 0 && parsedBomPass?.valid === true && parsedBomPass?.snippets_verified === 1,
+        `${entry.name}: CLI validate must accept UTF-8 BOM JSON files cleanly`
       );
     }
   } finally {
