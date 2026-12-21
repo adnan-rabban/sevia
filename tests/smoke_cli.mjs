@@ -549,8 +549,10 @@ try {
   assert(cappedCli.status === 0, "cli inventory --max-files 2 <dir> succeeds");
   const cappedCliJson = JSON.parse(cappedCli.stdout);
   assert(
-    cappedCliJson.total_files_scanned === 2 && cappedCliJson.files_truncated === true,
-    "cli inventory --max-files passes ceiling to guard and reports files_truncated=true"
+    cappedCliJson.total_files_walked === 2 &&
+      cappedCliJson.total_files_scanned === cappedCliJson.coverage.files_pattern_scanned &&
+      cappedCliJson.files_truncated === true,
+    "cli inventory --max-files passes ceiling to guard, separates total_files_walked vs total_files_scanned, and reports files_truncated=true"
   );
 
   // Regression (v1.4.2): monorepo auto-detect runs web guard for unclassified backend package.json alongside mobile
@@ -1258,6 +1260,84 @@ try {
   assert(
     realSnippetVal.status === 0 && JSON.parse(realSnippetVal.stdout).snippets_verified === 1,
     "CLI validate --require-snippet passes when code_snippet matches actual executable code on disk"
+  );
+
+  // Regression (Fase 77): .env --fail-on-red-flags exits 2 (F-02), creds/ coverage honesty across all 5 platforms (F-01/F-05), UTF-8 BOM validate (F-06)
+  const envOnlyDir = path.join(tmp, "envonly-fase77");
+  fs.mkdirSync(envOnlyDir, { recursive: true });
+  const synthKey = "4T3rF9xQ2LkdIwHu7ixAbCdEfGhIjKlMnOpQrStUvWx";
+  fs.writeFileSync(
+    path.join(envOnlyDir, ".env"),
+    [
+      'JWT_SECRET="prod-signing-key-9f8e7d6c5b4a2f1e"',
+      'DATABASE_URL="postgres://app_admin:S3cr3tP4ssw0rd@db.internal.example.com:5432/app"',
+      `STRIPE_SECRET_KEY="${"sk_" + "live_" + synthKey.slice(0, 24)}"`,
+      `OPENAI_API_KEY="${"sk-proj-" + synthKey}"`,
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const envGate = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const envGateJson = JSON.parse(envGate.stdout);
+  assert(
+    envGate.status === 2 &&
+      envGateJson.total_files_walked === 1 &&
+      envGateJson.total_files_scanned === 1 &&
+      envGateJson.total_red_flags === 4,
+    `envonly/.env --fail-on-red-flags must exit 2 with 4 red flags (got status=${envGate.status}, flags=${envGateJson.total_red_flags})`
+  );
+
+  const credsDir = path.join(tmp, "creds-fase77");
+  fs.mkdirSync(path.join(credsDir, ".aws"), { recursive: true });
+  fs.writeFileSync(
+    path.join(credsDir, "jwt-signing-key.pem"),
+    `${"-----BEGIN RSA " + "PRIVATE KEY-----"}\nMIIEowIBAAKCAQEA\n`,
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(credsDir, "service-account.json"),
+    JSON.stringify({ type: "service_account", private_key: `${"-----BEGIN " + "PRIVATE KEY-----"}\\nMIIE\\n` }, null, 2) + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(credsDir, ".aws", "credentials"),
+    `[default]\naws_access_key_id = ${"AKIA" + "Q3EXAMPL" + "7K2M9TXB"}\naws_secret_access_key = prodSecretKeyValue991122334455\n`,
+    "utf8"
+  );
+  fs.writeFileSync(path.join(credsDir, "prod-keystore.p12"), Buffer.from([0x30, 0x82, 0x01, 0x00]));
+  const credsAll = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", credsDir, "--platform", "all", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const credsJson = JSON.parse(credsAll.stdout);
+  assert(
+    credsAll.status === 2 &&
+      credsJson.total_files_walked === 4 &&
+      credsJson.total_files_scanned === 3 &&
+      credsJson.results.web.total_red_flags >= 4 &&
+      credsJson.results.cloud.total_red_flags >= 4 &&
+      Object.values(credsJson.results).every((r) => r.coverage?.complete === false),
+    "creds/ inventory --platform all exits 2, separates walked (4) vs scanned (3), flags .pem/.aws/service-account in web & cloud, and never reports complete=true"
+  );
+
+  const bomFindings = path.join(tmp, "bom-findings.json");
+  fs.writeFileSync(
+    bomFindings,
+    "\uFEFF" + fs.readFileSync(realSnippetFindings, "utf8"),
+    "utf8"
+  );
+  const bomCliVal = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", bomFindings, "--root", diagRoot, "--require-snippet"],
+    { encoding: "utf8" }
+  );
+  assert(
+    bomCliVal.status === 0 && JSON.parse(bomCliVal.stdout).valid === true && JSON.parse(bomCliVal.stdout).snippets_verified === 1,
+    "CLI validate accepts UTF-8 BOM JSON findings cleanly"
   );
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");

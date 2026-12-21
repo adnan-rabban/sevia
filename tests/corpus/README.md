@@ -9,7 +9,7 @@
 | Suite | Role | What it measures |
 | :--- | :--- | :--- |
 | `tests/benchmark_guard.mjs` | Per-rule contract benchmark | Every signature rule fires on its authored positive fixture (`100%`) and stays clean on authored safe fixtures (`0%` FP). |
-| `tests/corpus/` + `tests/score_corpus.mjs` | **Internal regression coverage** *(not real-world recall)* | Balanced regression precision, recall (`TPR`), `FPR`, Youden's J (`TPR - FPR`), and locator coverage across 7 web stacks (`96` cases: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS) + 4 isolated sibling corpora (`310` total cases). For headline real-world recall on third-party codebases, see [`../external/RESULTS.md`](../external/RESULTS.md) (`16/50` = `32.0%` Pass 1 documented-class recall). |
+| `tests/corpus/` + `tests/score_corpus.mjs` | **Internal regression coverage** *(not real-world recall)* | Balanced regression precision, recall (`TPR`), `FPR`, Youden's J (`TPR - FPR`), and locator coverage across 7 web stacks (`106` cases: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS) + 4 isolated sibling corpora (`320` total cases). For headline real-world recall on third-party codebases, see [`../external/RESULTS.md`](../external/RESULTS.md) (`16/50` = `32.0%` Pass 1 documented-class recall). |
 
 ## Running the Scorer
 
@@ -20,7 +20,7 @@ node tests/score_corpus.mjs --platform mobile --json
 node tests/score_corpus.mjs --corpus path/to/custom-corpus --platform web
 ```
 
-> Isolated sibling corpora cover all remaining platforms (`310` balanced cases total across all 5 guards, `0` FP) so platform guards never cross-scan each other's fixtures:
+> Isolated sibling corpora cover all remaining platforms (`320` balanced cases total across all 5 guards, `0` FP) so platform guards never cross-scan each other's fixtures:
 > - [`../corpus-mobile/`](../corpus-mobile/): `52` cases (`26` vulnerable / `26` safe decoy)
 > - [`../corpus-desktop/`](../corpus-desktop/): `46` cases (`23` vulnerable / `23` safe decoy)
 > - [`../corpus-cloud/`](../corpus-cloud/): `64` cases (`32` vulnerable / `32` safe decoy)

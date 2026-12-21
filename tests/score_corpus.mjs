@@ -42,6 +42,7 @@ const GUARD_CONFIGS = {
     knownEntryCategories: new Set([
       ...webGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "infra_or_manifest",
+      "committed_credential_file",
       "ci_workflow",
       "shell_installer",
     ]),
@@ -54,6 +55,7 @@ const GUARD_CONFIGS = {
     knownEntryCategories: new Set([
       ...mobileGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "mobile_manifest_or_config",
+      "committed_credential_file",
     ]),
   },
   desktop: {
@@ -64,6 +66,7 @@ const GUARD_CONFIGS = {
     knownEntryCategories: new Set([
       ...desktopGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "desktop_manifest_or_config",
+      "committed_credential_file",
     ]),
   },
   cloud: {
@@ -74,6 +77,7 @@ const GUARD_CONFIGS = {
     knownEntryCategories: new Set([
       ...cloudGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "cloud_manifest_or_config",
+      "committed_credential_file",
     ]),
   },
   data: {
@@ -84,6 +88,7 @@ const GUARD_CONFIGS = {
     knownEntryCategories: new Set([
       ...dataGuard.ENTRY_POINT_PATTERNS.map((p) => p.type),
       "data_manifest_or_config",
+      "committed_credential_file",
     ]),
   },
 };

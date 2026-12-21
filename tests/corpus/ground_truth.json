@@ -762,7 +762,7 @@
       "rule": "SEC-01",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "java_jackson_default_typing",
+      "expected_red_flag_id": "java_unsafe_deserialization",
       "notes": "Enables unsafe Jackson polymorphic deserialization via enableDefaultTyping()"
     },
     {
@@ -773,7 +773,7 @@
       "rule": "SEC-01",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "java_object_input_stream",
+      "expected_red_flag_id": "java_unsafe_deserialization",
       "notes": "Deserializes untrusted InputStream via raw ObjectInputStream"
     },
     {
@@ -920,7 +920,7 @@
       "rule": "SEC-36",
       "vulnerable": true,
       "expected_tier": "red_flag_high",
-      "expected_red_flag_id": "supabase_rls_user_metadata",
+      "expected_red_flag_id": "supabase_unsafe_sql_policy",
       "notes": "Supabase RLS policy authorizes admin role from user-writable user_metadata"
     },
     {
@@ -1004,6 +1004,111 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "CORS middleware restricts credentials: true to explicit HTTPS origin allowlist"
+    },
+    {
+      "id": "node-env-quoted-secret",
+      "stack": "node",
+      "file": "node/env_secret_vuln/.env",
+      "line": 2,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "hardcoded_provider_or_literal_secret",
+      "notes": "Quoted JWT_SECRET literal committed in .env file"
+    },
+    {
+      "id": "node-safe-env-placeholders",
+      "stack": "node",
+      "file": "node/env_secret_safe/.env",
+      "line": 2,
+      "rule": "SEC-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Env interpolation placeholders and localhost dev DB credential must produce 0 FP"
+    },
+    {
+      "id": "node-config-object-secret",
+      "stack": "node",
+      "file": "node/config_object_secret_vuln.js",
+      "line": 5,
+      "rule": "SEC-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "hardcoded_provider_or_literal_secret",
+      "notes": "Named JWT_SECRET literal inside JS object literal config"
+    },
+    {
+      "id": "node-safe-config-object-decoy",
+      "stack": "node",
+      "file": "node/config_object_secret_safe.js",
+      "line": 5,
+      "rule": "SEC-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Object literal referencing process.env, prose password validation message, and placeholder must produce 0 FP"
+    },
+    {
+      "id": "fe-public-prefix-openai-secret",
+      "stack": "frontend",
+      "file": "frontend/public_env_secret_vuln.js",
+      "line": 4,
+      "rule": "SEC-35",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "public_prefix_server_secret",
+      "notes": "NEXT_PUBLIC_OPENAI_API_KEY exposes server-only AI API key to browser bundle"
+    },
+    {
+      "id": "fe-safe-public-env-decoy",
+      "stack": "frontend",
+      "file": "frontend/public_env_secret_safe.js",
+      "line": 4,
+      "rule": "SEC-35",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "NEXT_PUBLIC_APP_URL, NEXT_PUBLIC_OPENAI_MODEL, and NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY are safe public client configs"
+    },
+    {
+      "id": "node-open-redirect-direct",
+      "stack": "node",
+      "file": "node/open_redirect_direct_vuln.js",
+      "line": 5,
+      "rule": "WEB-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "unvalidated_direct_redirect",
+      "notes": "res.redirect(req.query.next) passes untrusted query input directly to HTTP redirect"
+    },
+    {
+      "id": "node-safe-open-redirect-allowlist",
+      "stack": "node",
+      "file": "node/open_redirect_direct_safe.js",
+      "line": 7,
+      "rule": "WEB-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Allowlist map lookup before res.redirect(dest) must produce 0 FP"
+    },
+    {
+      "id": "node-path-traversal-direct-fs",
+      "stack": "node",
+      "file": "node/path_traversal_direct_vuln.js",
+      "line": 7,
+      "rule": "SEC-09",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "direct_req_path_traversal_fs",
+      "notes": "fs.readFileSync(path.join('/srv/uploads', req.query.name)) enables arbitrary file read"
+    },
+    {
+      "id": "node-safe-path-traversal-basename",
+      "stack": "node",
+      "file": "node/path_traversal_direct_safe.js",
+      "line": 7,
+      "rule": "SEC-09",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "path.basename() strips directory separators before path.join() and must produce 0 FP"
     }
   ]
 }
