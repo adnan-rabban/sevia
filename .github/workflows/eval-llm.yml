@@ -1,0 +1,98 @@
+name: Controlled A/B LLM Eval (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "LLM provider (openai | openai-compatible | anthropic | gemini)"
+        required: true
+        type: choice
+        options:
+          - openai
+          - anthropic
+          - gemini
+          - openai-compatible
+        default: openai
+      model:
+        description: "Exact model identifier (e.g. gpt-4.1, claude-sonnet-4-5, gemini-2.5-pro)"
+        required: true
+        type: string
+        default: gpt-4.1
+      runs:
+        description: "Runs per arm (>= 5 recommended)"
+        required: true
+        type: string
+        default: "5"
+      temperature:
+        description: "Sampling temperature"
+        required: true
+        type: string
+        default: "0.2"
+      include_resources:
+        description: "Also inline top recommended resources in Arm B"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: eval-llm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  eval-ab:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+
+      - name: Run offline eval integrity & A/B harness self-test
+        run: npm run test:eval
+
+      - name: Run controlled A/B LLM evaluation
+        env:
+          EVAL_PROVIDER: ${{ inputs.provider }}
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_RUNS: ${{ inputs.runs }}
+          EVAL_TEMP: ${{ inputs.temperature }}
+          EVAL_INCLUDE_RESOURCES: ${{ inputs.include_resources }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$EVAL_MODEL" =~ ^[A-Za-z0-9._:/-]{1,120}$ ]]; then
+            echo "Invalid model identifier" >&2
+            exit 1
+          fi
+          if ! [[ "$EVAL_RUNS" =~ ^[0-9]+$ ]] || [ "$EVAL_RUNS" -lt 1 ] || [ "$EVAL_RUNS" -gt 20 ]; then
+            echo "runs must be an integer between 1 and 20" >&2
+            exit 1
+          fi
+          EXTRA_ARGS=()
+          if [ "$EVAL_INCLUDE_RESOURCES" = "true" ]; then
+            EXTRA_ARGS+=(--include-resources)
+          fi
+          if [ "$EVAL_RUNS" -lt 5 ]; then
+            EXTRA_ARGS+=(--allow-small-sample)
+          fi
+          node tests/eval-llm/run-eval.mjs --run-ab \
+            --provider "$EVAL_PROVIDER" \
+            --model "$EVAL_MODEL" \
+            --runs "$EVAL_RUNS" \
+            --temperature "$EVAL_TEMP" \
+            --write-results \
+            "${EXTRA_ARGS[@]}"
+          if [ -f tests/eval-llm/RESULTS.md ]; then
+            cat tests/eval-llm/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -35,8 +35,8 @@ jobs:
       - name: Run full validation, snippet linter, 5-guard self-test, benchmark, corpus, smoke tests, and contract verifier
         run: npm test
 
-      - name: Verify adversarial LLM eval and external benchmark manifests (offline dry-run)
-        run: node tests/eval-llm/run-eval.mjs --dry-run && node tests/external/run-external-bench.mjs --dry-run
+      - name: Verify adversarial LLM eval (dry-run + A/B self-test) and external benchmark manifests
+        run: node tests/eval-llm/run-eval.mjs --dry-run && node tests/eval-llm/run-eval.mjs --self-test && node tests/external/run-external-bench.mjs --dry-run
 
       - name: Verify npm package contents
         run: npm pack --dry-run

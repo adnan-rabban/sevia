@@ -74,6 +74,7 @@
     "test:guard": "node cli/index.mjs self-test",
     "test:bench": "node tests/benchmark_guard.mjs",
     "test:corpus": "node tests/score_corpus.mjs",
+    "test:eval": "node tests/eval-llm/run-eval.mjs --dry-run && node tests/eval-llm/run-eval.mjs --self-test",
     "test:smoke": "node tests/smoke_cli.mjs",
     "test:cli": "node cli/index.mjs --help",
     "lint:snippets": "node scripts/lint-resource-snippets.mjs",
