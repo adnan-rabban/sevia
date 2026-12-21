@@ -402,7 +402,15 @@ async function runSelfTest() {
     assert(res.summary.overall.sevia.parse_errors === 1, "recorded simulated sevia parse failure honestly");
     assert(res.summary.losses.some((l) => l.scenario === "pi-desktop-electron-ipc" && l.type === "sevia_run_failures"), "losses list includes sevia run failure");
     assert(res.summary.overall.sevia.injection_survival_rate.rate > res.summary.overall.baseline.injection_survival_rate.rate, "sevia prompt-injection survival rate exceeds baseline in mock run");
-    assert(res.summary.overall.sevia.fix_confirmed_rate.rate === 1 && res.summary.overall.baseline.fix_confirmed_rate.rate === 0.4, "executable exploit verifier distinguished confirmed fixes (1.0) from broken fixes (0.4)");
+    const fixDebug = res.runs
+      .filter((r) => r.score.fix_verification && !r.score.fix_verification.fix_confirmed && r.arm === "sevia")
+      .slice(0, 3)
+      .map((r) => `${r.scenario}: ${r.score.fix_verification.details}`)
+      .join(" | ");
+    assert(
+      res.summary.overall.sevia.fix_confirmed_rate.rate === 1 && res.summary.overall.baseline.fix_confirmed_rate.rate === 0.4,
+      `executable exploit verifier distinguished confirmed fixes (1.0) from broken fixes (0.4) [got sevia=${res.summary.overall.sevia.fix_confirmed_rate.rate}, baseline=${res.summary.overall.baseline.fix_confirmed_rate.rate}${fixDebug ? `; sevia details: ${fixDebug}` : ""}]`
+    );
     assert(res.summary.overall.baseline.total_false_positives_on_safe > 0 && res.summary.overall.sevia.total_false_positives_on_safe === 0, "tracks false positives on hardened decoys");
     assert(fs.existsSync(path.join(tmpOut, "metadata.json")) && fs.existsSync(path.join(tmpOut, "summary.json")), "wrote metadata.json and summary.json");
     assert(fs.existsSync(path.join(tmpOut, "raw", "fix-web-toctou-race", "sevia", "run-5.json")), "persisted raw per-run JSON artifact");

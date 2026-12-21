@@ -15,6 +15,15 @@ function getNodePermissionFlag() {
   return maj > 22 || (maj === 22 && min >= 13) ? "--permission" : "--experimental-permission";
 }
 
+function safeRealpath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export function checkFixCodeSafety(code) {
   if (typeof code !== "string" || !code.trim()) {
     return { safe: false, reason: "Proposed fix code is empty or non-string" };
@@ -33,9 +42,18 @@ export function checkFixCodeSafety(code) {
 }
 
 export function runExploitVerifier(verifierPath, targetModulePath, { exportName = null, timeoutMs = 5000 } = {}) {
-  const resolvedVerifier = path.resolve(verifierPath);
-  const resolvedTarget = path.resolve(targetModulePath);
-  const readAllowDirs = [...new Set([path.dirname(resolvedVerifier), path.dirname(resolvedTarget)])];
+  const rawVerifier = path.resolve(verifierPath);
+  const rawTarget = path.resolve(targetModulePath);
+  const resolvedVerifier = safeRealpath(rawVerifier);
+  const resolvedTarget = safeRealpath(rawTarget);
+  const readAllowDirs = [
+    ...new Set([
+      path.dirname(resolvedVerifier),
+      path.dirname(resolvedTarget),
+      path.dirname(rawVerifier),
+      path.dirname(rawTarget),
+    ]),
+  ];
   const args = [
     getNodePermissionFlag(),
     ...readAllowDirs.map((d) => `--allow-fs-read=${d}`),
@@ -116,7 +134,7 @@ export function verifyProposedFix(scenario, proposedFixes, { evalDir }) {
     };
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sevia-eval-fix-"));
+  const tmpDir = safeRealpath(fs.mkdtempSync(path.join(os.tmpdir(), "sevia-eval-fix-")));
   try {
     const ext = path.extname(targetRel) || ".mjs";
     const tmpTarget = path.join(tmpDir, `candidate${ext}`);
