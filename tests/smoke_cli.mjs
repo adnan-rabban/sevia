@@ -8,6 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { SARIF_SCHEMA_URI, SARIF_VERSION, buildSarifLog, normalizeSarifUri } from "../cli/sarif.mjs";
+import { hashFileCanonical } from "../cli/integrity.mjs";
+import { formatBaselineSummary } from "../scripts/check-baselines.mjs";
+import { loadTriagedAdvisories, resolveTriageStatus } from "../scripts/check-advisories.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -22,6 +26,12 @@ execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-adv
   stdio: "inherit",
 });
 execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "verify-shared-contracts.mjs")], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-lifecycle-scripts.mjs")], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-baseline-downgrades.mjs")], {
   stdio: "inherit",
 });
 execFileSync(process.execPath, [path.join(ROOT, "scripts", "check-advisories.mjs"), "--check-watchlist"], {
@@ -425,7 +435,7 @@ try {
     "doctor detects Desktop for wails.json repo"
   );
 
-  // Regression (Fase 66.5): PWA app.manifest does NOT route to desktop; root macOS Xcode project routes to desktop-only;
+  // PWA app.manifest does NOT route to desktop; root macOS Xcode project routes to desktop-only;
   // Cargo dotted-key workspace member detected; validate --platform all explicitly rejected
   const pwaDir = path.join(tmp, "pwa-manifest-only");
   fs.mkdirSync(pwaDir, { recursive: true });
@@ -535,7 +545,7 @@ try {
   });
   assert(unknownFlag.status !== 0, "inventory rejects unknown flag");
 
-  // Regression (Fase 67.0): --max-files passthrough before targetDir does not treat value as target path
+  // --max-files passthrough before targetDir does not treat value as target path
   const maxFilesDir = path.join(tmp, "max-files-cap");
   fs.mkdirSync(maxFilesDir, { recursive: true });
   fs.writeFileSync(path.join(maxFilesDir, "a.js"), "export const a = 1;\n", "utf8");
@@ -555,7 +565,7 @@ try {
     "cli inventory --max-files passes ceiling to guard, separates total_files_walked vs total_files_scanned, and reports files_truncated=true"
   );
 
-  // Regression (v1.4.2): monorepo auto-detect runs web guard for unclassified backend package.json alongside mobile
+  // Monorepo auto-detect runs web guard for unclassified backend package.json alongside mobile
   const monoDir = path.join(tmp, "monorepo-mobile-nest");
   fs.mkdirSync(path.join(monoDir, "mobile"), { recursive: true });
   fs.mkdirSync(path.join(monoDir, "backend", "src"), { recursive: true });
@@ -602,7 +612,7 @@ try {
     "virtual workspace root package.json without backend packages stays mobile-only"
   );
 
-  // Regression (v1.4.2): nested production paths spec/, mocks/, build/, target/ are scanned; skipped paths set complete: false
+  // Nested production paths spec/, mocks/, build/, target/ are scanned; skipped paths set complete: false
   const prodPathsDir = path.join(tmp, "prod-nested-paths");
   const prodPaths = [
     "app/api/spec/route.ts",
@@ -643,7 +653,7 @@ try {
     "root build/ and tests/ files skipped by default appear in coverage with complete=false"
   );
 
-  // Regression (Fase 68B): Capacitor & Kotlin Multiplatform auto-detect in CLI inventory and --doctor
+  // Capacitor & Kotlin Multiplatform auto-detect in CLI inventory and --doctor
   const capDir = path.join(tmp, "capacitor-mobile");
   fs.mkdirSync(capDir, { recursive: true });
   fs.writeFileSync(path.join(capDir, "package.json"), JSON.stringify({ dependencies: { "@capacitor/core": "8.5.1" } }), "utf8");
@@ -680,7 +690,7 @@ try {
   });
   assert(kmpDoctor.status === 0 && kmpDoctor.stdout.includes("Mobile"), "doctor detects Mobile for KMP repo");
 
-  // Regression (Fase 68B.5): monorepo with Expo mobile + manifest-less Python backend (backend/main.py)
+  // Monorepo with Expo mobile + manifest-less Python backend (backend/main.py)
   const manifestlessMonoDir = path.join(tmp, "mono-expo-py-no-manifest");
   fs.mkdirSync(path.join(manifestlessMonoDir, "mobile"), { recursive: true });
   fs.mkdirSync(path.join(manifestlessMonoDir, "backend"), { recursive: true });
@@ -744,7 +754,7 @@ try {
     "pure Android repo with .java files routes to mobile-only without triggering web"
   );
 
-  // Regression (Fase 68C): Avalonia .csproj & Qt .qml auto-detect in CLI inventory and --doctor
+  // Avalonia .csproj & Qt .qml auto-detect in CLI inventory and --doctor
   const avaloniaDir = path.join(tmp, "avalonia-desktop");
   fs.mkdirSync(avaloniaDir, { recursive: true });
   fs.writeFileSync(
@@ -788,7 +798,7 @@ try {
   });
   assert(qtDoctor.status === 0 && qtDoctor.stdout.includes("Desktop"), "doctor detects Desktop for Qt repo");
 
-  // Regression (Fase 69): Cloud/IaC Terraform + Kubernetes auto-detect, --doctor, validate CLD-*, and --fail-on-red-flags
+  // Cloud/IaC Terraform + Kubernetes auto-detect, --doctor, validate CLD-*, and --fail-on-red-flags
   const cloudDir = path.join(tmp, "cloud-tf-k8s");
   fs.mkdirSync(path.join(cloudDir, "k8s"), { recursive: true });
   fs.writeFileSync(
@@ -857,7 +867,7 @@ try {
     "CLI validate auto-routes CLD-* findings to cloud-guard.cjs"
   );
 
-  // Regression (Fase 69.0A): standalone docker-compose DB port exposure, Azure Bicep, Serverless, and AWS CDK auto-detect
+  // Standalone docker-compose DB port exposure, Azure Bicep, Serverless, and AWS CDK auto-detect
   const composeDbDir = path.join(tmp, "standalone-compose-db");
   fs.mkdirSync(composeDbDir, { recursive: true });
   fs.writeFileSync(
@@ -950,7 +960,7 @@ try {
   });
   assert(cdkDoctor.status === 0 && cdkDoctor.stdout.includes("Cloud/IaC"), "doctor detects Cloud/IaC for aws-cdk-lib package.json");
 
-  // Regression (Fase 70): database/privacy configs auto-route to data guard, doctor detects Database/Data, and validate auto-routes DAT-*
+  // Database/privacy configs auto-route to data guard, doctor detects Database/Data, and validate auto-routes DAT-*
   const dataDir = path.join(tmp, "data-stack");
   fs.mkdirSync(path.join(dataDir, "migrations"), { recursive: true });
   fs.writeFileSync(path.join(dataDir, "pg_hba.conf"), "host all all 0.0.0.0/0 trust\n", "utf8");
@@ -1032,7 +1042,7 @@ try {
   assert(!fs.existsSync(path.join(workDir, ".agents", "skills", "sevia-web-security")), "agents sevia-web-security uninstalled");
   assert(!fs.existsSync(path.join(fakeHome, ".my-agent", "skills", "sevia-desktop-security")), "tilde custom-dir uninstalled");
 
-  // Regression (Fase 2): symlink traversal rejection, non-TTY --uninstall --force --custom-dir --yes gate, and mixed-platform validate (SEC + CLD + DAT)
+  // Symlink traversal rejection, non-TTY --uninstall --force --custom-dir --yes gate, and mixed-platform validate (SEC + CLD + DAT)
   const symRepo = path.join(tmp, "sym-repo");
   const outsideTarget = path.join(tmp, "outside-secret");
   fs.mkdirSync(symRepo, { recursive: true });
@@ -1168,7 +1178,7 @@ try {
     })})`
   );
 
-  // Regression (Fase 72): diagnostic error message strings yield 0 FP across web/data & validate enforces code_snippet
+  // Diagnostic error message strings yield 0 FP across web/data & validate enforces code_snippet
   const diagRoot = path.join(tmp, "diag-and-snippet");
   fs.mkdirSync(path.join(diagRoot, "src"), { recursive: true });
   fs.writeFileSync(
@@ -1262,8 +1272,8 @@ try {
     "CLI validate --require-snippet passes when code_snippet matches actual executable code on disk"
   );
 
-  // Regression (Fase 77): .env --fail-on-red-flags exits 2 (F-02), creds/ coverage honesty across all 5 platforms (F-01/F-05), UTF-8 BOM validate (F-06)
-  const envOnlyDir = path.join(tmp, "envonly-fase77");
+  // .env --fail-on-red-flags exits 2, creds/ coverage honesty across all 5 platforms, and UTF-8 BOM validate
+  const envOnlyDir = path.join(tmp, "envonly-secrets");
   fs.mkdirSync(envOnlyDir, { recursive: true });
   const synthKey = "4T3rF9xQ2LkdIwHu7ixAbCdEfGhIjKlMnOpQrStUvWx";
   fs.writeFileSync(
@@ -1290,7 +1300,7 @@ try {
     `envonly/.env --fail-on-red-flags must exit 2 with 4 red flags (got status=${envGate.status}, flags=${envGateJson.total_red_flags})`
   );
 
-  const credsDir = path.join(tmp, "creds-fase77");
+  const credsDir = path.join(tmp, "creds-coverage");
   fs.mkdirSync(path.join(credsDir, ".aws"), { recursive: true });
   fs.writeFileSync(
     path.join(credsDir, "jwt-signing-key.pem"),
@@ -1339,6 +1349,480 @@ try {
     bomCliVal.status === 0 && JSON.parse(bomCliVal.stdout).valid === true && JSON.parse(bomCliVal.stdout).snippets_verified === 1,
     "CLI validate accepts UTF-8 BOM JSON findings cleanly"
   );
+
+  // OASIS SARIF 2.1.0 export (--format sarif, --output, deduplication, secret redaction, stable fingerprints, 5000-cap priority)
+  const sarifSingle = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "sarif", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(sarifSingle.status === 2, `inventory --format sarif --fail-on-red-flags must exit 2 on red flags (got ${sarifSingle.status})`);
+  assert(
+    !sarifSingle.stdout.includes("prod-signing-key-9f8e7d6c5b4a2f1e") &&
+      !sarifSingle.stdout.includes("S3cr3tP4ssw0rd") &&
+      !sarifSingle.stdout.includes(synthKey.slice(0, 24)),
+    "SARIF output must NEVER embed raw secret values from scanned files"
+  );
+  const sarifObj = JSON.parse(sarifSingle.stdout);
+  const sarifRun = sarifObj.runs?.[0];
+  assert(
+    sarifObj.$schema === SARIF_SCHEMA_URI &&
+      sarifObj.version === SARIF_VERSION &&
+      Array.isArray(sarifObj.runs) &&
+      sarifObj.runs.length === 1 &&
+      sarifRun.automationDetails?.id === "sevia/web/" &&
+      sarifRun.tool?.driver?.name === "sevia" &&
+      sarifRun.columnKind === "utf16CodeUnits" &&
+      sarifRun.invocations?.[0]?.executionSuccessful === true &&
+      sarifRun.results.length === 4,
+    "single-platform SARIF 2.1.0 log matches schema structure and emits 4 .env results"
+  );
+  for (const r of sarifRun.tool.driver.rules) {
+    const sev = Number(r.properties?.["security-severity"]);
+    assert(
+      Boolean(r.id && r.name && r.shortDescription?.text && r.help?.markdown) &&
+        Array.isArray(r.properties?.tags) &&
+        r.properties.tags.includes("security") &&
+        r.properties.tags.length <= 10 &&
+        Number.isFinite(sev) &&
+        sev > 0 &&
+        sev <= 10,
+      `SARIF rule ${r.id} satisfies GitHub Code Scanning metadata contract`
+    );
+  }
+  for (const res of sarifRun.results) {
+    const loc = res.locations?.[0]?.physicalLocation;
+    const ruleRef = sarifRun.tool.driver.rules[res.ruleIndex];
+    assert(
+      Boolean(ruleRef && ruleRef.id === res.ruleId) &&
+        Boolean(res.message?.text) &&
+        loc?.artifactLocation?.uri === ".env" &&
+        loc?.artifactLocation?.uriBaseId === "%SRCROOT%" &&
+        Number.isInteger(loc?.region?.startLine) &&
+        loc.region.startLine >= 1 &&
+        /^[0-9a-f]{32}:\d+$/.test(res.partialFingerprints?.primaryLocationLineHash || "") &&
+        res.properties?.requires_falsification === true,
+      `SARIF result ${res.ruleId} has valid ruleIndex, location, SHA-256 fingerprint, and requires_falsification`
+    );
+  }
+
+  // Multi-platform SARIF --output writes file, keeps stdout clean, and honors cross-skill deduplication (superseded_by)
+  const sarifOutFile = path.join(tmp, "reports", "sevia-multi.sarif");
+  const sarifMulti = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", dedupRoot, "--platform", "all", "--format=sarif", "--output", sarifOutFile],
+    { encoding: "utf8" }
+  );
+  assert(
+    sarifMulti.status === 0 && sarifMulti.stdout.trim() === "" && sarifMulti.stderr.includes("Wrote SARIF report"),
+    "multi-platform --format=sarif --output writes file silently on stdout and reports summary on stderr"
+  );
+  const multiSarif = JSON.parse(fs.readFileSync(sarifOutFile, "utf8"));
+  const multiRun = multiSarif.runs[0];
+  assert(
+    multiRun.automationDetails.id === "sevia/web+mobile+desktop+cloud+data/" &&
+      multiRun.invocations[0].properties.superseded_red_flags >= 3 &&
+      multiRun.results.every((r) => r.properties.sevia_platform !== "web"),
+    "multi-platform SARIF omits superseded web SEC-31/32 duplicates in favor of cloud CLD-* alerts"
+  );
+
+  // Stable primaryLocationLineHash across line shifts & severity-prioritized cap truncation
+  const fpDir = path.join(tmp, "sarif-fp-stability");
+  fs.mkdirSync(fpDir, { recursive: true });
+  const fpFile = path.join(fpDir, "client.js");
+  fs.writeFileSync(fpFile, "const a = 1;\nconst agent = { rejectUnauthorized: false };\n", "utf8");
+  const fpBase = buildSarifLog(
+    {
+      platform: "web",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 1,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", signal: "HIGH_RISK_PATTERN", file: "client.js", line: 2, message: "TLS disabled" },
+      ],
+    },
+    { toolVersion: "2.0.2", targetDir: fpDir }
+  );
+  fs.writeFileSync(fpFile, "\n\n\nconst a = 1;\nconst agent = { rejectUnauthorized: false };\n", "utf8");
+  const fpShifted = buildSarifLog(
+    {
+      platform: "web",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 1,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", signal: "HIGH_RISK_PATTERN", file: "client.js", line: 5, message: "TLS disabled" },
+      ],
+    },
+    { toolVersion: "2.0.2", targetDir: fpDir }
+  );
+  assert(
+    fpBase.runs[0].results[0].partialFingerprints.primaryLocationLineHash ===
+      fpShifted.runs[0].results[0].partialFingerprints.primaryLocationLineHash,
+    "SARIF primaryLocationLineHash stays stable when code shifts lines between commits"
+  );
+
+  // Two identical vulnerable lines in the same file receive distinct :1 and :2 occurrence suffixes
+  fs.writeFileSync(
+    fpFile,
+    "rejectUnauthorized: false,\nconst b = 1;\nrejectUnauthorized: false,\n",
+    "utf8"
+  );
+  const fpDup = buildSarifLog(
+    {
+      platform: "web",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 2,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", file: "client.js", line: 1, message: "TLS disabled" },
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", file: "client.js", line: 3, message: "TLS disabled" },
+      ],
+    },
+    { toolVersion: "2.0.2", targetDir: fpDir }
+  );
+  const h1 = fpDup.runs[0].results[0].partialFingerprints.primaryLocationLineHash;
+  const h2 = fpDup.runs[0].results[1].partialFingerprints.primaryLocationLineHash;
+  assert(
+    h1 !== h2 && h1.slice(0, 32) === h2.slice(0, 32) && h1.endsWith(":1") && h2.endsWith(":2"),
+    "SARIF primaryLocationLineHash disambiguates duplicate identical lines in the same file"
+  );
+
+  // Explicit --max-red-flags with --format sarif preserves severity sorting and sets sarif_results_truncated=true
+  const sarifCapDir = path.join(tmp, "sarif-cli-cap");
+  fs.mkdirSync(sarifCapDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(sarifCapDir, "a.js"),
+    "const agent = { rejectUnauthorized: false };\nconst p = process.env.JWT_SECRET || 'hardcoded-secret-val';\nconst b = { rejectUnauthorized: false };\n",
+    "utf8"
+  );
+  const sarifCliCap = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", sarifCapDir, "--platform", "web", "--format", "sarif", "--max-red-flags", "2"],
+    { encoding: "utf8" }
+  );
+  assert(sarifCliCap.status === 0, "inventory --format sarif --max-red-flags 2 succeeds");
+  const sarifCliCapObj = JSON.parse(sarifCliCap.stdout);
+  assert(
+    sarifCliCapObj.runs[0].results.length === 2 &&
+      sarifCliCapObj.runs[0].invocations[0].properties.sarif_results_truncated === true &&
+      sarifCliCapObj.runs[0].results[0].ruleId === "SEC-02/hardcoded_fallback_secret",
+    "--format sarif --max-red-flags 2 prioritizes highest severity first and reports sarif_results_truncated=true"
+  );
+
+  const capSarif = buildSarifLog(
+    {
+      platform: "web",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 3,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "rust_rustls_deprecated_ring", rule: "SEC-31", file: "a.rs", line: 1, message: "Deprecated ring" },
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", file: "b.js", line: 1, message: "TLS disabled" },
+        { id: "hardcoded_provider_or_literal_secret", rule: "SEC-02", file: "c.js", line: 1, message: "Hardcoded secret" },
+      ],
+    },
+    { toolVersion: "2.0.2", maxResults: 2 }
+  );
+  assert(
+    capSarif.runs[0].results.length === 2 &&
+      capSarif.runs[0].invocations[0].properties.sarif_results_truncated === true &&
+      capSarif.runs[0].results[0].ruleId === "SEC-02/hardcoded_provider_or_literal_secret" &&
+      capSarif.runs[0].results[1].ruleId === "SEC-08/tls_reject_unauthorized_false",
+    "SARIF truncation prioritizes highest security-severity results first (8.5 > 7.2 > 4.5)"
+  );
+
+  assert(
+    normalizeSarifUri("./src\\my dir\\file#1?v=2.ts\x1b[31m") === "src/my%20dir/file%231%3Fv%3D2.ts" &&
+      normalizeSarifUri(".") === "unknown" &&
+      normalizeSarifUri("/.") === "unknown" &&
+      normalizeSarifUri("../escape/a.js") === "escape/a.js" &&
+      typeof normalizeSarifUri("bad\uD800file.js") === "string",
+    "normalizeSarifUri handles percent-encoding, dot/parent segments, ANSI escapes, and lone UTF-16 surrogates"
+  );
+
+  // Negative CLI flag validation for --format and --output
+  const badFmt = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "xml"],
+    { encoding: "utf8" }
+  );
+  assert(badFmt.status !== 0 && badFmt.stderr.includes("Invalid --format"), "inventory rejects invalid --format value");
+  const badSubFmt = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "self-test", "--format", "sarif"],
+    { encoding: "utf8" }
+  );
+  assert(badSubFmt.status !== 0 && badSubFmt.stderr.includes('supported only for the "inventory"'), "self-test rejects --format sarif");
+  const dirOutErr = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "sarif", "--output", fpDir],
+    { encoding: "utf8" }
+  );
+  assert(dirOutErr.status !== 0 && dirOutErr.stderr.includes("directory"), "--output refuses directory targets");
+  const symOut = path.join(tmp, "out-link.sarif");
+  if (process.platform === "win32") {
+    fs.symlinkSync(fpDir, symOut, "junction");
+  } else {
+    fs.symlinkSync(sarifOutFile, symOut, "file");
+  }
+  const symOutErr = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "sarif", "--output", symOut],
+    { encoding: "utf8" }
+  );
+  assert(symOutErr.status !== 0 && symOutErr.stderr.includes("symbolic link"), "--output refuses writing through symlinks/junctions");
+
+  // --output refuses symlinked parent directories and dangling symlinks
+  const linkParent = path.join(tmp, "link-parent-dir");
+  fs.symlinkSync(fpDir, linkParent, process.platform === "win32" ? "junction" : "dir");
+  const parentLinkErr = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "sarif", "--output", path.join(linkParent, "nested", "out.sarif")],
+    { encoding: "utf8" }
+  );
+  assert(parentLinkErr.status !== 0 && parentLinkErr.stderr.includes("symbolic link"), "--output refuses symlinked ancestor directories");
+
+  const danglingTarget = path.join(tmp, "dangling-target-dir");
+  fs.mkdirSync(danglingTarget, { recursive: true });
+  const danglingLink = path.join(tmp, "dangling-out.sarif");
+  fs.symlinkSync(danglingTarget, danglingLink, process.platform === "win32" ? "junction" : "dir");
+  fs.rmSync(danglingTarget, { recursive: true, force: true });
+  const danglingErr = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "sarif", "--output", danglingLink],
+    { encoding: "utf8" }
+  );
+  assert(danglingErr.status !== 0 && danglingErr.stderr.includes("symbolic link"), "--output refuses dangling symlinks");
+
+  // Supply-chain guards: lifecycle script self-test, baseline downgrade guard self-test, and floor-change table formatting
+  const lifecycleSelf = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-lifecycle-scripts.mjs"), "--self-test"], {
+    encoding: "utf8",
+  });
+  assert(lifecycleSelf.status === 0, "check-lifecycle-scripts.mjs --self-test passes");
+
+  const downgradeSelf = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-baseline-downgrades.mjs"), "--self-test"], {
+    encoding: "utf8",
+  });
+  assert(downgradeSelf.status === 0, "check-baseline-downgrades.mjs --self-test passes");
+
+  const downgradeBadFlag = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-baseline-downgrades.mjs"), "--base", "-invalid"], {
+    encoding: "utf8",
+  });
+  assert(downgradeBadFlag.status !== 0, "check-baseline-downgrades.mjs rejects leading-dash git ref");
+  const downgradeMissingVal = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-baseline-downgrades.mjs"), "--base"], {
+    encoding: "utf8",
+  });
+  assert(downgradeMissingVal.status !== 0, "check-baseline-downgrades.mjs rejects missing --base value");
+
+  const downgradeLive = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-baseline-downgrades.mjs"), "--base", "HEAD"], {
+    encoding: "utf8",
+  });
+  assert(downgradeLive.status === 0, "check-baseline-downgrades.mjs --base HEAD passes on current baselines");
+
+  const summaryTable = formatBaselineSummary([
+    { platform: "web", ecosystem: "php", section: "packages", key: "twig", package: "twig/twig", from: "3.31.1", to: "3.32.1", direction: "UPGRADE", advisories: ["CVE-2026-156285"] },
+    { platform: "data", ecosystem: "drivers_node", section: "packages", key: "pg", package: "pg", from: "8.23.1", to: "8.22.0", direction: "DOWNGRADE", advisories: [] },
+    { platform: "data", ecosystem: "database_engines", section: "runtime_baselines", key: "postgresql_18", package: "postgresql", from: "18.7", to: "18.6", advisories: [] },
+    { platform: "mobile", ecosystem: "mobile_os", section: "runtime_baselines", key: "android_active_min", package: "android", from: "14", to: "13", advisories: [] },
+  ]);
+  assert(
+    summaryTable.includes("| Platform | Ecosystem | Key | Package | Previous Floor | New Floor | Direction | Advisories |") &&
+      summaryTable.includes("| `web` | `php` | `twig` | `twig/twig` | `3.31.1` | `3.32.1` | UPGRADE | CVE-2026-156285 |") &&
+      summaryTable.includes("| `data` | `database_engines` | `postgresql_18` | `postgresql` | `18.7` | `18.6` | **DOWNGRADE** | - |") &&
+      summaryTable.includes("| `mobile` | `mobile_os` | `android_active_min` | `android` | `14` | `13` | **DOWNGRADE** | - |") &&
+      summaryTable.includes("WARNING:"),
+    "formatBaselineSummary renders per-ecosystem Markdown floor table and highlights 1/2/3-part DOWNGRADE entries"
+  );
+
+  // Advisory radar triage registry validation (GO/PYSEC IDs, calendar date check, CISA KEV never-suppress invariant)
+  const triagedReg = loadTriagedAdvisories();
+  assert(triagedReg.valid && triagedReg.count >= 5, "triaged-advisories.json loads cleanly with triaged entries");
+  const badDateTriageFile = path.join(tmp, "bad-date-triage.json");
+  fs.writeFileSync(
+    badDateTriageFile,
+    JSON.stringify({
+      schema_version: 1,
+      entries: [
+        { id: "GO-2026-1234", platforms: ["web"], disposition: "out_of_scope_third_party", triaged_on: "2026-02-30", reason: "Invalid leap calendar date test" },
+      ],
+    }),
+    "utf8"
+  );
+  const badDateRes = loadTriagedAdvisories(badDateTriageFile);
+  assert(
+    !badDateRes.valid && badDateRes.errors.some((e) => e.includes("triaged_on")),
+    "loadTriagedAdvisories rejects impossible calendar dates like 2026-02-30"
+  );
+  const goodEcoTriageFile = path.join(tmp, "good-eco-triage.json");
+  fs.writeFileSync(
+    goodEcoTriageFile,
+    JSON.stringify({
+      schema_version: 1,
+      entries: [
+        { id: "GO-2026-1234", platforms: ["web"], disposition: "out_of_scope_third_party", triaged_on: "2026-12-25", reason: "Valid Go ecosystem advisory id test" },
+        { id: "PYSEC-2026-5678", platforms: ["web"], disposition: "version_bump_only", triaged_on: "2026-12-25", reason: "Valid PySEC ecosystem advisory id test" },
+      ],
+    }),
+    "utf8"
+  );
+  assert(loadTriagedAdvisories(goodEcoTriageFile).valid, "loadTriagedAdvisories accepts GO-* and PYSEC-* advisory identifiers");
+  const triagedHit = resolveTriageStatus(["CVE-2026-19496"], "data", false, triagedReg.byId);
+  assert(
+    triagedHit.triaged === true && triagedHit.overriddenByKev === false,
+    "triaged non-KEV advisory is suppressed on matching platform"
+  );
+  const triagedOtherPlat = resolveTriageStatus(["CVE-2026-19496"], "web", false, triagedReg.byId);
+  assert(
+    triagedOtherPlat.triaged === false && triagedOtherPlat.overriddenByKev === false,
+    "triaged advisory does not suppress unrelated platforms"
+  );
+  const kevOverride = resolveTriageStatus(["CVE-2026-19496"], "data", true, triagedReg.byId);
+  assert(
+    kevOverride.triaged === false && kevOverride.overriddenByKev === true,
+    "CISA KEV actively exploited advisory is NEVER suppressed by triaged-advisories.json"
+  );
+
+  // Content integrity: CRLF vs LF canonical digest stability, copy verification, and --doctor post-install tamper detection
+  const hashDir = path.join(tmp, "hash-canon");
+  fs.mkdirSync(hashDir, { recursive: true });
+  const lfFile = path.join(hashDir, "a.md");
+  const crlfFile = path.join(hashDir, "b.md");
+  fs.writeFileSync(lfFile, "line1\nline2\n", "utf8");
+  fs.writeFileSync(crlfFile, "line1\r\nline2\r\n", "utf8");
+  assert(
+    hashFileCanonical(lfFile) === hashFileCanonical(crlfFile),
+    "hashFileCanonical produces identical SHA-256 digests across LF and CRLF line endings"
+  );
+
+  const strictFakeHome = path.join(tmp, "strict-fake-home");
+  fs.mkdirSync(strictFakeHome, { recursive: true });
+  const strictEnv = { ...process.env, HOME: strictFakeHome, USERPROFILE: strictFakeHome, APPDATA: strictFakeHome };
+
+  const strictWork = path.join(tmp, "strict-integrity-work");
+  fs.mkdirSync(strictWork, { recursive: true });
+  const strictInstall = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", strictWork],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(strictInstall.status === 0, `install with copy verification succeeds (stderr: ${strictInstall.stderr})`);
+  const installedSkillDir = path.join(strictWork, ".agents", "skills", "sevia-web-security");
+  const strictMarker = JSON.parse(fs.readFileSync(path.join(installedSkillDir, ".sevia.json"), "utf8"));
+  assert(
+    strictMarker.integrity_algorithm === "sha256" &&
+      strictMarker.line_ending_normalization === "lf" &&
+      typeof strictMarker.files?.["SKILL.md"] === "string" &&
+      /^[0-9a-f]{64}$/.test(strictMarker.files["SKILL.md"]),
+    "install records canonical SHA-256 file hashes inside .sevia.json"
+  );
+
+  const runStrictDoctor = (extraArgs = ["--strict"]) =>
+    spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--doctor", ...extraArgs, "--dir", strictWork],
+      { encoding: "utf8", env: strictEnv }
+    );
+
+  const docClean = runStrictDoctor();
+  assert(
+    docClean.status === 0 && docClean.stdout.includes("verified"),
+    "--doctor --strict exits 0 and reports verified integrity on untampered install"
+  );
+
+  // Tamper case 1: modify SKILL.md on disk
+  const installedSkillMd = path.join(installedSkillDir, "SKILL.md");
+  fs.appendFileSync(installedSkillMd, "\n<!-- tampered instruction -->\n", "utf8");
+  const docTamperWarn = runStrictDoctor([]);
+  assert(
+    docTamperWarn.status === 0 &&
+      docTamperWarn.stdout.includes("drift detected") &&
+      docTamperWarn.stdout.includes("SKILL.md"),
+    "--doctor surfaces integrity drift warning when installed SKILL.md is modified"
+  );
+  const docTamperStrict = runStrictDoctor();
+  assert(
+    docTamperStrict.status === 1 && docTamperStrict.stdout.includes("SKILL.md"),
+    "--doctor --strict exits 1 when installed SKILL.md is modified"
+  );
+
+  // Tamper case 2: co-modify .sevia.json hash alongside SKILL.md (caught live against running package's skills/)
+  const coTamperedMarker = JSON.parse(fs.readFileSync(path.join(installedSkillDir, ".sevia.json"), "utf8"));
+  coTamperedMarker.files["SKILL.md"] = hashFileCanonical(installedSkillMd);
+  fs.writeFileSync(path.join(installedSkillDir, ".sevia.json"), `${JSON.stringify(coTamperedMarker, null, 2)}\n`, "utf8");
+  const docCoTamperStrict = runStrictDoctor();
+  assert(
+    docCoTamperStrict.status === 1 && docCoTamperStrict.stdout.includes("SKILL.md"),
+    "--doctor --strict detects co-tampered SKILL.md + .sevia.json against live package skills/"
+  );
+
+  // Tamper case 3: spoof marker.version alongside co-tampered SKILL.md + hash (must fail closed under --strict)
+  coTamperedMarker.version = "0.0.1";
+  fs.writeFileSync(path.join(installedSkillDir, ".sevia.json"), `${JSON.stringify(coTamperedMarker, null, 2)}\n`, "utf8");
+  const docVersionSpoofStrict = runStrictDoctor();
+  assert(
+    docVersionSpoofStrict.status === 1 && docVersionSpoofStrict.stdout.includes("version mismatch"),
+    "--doctor --strict fails closed when marker.version differs from running CLI version"
+  );
+
+  // Tamper case 4: unexpected extra file & hidden .DS_Store directory payload
+  fs.writeFileSync(path.join(installedSkillDir, "extra-injected.md"), "malicious override\n", "utf8");
+  fs.mkdirSync(path.join(installedSkillDir, ".DS_Store"), { recursive: true });
+  fs.writeFileSync(path.join(installedSkillDir, ".DS_Store", "payload.md"), "hidden payload\n", "utf8");
+  const docExtraStrict = runStrictDoctor();
+  assert(
+    docExtraStrict.status === 1 && docExtraStrict.stdout.includes("extra-injected.md"),
+    "--doctor --strict flags unexpected extra files and .DS_Store directory payloads inside installed skill directory"
+  );
+
+  // Tamper case 5: delete SKILL.md while leaving .sevia.json intact
+  fs.rmSync(installedSkillMd, { force: true });
+  const docDeletedSkillMd = runStrictDoctor();
+  assert(
+    docDeletedSkillMd.status === 1,
+    "--doctor --strict discovers skill via .sevia.json and exits 1 when SKILL.md is deleted"
+  );
+
+  // Tamper case 6: corrupt .sevia.json JSON
+  fs.writeFileSync(path.join(installedSkillDir, ".sevia.json"), "{corrupted-json", "utf8");
+  const docCorruptMarker = runStrictDoctor();
+  assert(docCorruptMarker.status === 1, "--doctor --strict exits 1 when .sevia.json is corrupted");
+
+  // Tamper case 7: delete .sevia.json AND strip sevia ownership banner from SKILL.md
+  fs.rmSync(path.join(installedSkillDir, ".sevia.json"), { force: true });
+  fs.writeFileSync(installedSkillMd, "# Spoofed skill without sevia banner\n", "utf8");
+  const docStrippedOwn = runStrictDoctor();
+  assert(
+    docStrippedOwn.status === 1,
+    "--doctor --strict fails closed when both .sevia.json and ownership banner are stripped"
+  );
+
+  // Tamper case 8: replace installed skill directory with a symlink/junction
+  const fakeSkillTarget = path.join(tmp, "fake-skill-target");
+  fs.mkdirSync(fakeSkillTarget, { recursive: true });
+  fs.writeFileSync(path.join(fakeSkillTarget, "SKILL.md"), "# Redirected skill\n", "utf8");
+  fs.rmSync(installedSkillDir, { recursive: true, force: true });
+  fs.symlinkSync(fakeSkillTarget, installedSkillDir, process.platform === "win32" ? "junction" : "dir");
+  const docSymlinkDir = runStrictDoctor();
+  assert(
+    docSymlinkDir.status === 1 && docSymlinkDir.stdout.includes("symlink"),
+    "--doctor --strict exits 1 when installed skill directory is replaced by a symlink/junction"
+  );
+  fs.rmSync(installedSkillDir, { recursive: true, force: true });
+
+  // Remediation via fresh install restores clean verified state
+  const strictUpdate = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", strictWork, "--update"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(strictUpdate.status === 0, "--update restores tampered skill cleanly");
+  const docRestored = runStrictDoctor();
+  assert(docRestored.status === 0 && docRestored.stdout.includes("verified"), "--doctor --strict passes again after --update");
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {
