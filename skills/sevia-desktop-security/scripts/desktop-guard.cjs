@@ -119,7 +119,12 @@ const XML_COMMENT_EXTS = new Set(['.entitlements', '.plist', '.policy', '.manife
 const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml', '.py', '.toml']);
 const FLATPAK_MANIFEST_RE = /(?:^|\/)flatpak\/.+\.(?:json|ya?ml)$|flatpak[^/]*\.(?:json|ya?ml)$/i;
 const REVERSE_DNS_FLATPAK_RE = /^(?:com|org|io|net|app|dev|me|edu|gov)\.[a-z0-9_-]+\.[a-z0-9_.-]+\.(?:json|ya?ml)$/i;
-const FLATPAK_CONTENT_RE = /["']?(?:app-id|id)["']?\s*:[\s\S]*["']?finish-args["']?\s*:|["']?finish-args["']?\s*:[\s\S]*["']?(?:app-id|id)["']?\s*:/;
+const FLATPAK_ID_KEY_RE = /["']?(?:app-id|id)["']?\s*:/;
+const FLATPAK_FINISH_ARGS_RE = /["']?finish-args["']?\s*:/;
+
+function hasFlatpakManifestContent(raw) {
+  return Boolean(raw && FLATPAK_ID_KEY_RE.test(raw) && FLATPAK_FINISH_ARGS_RE.test(raw));
+}
 const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.(?:json5?|toml)$/i;
 const TAURI_CAP_RE = /(?:^|\/)(?:capabilities|permissions)\/.+\.(?:json|toml)$/i;
 const IOS_PATH_RE = /(?:^|\/)(?:ios|src-tauri\/gen\/apple)\//i;
@@ -888,8 +893,41 @@ function maskFileComments(rawLines, ext) {
   return rawLines;
 }
 
+function stripDelimitedComment(text, openToken, closeToken) {
+  if (!text.includes(openToken)) return text;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const start = text.indexOf(openToken, pos);
+    if (start < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    out += text.slice(pos, start);
+    const end = text.indexOf(closeToken, start + openToken.length);
+    if (end < 0) break;
+    out += ' ';
+    pos = end + closeToken.length;
+  }
+  return out;
+}
+
+function hasUnclosedXmlComment(text) {
+  if (!text.includes('<!--')) return false;
+  let pos = 0;
+  while (pos < text.length) {
+    const start = text.indexOf('<!--', pos);
+    if (start < 0) return false;
+    const end = text.indexOf('-->', start + 4);
+    if (end < 0) return true;
+    pos = end + 3;
+  }
+  return false;
+}
+
 function stripInlineComment(lineText, ext, base = '') {
   if (HASH_COMMENT_EXTS.has(ext) || base === 'snapcraft.yaml') {
+    if (!lineText.includes('#')) return lineText;
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
@@ -910,6 +948,7 @@ function stripInlineComment(lineText, ext, base = '') {
   }
 
   if (ext === '.nsi') {
+    if (!lineText.includes(';') && !lineText.includes('#')) return lineText;
     let quote = null;
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
@@ -931,13 +970,11 @@ function stripInlineComment(lineText, ext, base = '') {
   }
 
   if (XML_COMMENT_EXTS.has(ext)) {
-    let stripped = lineText.replace(/<!--[\s\S]*?-->/g, ' ');
-    const unclosed = stripped.indexOf('<!--');
-    if (unclosed >= 0) stripped = stripped.slice(0, unclosed);
-    return stripped;
+    return stripDelimitedComment(lineText, '<!--', '-->');
   }
 
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
+  if (!lineText.includes('//') && !lineText.includes('/*')) return lineText;
 
   const out = [];
   let quote = null;
@@ -1105,22 +1142,26 @@ function matchesNextLine(lines, codeLines, idx, keyMatch, nextLineRegex, ext, ba
   if (XML_COMMENT_EXTS.has(ext)) {
     const rawPos = lines[idx].indexOf(keyMatch[0]);
     const rawAfterKey = rawPos >= 0 ? lines[idx].slice(rawPos + keyMatch[0].length) : lines[idx];
-    const withoutClosed = rawAfterKey.replace(/<!--[\s\S]*?-->/g, '');
-    if (withoutClosed.includes('<!--')) inXmlComment = true;
+    if (hasUnclosedXmlComment(rawAfterKey)) inXmlComment = true;
   }
 
   for (let look = idx + 1; look < Math.min(lines.length, idx + 6); look++) {
     let rawLine = lines[look];
+    if (rawLine.length > MAX_LINE_LENGTH) {
+      if (inXmlComment) {
+        const closeIdx = rawLine.indexOf('-->');
+        if (closeIdx >= 0) inXmlComment = false;
+      }
+      continue;
+    }
     if (inXmlComment) {
       const closeIdx = rawLine.indexOf('-->');
       if (closeIdx < 0) continue;
       rawLine = rawLine.slice(closeIdx + 3);
       inXmlComment = false;
     }
-    const cleanedInline = rawLine.replace(/<!--[\s\S]*?-->/g, ' ');
-    const openIdx = cleanedInline.indexOf('<!--');
-    const candidate = (openIdx >= 0 ? cleanedInline.slice(0, openIdx) : cleanedInline).trim();
-    if (openIdx >= 0) inXmlComment = true;
+    const candidate = stripDelimitedComment(rawLine, '<!--', '-->').trim();
+    if (hasUnclosedXmlComment(rawLine)) inXmlComment = true;
     if (!candidate || isCommentLine(candidate, ext, base)) continue;
     if (/<key\b/i.test(candidate) || /<false\s*\/>/i.test(candidate)) return false;
     return nextLineRegex.test(candidate);
@@ -1419,7 +1460,7 @@ function isFlatpakManifestFile(base, posixRel, fullPath, fileCache) {
   if (FLATPAK_MANIFEST_RE.test(posixRel)) return true;
   if (!REVERSE_DNS_FLATPAK_RE.test(base)) return false;
   const raw = getCachedText(fullPath, fileCache);
-  return Boolean(raw && FLATPAK_CONTENT_RE.test(raw));
+  return hasFlatpakManifestContent(raw);
 }
 
 function isIosPlistContent(raw) {
@@ -1884,17 +1925,20 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       return pos;
     };
 
+    let scanPos = 0;
+    let preQuote = null;
+    let preEsc = false;
+
     if (diagDepth > 0) {
       i = scanDiagRange(0);
+      scanPos = i;
     }
 
     while (i < lineText.length) {
       DIAGNOSTIC_CALL_RE.lastIndex = i;
       const m = DIAGNOSTIC_CALL_RE.exec(lineText);
       if (!m) break;
-      let preQuote = null;
-      let preEsc = false;
-      for (let k = 0; k < m.index; k++) {
+      for (let k = scanPos; k < m.index; k++) {
         const c = lineText[k];
         if (preQuote) {
           if (preEsc) preEsc = false;
@@ -1904,6 +1948,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           preQuote = c;
         }
       }
+      scanPos = m.index;
       if (preQuote) {
         i = m.index + m[0].length;
         continue;
@@ -1911,6 +1956,9 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       diagDepth = 1;
       spanRemaining = MAX_DIAG_SPAN_LINES;
       i = scanDiagRange(m.index + m[0].length);
+      scanPos = i;
+      preQuote = null;
+      preEsc = false;
     }
 
     if (diagDepth > 0 && --spanRemaining <= 0) {
@@ -2021,7 +2069,7 @@ function buildInventory(targetDir = '.', options = {}) {
     if (ext === '.plist' && isIosPlistContent(content)) continue;
 
     const isWinManifest = ext === '.manifest' ? WIN_MANIFEST_CONTENT_RE.test(content) : false;
-    const isFlatpakManifest = FLATPAK_MANIFEST_RE.test(posixRel) || (REVERSE_DNS_FLATPAK_RE.test(base) && FLATPAK_CONTENT_RE.test(content));
+    const isFlatpakManifest = FLATPAK_MANIFEST_RE.test(posixRel) || (REVERSE_DNS_FLATPAK_RE.test(base) && hasFlatpakManifestContent(content));
     const rawLines = content.split(/\r?\n/);
     const lines = maskFileComments(rawLines, ext);
     const codeLines = maskDiagnosticLines(
@@ -2866,7 +2914,7 @@ function runSelfTest() {
     );
     assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
     assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
-    // Regression (v1.4.2): nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
+    // Nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
     const prodPathsDir = path.join(tmpCov, 'prod-paths');
     const prodFiles = [
       'src/spec/window.ts',
@@ -2977,70 +3025,70 @@ function runSelfTest() {
       'handles multi-line template literal /* and flags IPv6 :: wildcard bind'
     );
 
-    // Regression (Fase 68C): .NET unsafe deserialization (0 FP on XamlReader.Load / TypeNameHandling.None), wry starts_with locator, Qt/Wails/.NET/MCP stack recommendations
-    const reg68cDir = path.join(tmpCov, 'reg-68c');
-    fs.mkdirSync(path.join(reg68cDir, 'dotnet'), { recursive: true });
-    fs.mkdirSync(path.join(reg68cDir, 'qt'), { recursive: true });
-    fs.mkdirSync(path.join(reg68cDir, 'wry'), { recursive: true });
+    // .NET unsafe deserialization (0 FP on XamlReader.Load / TypeNameHandling.None), wry starts_with locator, and Qt/Wails/.NET/MCP stack recommendations
+    const desktopStacksDir = path.join(tmpCov, 'desktop-stacks');
+    fs.mkdirSync(path.join(desktopStacksDir, 'dotnet'), { recursive: true });
+    fs.mkdirSync(path.join(desktopStacksDir, 'qt'), { recursive: true });
+    fs.mkdirSync(path.join(desktopStacksDir, 'wry'), { recursive: true });
     fs.writeFileSync(
-      path.join(reg68cDir, 'dotnet', 'App.csproj'),
+      path.join(desktopStacksDir, 'dotnet', 'App.csproj'),
       '<Project><ItemGroup><PackageReference Include="Avalonia" Version="11.2.0" /></ItemGroup></Project>\n'
     );
     fs.writeFileSync(
-      path.join(reg68cDir, 'dotnet', 'Loader.cs'),
+      path.join(desktopStacksDir, 'dotnet', 'Loader.cs'),
       'var s1 = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All };\nvar s2 = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None };\nvar theme = XamlReader.Load(embeddedStream);\n'
     );
-    fs.writeFileSync(path.join(reg68cDir, 'qt', 'Main.qml'), 'import QtQuick\nWindow {}\n');
-    fs.writeFileSync(path.join(reg68cDir, 'wails.json'), '{"name":"demo"}\n');
-    fs.writeFileSync(path.join(reg68cDir, '.mcp.json'), '{"mcpServers":{}}\n');
+    fs.writeFileSync(path.join(desktopStacksDir, 'qt', 'Main.qml'), 'import QtQuick\nWindow {}\n');
+    fs.writeFileSync(path.join(desktopStacksDir, 'wails.json'), '{"name":"demo"}\n');
+    fs.writeFileSync(path.join(desktopStacksDir, '.mcp.json'), '{"mcpServers":{}}\n');
     fs.writeFileSync(
-      path.join(reg68cDir, 'wry', 'nav.rs'),
+      path.join(desktopStacksDir, 'wry', 'nav.rs'),
       'pub fn allow(url: &str) -> bool { url.starts_with("http://app.localhost") }\npub fn plain(s: &str) -> bool { s.starts_with("http://example.com") }\n'
     );
     fs.writeFileSync(
-      path.join(reg68cDir, 'package.json'),
+      path.join(desktopStacksDir, 'package.json'),
       JSON.stringify({ dependencies: { electron: '45.0.0' } })
     );
     fs.writeFileSync(
-      path.join(reg68cDir, 'oauth-helper.ts'),
+      path.join(desktopStacksDir, 'oauth-helper.ts'),
       'const re = /\\/\\*not-comment/;\nserver.listen(8765, "0.0.0.0");\n'
     );
     fs.writeFileSync(
-      path.join(reg68cDir, 'dotnet', 'TlsLambda.cs'),
+      path.join(desktopStacksDir, 'dotnet', 'TlsLambda.cs'),
       'string multi = @"\n/* inside verbatim\n";\nhandler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true;\n'
     );
     fs.writeFileSync(
-      path.join(reg68cDir, 'com.example.RootApp.yml'),
+      path.join(desktopStacksDir, 'com.example.RootApp.yml'),
       'app-id: com.example.RootApp\nfinish-args:\n  - --filesystem=host\n'
     );
     fs.writeFileSync(
-      path.join(reg68cDir, 'no-dash.desktop'),
+      path.join(desktopStacksDir, 'no-dash.desktop'),
       '[Desktop Entry]\nExec=/usr/bin/myapp %u\n'
     );
-    const inv68c = buildInventory(reg68cDir, { maxEntries: 0, maxRedFlags: 0 });
+    const desktopStacksInv = buildInventory(desktopStacksDir, { maxEntries: 0, maxRedFlags: 0 });
     assert(
-      inv68c.red_flags.some((rf) => rf.file === 'oauth-helper.ts' && rf.id === 'desktop_loopback_bind_all_interfaces'),
+      desktopStacksInv.red_flags.some((rf) => rf.file === 'oauth-helper.ts' && rf.id === 'desktop_loopback_bind_all_interfaces'),
       'JS regex literal /\\/\\*/ does not blind lines and repo-level electron stack enables multi-file loopback bind check'
     );
     assert(
-      inv68c.red_flags.some((rf) => rf.file === 'dotnet/TlsLambda.cs' && rf.id === 'dotnet_tls_cert_bypass'),
+      desktopStacksInv.red_flags.some((rf) => rf.file === 'dotnet/TlsLambda.cs' && rf.id === 'dotnet_tls_cert_bypass'),
       'multiline C# verbatim @"/* ..." does not blind subsequent ServerCertificateCustomValidationCallback => true'
     );
     assert(
-      inv68c.red_flags.some((rf) => rf.file === 'com.example.RootApp.yml' && rf.id === 'linux_flatpak_sandbox_hole'),
+      desktopStacksInv.red_flags.some((rf) => rf.file === 'com.example.RootApp.yml' && rf.id === 'linux_flatpak_sandbox_hole'),
       'detects root reverse-DNS Flathub manifest without flatpak/ parent folder'
     );
     assert(
-      inv68c.red_flags.some((rf) => rf.file === 'no-dash.desktop' && rf.id === 'linux_desktop_exec_unsafe'),
+      desktopStacksInv.red_flags.some((rf) => rf.file === 'no-dash.desktop' && rf.id === 'linux_desktop_exec_unsafe'),
       'flags .desktop Exec=%u without -- delimiter'
     );
     assert(
-      inv68c.red_flags.filter((rf) => rf.id === 'dotnet_unsafe_deserialization').length === 1,
+      desktopStacksInv.red_flags.filter((rf) => rf.id === 'dotnet_unsafe_deserialization').length === 1,
       'flags TypeNameHandling.All without FP on TypeNameHandling.None or XamlReader.Load'
     );
     assert(
-      inv68c.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 1 && ep.categories.includes('desktop_webview_or_window')) &&
-        !inv68c.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 2),
+      desktopStacksInv.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 1 && ep.categories.includes('desktop_webview_or_window')) &&
+        !desktopStacksInv.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 2),
       'narrow wry .starts_with locator flags app.localhost without matching generic http:// strings'
     );
     for (const expectedRes of [
@@ -3050,7 +3098,7 @@ function runSelfTest() {
       'resources/domains/local-ai-mcp.md',
     ]) {
       assert(
-        inv68c.recommended_resources.includes(expectedRes),
+        desktopStacksInv.recommended_resources.includes(expectedRes),
         `desktop-guard recommends ${expectedRes}`
       );
     }

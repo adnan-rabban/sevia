@@ -478,7 +478,7 @@ function findEnclosingXmlStartTag(lines, idx, attrCol, ext, base, maxBack = 25, 
   const parts = [];
   let targetPos = 0;
   for (let k = startLine; k <= endLine; k++) {
-    const clean = stripInlineComment(lines[k], ext, base);
+    const clean = lines[k].length > MAX_LINE_LENGTH ? '' : stripInlineComment(lines[k], ext, base);
     if (k < idx) targetPos += clean.length + 1;
     else if (k === idx) targetPos += attrCol;
     parts.push(clean);
@@ -590,7 +590,7 @@ function checkAndroidDynamicReceiverExported(lines, idx, match, ext, base) {
   const parts = [];
   let targetPos = 0;
   for (let k = startLine; k <= endLine; k++) {
-    const clean = stripInlineComment(lines[k], ext, base);
+    const clean = lines[k].length > MAX_LINE_LENGTH ? '' : stripInlineComment(lines[k], ext, base);
     if (k < idx) targetPos += clean.length + 1;
     else if (k === idx) targetPos += match.index;
     parts.push(clean);
@@ -693,8 +693,28 @@ function checkCapacitorInsecureConfig(lines, idx, match, ext, base) {
   );
 }
 
+function stripDelimitedComment(text, openToken, closeToken) {
+  if (!text.includes(openToken)) return text;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const start = text.indexOf(openToken, pos);
+    if (start < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    out += text.slice(pos, start);
+    const end = text.indexOf(closeToken, start + openToken.length);
+    if (end < 0) break;
+    out += ' ';
+    pos = end + closeToken.length;
+  }
+  return out;
+}
+
 function stripInlineComment(lineText, ext, base = '') {
   if (base.startsWith('.env') || base === 'pubspec.yaml' || base === 'shorebird.yaml' || base === 'CMakeLists.txt') {
+    if (!lineText.includes('#')) return lineText;
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
@@ -715,13 +735,11 @@ function stripInlineComment(lineText, ext, base = '') {
   }
 
   if (XML_COMMENT_EXTS.has(ext)) {
-    let stripped = lineText.replace(/<!--[\s\S]*?-->/g, ' ');
-    const unclosed = stripped.indexOf('<!--');
-    if (unclosed >= 0) stripped = stripped.slice(0, unclosed);
-    return stripped;
+    return stripDelimitedComment(lineText, '<!--', '-->');
   }
 
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
+  if (!lineText.includes('//') && !lineText.includes('/*')) return lineText;
 
   const out = [];
   let quote = null;
@@ -908,6 +926,7 @@ function matchesNextLine(lines, idx, keyMatch, nextLineRegex, ext, base) {
   if (hasFollowingKey || /<(?:string|integer|real|data|date|dict|array)\b/i.test(sameLineTail)) return false;
 
   for (let look = idx + 1; look < Math.min(lines.length, idx + 6); look++) {
+    if (lines[look].length > MAX_LINE_LENGTH) continue;
     const candidate = stripInlineComment(lines[look], ext, base).trim();
     if (!candidate || isCommentLine(lines[look], ext, base)) continue;
     if (/<key\b/i.test(candidate) || /<false\s*\/>/i.test(candidate)) return false;
@@ -1617,17 +1636,20 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       return pos;
     };
 
+    let scanPos = 0;
+    let preQuote = null;
+    let preEsc = false;
+
     if (diagDepth > 0) {
       i = scanDiagRange(0);
+      scanPos = i;
     }
 
     while (i < lineText.length) {
       DIAGNOSTIC_CALL_RE.lastIndex = i;
       const m = DIAGNOSTIC_CALL_RE.exec(lineText);
       if (!m) break;
-      let preQuote = null;
-      let preEsc = false;
-      for (let k = 0; k < m.index; k++) {
+      for (let k = scanPos; k < m.index; k++) {
         const c = lineText[k];
         if (preQuote) {
           if (preEsc) preEsc = false;
@@ -1637,6 +1659,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           preQuote = c;
         }
       }
+      scanPos = m.index;
       if (preQuote) {
         i = m.index + m[0].length;
         continue;
@@ -1644,6 +1667,9 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       diagDepth = 1;
       spanRemaining = MAX_DIAG_SPAN_LINES;
       i = scanDiagRange(m.index + m[0].length);
+      scanPos = i;
+      preQuote = null;
+      preEsc = false;
     }
 
     if (diagDepth > 0 && --spanRemaining <= 0) {
@@ -2528,7 +2554,7 @@ function runSelfTest() {
     );
     assert(!validateFindings(mkFinding({}), { requireRoot: true }).valid, '--require-root fails without --root');
     assert(validateFindings(mkFinding({}), { rootDir: valDir, requireRoot: true }).valid, '--require-root passes when --root is provided');
-    // Regression (v1.4.2): nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
+    // Nested source paths spec/, mocks/, build/, target/ are scanned; skipped test files appear in coverage
     const prodPathsDir = path.join(tmpCov, 'prod-paths');
     const prodFiles = [
       'src/spec/client.ts',
@@ -2631,14 +2657,14 @@ function runSelfTest() {
       'multi-line backtick template literal with /* does not blind subsequent lines in mobile-guard'
     );
 
-    // Regression: Fase 68B Android allowBackup, exported components (multi-line XML + AppWidgetProvider FP guard), Capacitor config, and KMP/Capacitor stack detection
-    const reg68bDir = path.join(tmpCov, 'reg-68b');
-    fs.mkdirSync(path.join(reg68bDir, 'app-vuln', 'src', 'main'), { recursive: true });
-    fs.mkdirSync(path.join(reg68bDir, 'app-safe', 'src', 'main'), { recursive: true });
-    fs.mkdirSync(path.join(reg68bDir, 'kmp', 'shared', 'src', 'commonMain', 'kotlin'), { recursive: true });
-    fs.mkdirSync(path.join(reg68bDir, 'kmp', 'shared', 'src', 'iosMain', 'kotlin'), { recursive: true });
+    // Android allowBackup, exported components (multi-line XML + AppWidgetProvider FP guard), Capacitor config, and KMP/Capacitor stack detection
+    const mobileStacksDir = path.join(tmpCov, 'mobile-stacks');
+    fs.mkdirSync(path.join(mobileStacksDir, 'app-vuln', 'src', 'main'), { recursive: true });
+    fs.mkdirSync(path.join(mobileStacksDir, 'app-safe', 'src', 'main'), { recursive: true });
+    fs.mkdirSync(path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'commonMain', 'kotlin'), { recursive: true });
+    fs.mkdirSync(path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'iosMain', 'kotlin'), { recursive: true });
     fs.writeFileSync(
-      path.join(reg68bDir, 'app-vuln', 'src', 'main', 'AndroidManifest.xml'),
+      path.join(mobileStacksDir, 'app-vuln', 'src', 'main', 'AndroidManifest.xml'),
       [
         '<manifest>',
         '  <application',
@@ -2659,7 +2685,7 @@ function runSelfTest() {
       ].join('\n')
     );
     fs.writeFileSync(
-      path.join(reg68bDir, 'app-safe', 'src', 'main', 'AndroidManifest.xml'),
+      path.join(mobileStacksDir, 'app-safe', 'src', 'main', 'AndroidManifest.xml'),
       [
         '<manifest>',
         '  <application',
@@ -2684,48 +2710,48 @@ function runSelfTest() {
       ].join('\n')
     );
     fs.writeFileSync(
-      path.join(reg68bDir, 'app-vuln', 'capacitor.config.ts'),
+      path.join(mobileStacksDir, 'app-vuln', 'capacitor.config.ts'),
       'const config = {\n  server: {\n    cleartext: true,\n    allowNavigation: [\n      "https://app.example.com",\n      "*",\n    ],\n  },\n};\n'
     );
     fs.writeFileSync(
-      path.join(reg68bDir, 'app-safe', 'capacitor.config.json'),
+      path.join(mobileStacksDir, 'app-safe', 'capacitor.config.json'),
       '{\n  "appId": "com.example.safe",\n  "server": {\n    "cleartext": false,\n    "allowNavigation": ["https://app.example.com"]\n  },\n  "android": {\n    "allowMixedContent": false\n  }\n}\n'
     );
     fs.writeFileSync(
-      path.join(reg68bDir, 'kmp', 'shared', 'src', 'commonMain', 'kotlin', 'Api.kt'),
+      path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'commonMain', 'kotlin', 'Api.kt'),
       'class Api\n'
     );
     fs.writeFileSync(
-      path.join(reg68bDir, 'kmp', 'shared', 'src', 'iosMain', 'kotlin', 'Darwin.kt'),
+      path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'iosMain', 'kotlin', 'Darwin.kt'),
       'class DarwinApi\n'
     );
-    const inv68bVuln = buildInventory(path.join(reg68bDir, 'app-vuln'), { maxEntries: 0, maxRedFlags: 0 });
-    const inv68bSafe = buildInventory(path.join(reg68bDir, 'app-safe'), { maxEntries: 0, maxRedFlags: 0 });
-    const inv68bKmp = buildInventory(path.join(reg68bDir, 'kmp'), { maxEntries: 0, maxRedFlags: 0 });
+    const mobileStacksVulnInv = buildInventory(path.join(mobileStacksDir, 'app-vuln'), { maxEntries: 0, maxRedFlags: 0 });
+    const mobileStacksSafeInv = buildInventory(path.join(mobileStacksDir, 'app-safe'), { maxEntries: 0, maxRedFlags: 0 });
+    const mobileStacksKmpInv = buildInventory(path.join(mobileStacksDir, 'kmp'), { maxEntries: 0, maxRedFlags: 0 });
     assert(
-      inv68bVuln.red_flags.some((rf) => rf.id === 'android_allow_backup_true'),
+      mobileStacksVulnInv.red_flags.some((rf) => rf.id === 'android_allow_backup_true'),
       'flags multi-line AndroidManifest allowBackup="true" without dataExtractionRules/fullBackupContent'
     );
     assert(
-      inv68bVuln.red_flags.filter((rf) => rf.id === 'android_exported_unguarded_component').length === 4,
+      mobileStacksVulnInv.red_flags.filter((rf) => rf.id === 'android_exported_unguarded_component').length === 4,
       'flags unguarded exported service, SMS_RETRIEVED receiver without permission, unguarded provider, and readPermission-only provider'
     );
     assert(
-      inv68bVuln.red_flags.filter((rf) => rf.id === 'capacitor_insecure_server_config').length === 2,
+      mobileStacksVulnInv.red_flags.filter((rf) => rf.id === 'capacitor_insecure_server_config').length === 2,
       'flags Capacitor cleartext: true and multi-line wildcard allowNavigation'
     );
     assert(
-      inv68bVuln.detected_stacks.includes('ionic_capacitor') &&
-        inv68bVuln.recommended_resources.includes('resources/stacks/ionic-capacitor.md'),
+      mobileStacksVulnInv.detected_stacks.includes('ionic_capacitor') &&
+        mobileStacksVulnInv.recommended_resources.includes('resources/stacks/ionic-capacitor.md'),
       'detects ionic_capacitor stack and recommends resources/stacks/ionic-capacitor.md'
     );
     assert(
-      inv68bSafe.total_red_flags === 0,
+      mobileStacksSafeInv.total_red_flags === 0,
       'zero false positives on allowBackup with dataExtractionRules, AppWidgetProvider, permission-guarded components, and hardened capacitor.config.json'
     );
     assert(
-      inv68bKmp.detected_stacks.includes('kotlin_multiplatform') &&
-        inv68bKmp.recommended_resources.includes('resources/stacks/kotlin-multiplatform.md'),
+      mobileStacksKmpInv.detected_stacks.includes('kotlin_multiplatform') &&
+        mobileStacksKmpInv.recommended_resources.includes('resources/stacks/kotlin-multiplatform.md'),
       'detects kotlin_multiplatform stack and recommends resources/stacks/kotlin-multiplatform.md'
     );
   } finally {

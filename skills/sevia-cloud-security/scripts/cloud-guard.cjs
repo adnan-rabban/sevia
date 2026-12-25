@@ -944,6 +944,7 @@ function maskFileComments(rawLines, ext) {
 
 function stripInlineComment(lineText, ext, base = '') {
   if (HASH_COMMENT_EXTS.has(ext) || isDockerfileName(base)) {
+    if (!lineText.includes('#')) return lineText;
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
@@ -966,6 +967,7 @@ function stripInlineComment(lineText, ext, base = '') {
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
 
   const isHcl = HCL_EXTS.has(ext);
+  if (!lineText.includes('//') && !lineText.includes('/*') && !(isHcl && lineText.includes('#'))) return lineText;
   const out = [];
   let quote = null;
   let verbatim = false;
@@ -1597,17 +1599,20 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       return pos;
     };
 
+    let scanPos = 0;
+    let preQuote = null;
+    let preEsc = false;
+
     if (diagDepth > 0) {
       i = scanDiagRange(0);
+      scanPos = i;
     }
 
     while (i < lineText.length) {
       DIAGNOSTIC_CALL_RE.lastIndex = i;
       const m = DIAGNOSTIC_CALL_RE.exec(lineText);
       if (!m) break;
-      let preQuote = null;
-      let preEsc = false;
-      for (let k = 0; k < m.index; k++) {
+      for (let k = scanPos; k < m.index; k++) {
         const c = lineText[k];
         if (preQuote) {
           if (preEsc) preEsc = false;
@@ -1617,6 +1622,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           preQuote = c;
         }
       }
+      scanPos = m.index;
       if (preQuote) {
         i = m.index + m[0].length;
         continue;
@@ -1624,6 +1630,9 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       diagDepth = 1;
       spanRemaining = MAX_DIAG_SPAN_LINES;
       i = scanDiagRange(m.index + m[0].length);
+      scanPos = i;
+      preQuote = null;
+      preEsc = false;
     }
 
     if (diagDepth > 0 && --spanRemaining <= 0) {
@@ -2632,8 +2641,8 @@ function runSelfTest() {
       'does not recommend gcp-azure-multicloud.md on AWS-only repos'
     );
 
-    // Fase 77: committed .pem, .aws/credentials, .p12 binary credential container, and honest walked vs scanned counts
-    const credCloudDir = path.join(tmpDir, 'fase77-cloud-creds');
+    // Committed .pem, .aws/credentials, .p12 binary credential container, and walked vs scanned counts
+    const credCloudDir = path.join(tmpDir, 'cloud-creds-coverage');
     fs.mkdirSync(path.join(credCloudDir, '.aws'), { recursive: true });
     fs.writeFileSync(path.join(credCloudDir, 'jwt-signing-key.pem'), `${'-----BEGIN RSA ' + 'PRIVATE KEY-----'}\nMIIEowIBAAKCAQEA\n`);
     fs.writeFileSync(

@@ -278,9 +278,31 @@ function isOrmQueryLoggingContext(codeLines, idx, match) {
   return true;
 }
 
-function isMongoBindAllInterfaces(codeLines, idx) {
-  if (/^\s*net\.(?:bindIp|bindIpAll)\s*:/i.test(codeLines[idx])) return true;
-  return isInsideYamlParentKey(codeLines, idx, /^\s*net\s*:/i, 8);
+function isPgGrantToPublic(codeLines, idx, match) {
+  const afterGrant = codeLines[idx].slice(match.index);
+  const semiIdx = afterGrant.indexOf(';');
+  const stmt = semiIdx >= 0 ? afterGrant.slice(0, semiIdx) : afterGrant;
+  const tail = stmt.slice(match[0].length);
+  const toMatch = /\bTO\s+([^\n;]+)$/i.exec(tail);
+  if (!toMatch) return false;
+  const granteeList = toMatch[1].replace(/\b(?:WITH\s+GRANT\s+OPTION|GRANTED\s+BY\b.*)$/i, '');
+  return granteeList
+    .split(',')
+    .map((role) => role.trim().replace(/^["']|["']$/g, ''))
+    .some((role) => /^PUBLIC$/i.test(role));
+}
+
+function isMongoBindAllInterfaces(codeLines, idx, match) {
+  const inNet =
+    /^\s*net\.(?:bindIp|bindIpAll)\s*:/i.test(codeLines[idx]) ||
+    isInsideYamlParentKey(codeLines, idx, /^\s*net\s*:/i, 8);
+  if (!inNet) return false;
+  if (/\bbindIpAll\s*:\s*true\b/i.test(match[0])) return true;
+  const rawIps = (match[1] || '').trim().replace(/^(['"])(.*)\1$/, '$2');
+  return rawIps
+    .split(',')
+    .map((tok) => tok.trim())
+    .some((ip) => ip === '0.0.0.0' || ip === '::');
 }
 
 const SENSITIVE_LOG_PROP_RE =
@@ -374,7 +396,8 @@ const RED_FLAG_RULES = [
     rule: 'DAT-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bGRANT\s+(?:CREATE\s+ON\s+SCHEMA\s+["']?public["']?|ALL(?:\s+PRIVILEGES)?\s+ON\s+[^\n;]+?)\s+TO\s+(?:[^\n;]+,\s*)?PUBLIC\b/i,
+    regex: /\bGRANT\s+(?:CREATE\s+ON\s+SCHEMA\s+["']?public["']?|ALL(?:\s+PRIVILEGES)?\s+ON\s+\S)/i,
+    customCheck: (codeLines, idx, match) => isPgGrantToPublic(codeLines, idx, match),
     message: 'Grants CREATE on schema public or ALL PRIVILEGES to PUBLIC (enables object shadowing or unrestricted data access for every DB role)',
   },
   {
@@ -412,7 +435,8 @@ const RED_FLAG_RULES = [
       ext === '.java' ||
       ext === '.cs' ||
       ext === '.rs',
-    regex: /\bset_config\s*\(\s*['"][^'"]*(?:tenant|org_id|account_id|workspace|user_id)[^'"]*['"]\s*,\s*[^,\n]+,\s*false\s*\)/i,
+    regex: /\bset_config\s*\(\s*['"]([^'"\n]{1,128})['"]\s*,\s*[^,\n]{1,256},\s*false\s*\)/i,
+    customCheck: (_codeLines, _idx, match) => /(?:tenant|org_id|account_id|workspace|user_id)/i.test(match[1]),
     message: 'set_config(..., false) sets session-scoped tenant context that leaks across PgBouncer transaction pools (use is_local = true)',
   },
   {
@@ -530,9 +554,8 @@ const RED_FLAG_RULES = [
     rule: 'DAT-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => MONGO_CONF_RE.test(base) || YAML_EXTS.has(ext),
-    regex:
-      /^\s*(?:net\.)?(?:bindIp\s*:\s*['"]?(?:[^'"#\n]*,\s*)?(?:0\.0\.0\.0(?:\s*,[^'"#\n]*)?|::(?![0-9a-fA-F])(?:\s*,[^'"#\n]*)?)['"]?|bindIpAll\s*:\s*true)\s*$/i,
-    customCheck: (codeLines, idx) => isMongoBindAllInterfaces(codeLines, idx),
+    regex: /^\s*(?:net\.)?(?:bindIp\s*:\s*([^\n#]+)|bindIpAll\s*:\s*true)\s*$/i,
+    customCheck: (codeLines, idx, match) => isMongoBindAllInterfaces(codeLines, idx, match),
     message: 'MongoDB binds to all network interfaces (0.0.0.0, ::, or bindIpAll: true); restrict net.bindIp to loopback or private VPC address',
   },
   {
@@ -569,7 +592,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => !isEnvTemplate(base) && ext !== '.sql',
     regex:
-      /(?:\bcreate_(?:async_)?engine\s*\([^\n]*\becho\s*=\s*True\b|\bSQLALCHEMY_ECHO\s*=\s*True\b|\blog\s*:\s*\[[^\]]*['"]query['"][^\]]*\]|\b(?:hibernate\.show_sql|spring\.jpa\.show-sql)\s*[:=]\s*(?:true\b|['"]true['"])|<property\s+name=["']hibernate\.show_sql["'][^>]*>\s*true\s*<\/property>|\blogging\s*:\s*(?:true\b|['"]all['"]))/i,
+      /(?:\bcreate_(?:async_)?engine\s*\([^\n]{0,512}\becho\s*=\s*True\b|\bSQLALCHEMY_ECHO\s*=\s*True\b|\blog\s*:\s*\[[^\]\n]{0,256}['"]query['"][^\]\n]{0,256}\]|\b(?:hibernate\.show_sql|spring\.jpa\.show-sql)\s*[:=]\s*(?:true\b|['"]true['"])|<property\s+name=["']hibernate\.show_sql["'][^>]{0,128}>\s*true\s*<\/property>|\blogging\s*:\s*(?:true\b|['"]all['"]))/i,
     customCheck: (codeLines, idx, match) => isOrmQueryLoggingContext(codeLines, idx, match),
     message: 'ORM/JPA full SQL query logging is enabled (leaks PII, tokens, and bind parameters to logs; disable in production)',
   },
@@ -753,14 +776,31 @@ function maskFileComments(rawLines, ext) {
   return rawLines;
 }
 
+function stripDelimitedComment(text, openToken, closeToken) {
+  if (!text.includes(openToken)) return text;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const start = text.indexOf(openToken, pos);
+    if (start < 0) {
+      out += text.slice(pos);
+      break;
+    }
+    out += text.slice(pos, start);
+    const end = text.indexOf(closeToken, start + openToken.length);
+    if (end < 0) break;
+    out += ' ';
+    pos = end + closeToken.length;
+  }
+  return out;
+}
+
 function stripInlineComment(lineText, ext, base = '') {
   if (ext === '.xml') {
-    let stripped = lineText.replace(/<!--[\s\S]*?-->/g, ' ');
-    const unclosed = stripped.indexOf('<!--');
-    if (unclosed >= 0) stripped = stripped.slice(0, unclosed);
-    return stripped;
+    return stripDelimitedComment(lineText, '<!--', '-->');
   }
   if (ext === '.sql') {
+    if (!lineText.includes('--') && !lineText.includes('/*')) return lineText;
     const out = [];
     let quote = null;
     for (let i = 0; i < lineText.length; i++) {
@@ -798,6 +838,7 @@ function stripInlineComment(lineText, ext, base = '') {
     if (ext === '.acl' || (REDIS_CONF_RE.test(base) && /^\s*user\s+/i.test(lineText))) {
       return lineText.trimStart().startsWith('#') ? '' : lineText;
     }
+    if (!lineText.includes('#') && !((ext === '.cnf' || ext === '.ini') && lineText.includes(';'))) return lineText;
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
@@ -819,6 +860,7 @@ function stripInlineComment(lineText, ext, base = '') {
   }
 
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
+  if (!lineText.includes('//') && !lineText.includes('/*')) return lineText;
 
   const out = [];
   let quote = null;
@@ -1443,17 +1485,20 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       return pos;
     };
 
+    let scanPos = 0;
+    let preQuote = null;
+    let preEsc = false;
+
     if (diagDepth > 0) {
       i = scanDiagRange(0);
+      scanPos = i;
     }
 
     while (i < lineText.length) {
       DIAGNOSTIC_CALL_RE.lastIndex = i;
       const m = DIAGNOSTIC_CALL_RE.exec(lineText);
       if (!m) break;
-      let preQuote = null;
-      let preEsc = false;
-      for (let k = 0; k < m.index; k++) {
+      for (let k = scanPos; k < m.index; k++) {
         const c = lineText[k];
         if (preQuote) {
           if (preEsc) preEsc = false;
@@ -1463,6 +1508,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           preQuote = c;
         }
       }
+      scanPos = m.index;
       if (preQuote) {
         i = m.index + m[0].length;
         continue;
@@ -1470,6 +1516,9 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       diagDepth = 1;
       spanRemaining = MAX_DIAG_SPAN_LINES;
       i = scanDiagRange(m.index + m[0].length);
+      scanPos = i;
+      preQuote = null;
+      preEsc = false;
     }
 
     if (diagDepth > 0 && --spanRemaining <= 0) {

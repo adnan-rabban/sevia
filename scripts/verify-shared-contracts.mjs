@@ -533,7 +533,7 @@ function checkGuardContracts(skills) {
         `${entry.name}: multi-line backtick template literal containing /* must not blind subsequent lines`
       );
 
-      // 3a. Diagnostic/error message string masking parity (Issue #4)
+      // 3a. Diagnostic/error message string masking parity
       check(
         !m.maskDiagnosticMessageStrings(`throw new Error("${SSL_DISABLE} is forbidden in prod");`, ".ts").includes(SSL_DISABLE),
         `${entry.name}: maskDiagnosticMessageStrings must mask error message strings (sslmode disable)`
@@ -611,7 +611,7 @@ function checkGuardContracts(skills) {
         `${entry.name}: total_files_walked (1) must be separated from total_files_scanned (0) when no files are pattern-scanned`
       );
 
-      // 3c. Binary & text credential file coverage honesty parity (F-01)
+      // 3c. Binary & text credential file coverage honesty parity
       const credDir = path.join(tmpDir, "cred-coverage-check");
       fs.mkdirSync(path.join(credDir, ".aws"), { recursive: true });
       fs.writeFileSync(path.join(credDir, "cert.p12"), Buffer.from([0x30, 0x82, 0x01, 0x00]));
@@ -668,7 +668,7 @@ function checkGuardContracts(skills) {
       });
 
       check(m.validateFindings(mkPayload(), { rootDir: tmpDir }).valid, `${entry.name}: valid finding passes with rootDir`);
-      // 4b. code_snippet on-disk verification & --require-snippet parity (Issue #3)
+      // 4b. code_snippet on-disk verification & --require-snippet parity
       const withValidSnippet = m.validateFindings(mkPayload({ code_snippet: "const liveCode = true;" }), {
         rootDir: tmpDir,
         requireSnippet: true,
@@ -787,7 +787,7 @@ function checkGuardContracts(skills) {
         `${entry.name}: CLI validate --require-snippet passes when code_snippet matches disk`
       );
 
-      // 6. UTF-8 BOM JSON findings parity (F-06 — common on Windows PowerShell)
+      // 6. UTF-8 BOM JSON findings parity (common on Windows PowerShell)
       const bomFindingsFile = path.join(tmpDir, `${entry.name}-findings-bom.json`);
       fs.writeFileSync(
         bomFindingsFile,
