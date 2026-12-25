@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "policy": "Human-triaged advisory dispositions for scripts/check-advisories.mjs so known out-of-scope NVD keyword noise and version-bump-only advisories do not keep the rolling Security Radar issue open indefinitely. CISA KEV actively exploited CVEs are NEVER suppressed regardless of this file.",
+  "entries": [
+    {
+      "id": "CVE-2026-19496",
+      "platforms": ["data"],
+      "disposition": "out_of_scope_third_party",
+      "triaged_on": "2026-12-25",
+      "reason": "Red Hat sources-api-go application SQLi; unrelated third-party app matched by NVD keyword 'postgresql'."
+    },
+    {
+      "id": "CVE-2026-146752",
+      "platforms": ["data"],
+      "disposition": "out_of_scope_third_party",
+      "triaged_on": "2026-12-25",
+      "reason": "Sleede Fab-manager Rails app ORDER BY SQLi; unrelated third-party app matched by NVD keyword 'postgresql'."
+    },
+    {
+      "id": "CVE-2026-145349",
+      "platforms": ["data"],
+      "disposition": "out_of_scope_third_party",
+      "triaged_on": "2026-12-25",
+      "reason": "Optional pldebugger extension (< 1.11) missing authz; third-party debug extension outside core PostgreSQL engine posture."
+    },
+    {
+      "id": "CVE-2026-136498",
+      "platforms": ["data"],
+      "disposition": "covered_by_existing_rule",
+      "triaged_on": "2026-12-25",
+      "reason": "PostgreSQL Anonymizer extension SECURITY DEFINER search_path flaw; generic vulnerability class is already enforced by DAT-03 and pg_security_definer_missing_search_path."
+    },
+    {
+      "id": "CVE-2026-151726",
+      "platforms": ["data"],
+      "disposition": "covered_in_other_platform",
+      "triaged_on": "2026-12-25",
+      "reason": "Symfony PdoSessionHandler DSN handling; already covered in sevia-web-security (php.md and baselines.json) and matched under data only via NVD keyword 'postgresql'."
+    },
+    {
+      "id": "CVE-2026-154800",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-25",
+      "reason": "Next.js Image Optimization crafted TIFF DoS; already patched in sevia-web-security/baselines.json (next_15 15.5.31, next_16 16.5.2)."
+    },
+    {
+      "id": "GHSA-88wr-8qw5-5gwv",
+      "platforms": ["cloud"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-25",
+      "reason": "Argo CD UI status badge stored XSS; patched version 3.6.7 is already tracked in sevia-cloud-security/baselines.json."
+    },
+    {
+      "id": "CVE-2026-140118",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-25",
+      "reason": "node-tar quadratic linkpath OOM DoS (fixed in 8.0.0); library patch handled via npm audit rather than a code rule."
+    },
+    {
+      "id": "CVE-2026-140119",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-25",
+      "reason": "node-tar deep symlink linkpath OOM DoS (fixed in 8.0.0); library patch handled via npm audit rather than a code rule."
+    }
+  ]
+}

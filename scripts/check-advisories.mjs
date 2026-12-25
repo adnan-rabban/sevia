@@ -29,6 +29,13 @@ const VALID_PLATFORMS = ["web", "mobile", "desktop", "cloud", "data"];
 const VALID_ECOSYSTEMS = new Set(["npm", "PyPI", "Go", "crates.io", "Packagist", "Maven", "Pub"]);
 const VALID_NVD_ECOSYSTEMS = new Set([...VALID_ECOSYSTEMS, "Database"]);
 const SEVERITY_RANK = { UNKNOWN: 0, LOW: 1, MODERATE: 2, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+const TRIAGED_PATH = path.join(__dirname, "triaged-advisories.json");
+const VALID_TRIAGE_DISPOSITIONS = new Set([
+  "out_of_scope_third_party",
+  "version_bump_only",
+  "covered_by_existing_rule",
+  "covered_in_other_platform",
+]);
 
 const SKILL_DIRS = {
   web: path.join(ROOT, "skills", "sevia-web-security"),
@@ -371,6 +378,91 @@ function parseArgs(argv) {
   return opts;
 }
 
+export function loadTriagedAdvisories(filePath = TRIAGED_PATH) {
+  const errors = [];
+  const byId = new Map();
+  if (!fs.existsSync(filePath)) {
+    return { valid: true, count: 0, byId, errors };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
+  } catch (err) {
+    return { valid: false, count: 0, byId, errors: [`Failed to parse triaged-advisories.json: ${err.message}`] };
+  }
+  if (!parsed || typeof parsed !== "object" || parsed.schema_version !== 1 || !Array.isArray(parsed.entries)) {
+    return { valid: false, count: 0, byId, errors: ["triaged-advisories.json must have schema_version: 1 and an entries array."] };
+  }
+  for (let idx = 0; idx < parsed.entries.length; idx++) {
+    const e = parsed.entries[idx];
+    const id = typeof e?.id === "string" ? e.id.trim().toUpperCase() : "";
+    if (
+      !id ||
+      !/^(?:CVE-\d{4}-\d{4,}|GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}|RUSTSEC-\d{4}-\d{4}|PKSA-[A-Z0-9-]+|GO-\d{4}-\d{4,}|PYSEC-\d{4}-\d{4,})$/i.test(
+        id
+      )
+    ) {
+      errors.push(`triaged-advisories.json entries[${idx}]: invalid advisory id "${e?.id}"`);
+      continue;
+    }
+    if (!Array.isArray(e.platforms) || e.platforms.length === 0 || !e.platforms.every((p) => VALID_PLATFORMS.includes(p) || p === "all")) {
+      errors.push(`triaged-advisories.json entries[${idx}] (${id}): invalid platforms list`);
+      continue;
+    }
+    if (!VALID_TRIAGE_DISPOSITIONS.has(e.disposition)) {
+      errors.push(`triaged-advisories.json entries[${idx}] (${id}): invalid disposition "${e.disposition}"`);
+      continue;
+    }
+    const parsedTriagedMs =
+      typeof e.triaged_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.triaged_on)
+        ? Date.parse(`${e.triaged_on}T00:00:00Z`)
+        : NaN;
+    const validCalendarDate =
+      !Number.isNaN(parsedTriagedMs) && new Date(parsedTriagedMs).toISOString().slice(0, 10) === e.triaged_on;
+    if (!validCalendarDate) {
+      errors.push(`triaged-advisories.json entries[${idx}] (${id}): invalid triaged_on date "${e.triaged_on}"`);
+      continue;
+    }
+    if (typeof e.reason !== "string" || e.reason.trim().length < 10) {
+      errors.push(`triaged-advisories.json entries[${idx}] (${id}): reason must be at least 10 chars`);
+      continue;
+    }
+    if (byId.has(id)) {
+      errors.push(`triaged-advisories.json: duplicate advisory id "${id}"`);
+      continue;
+    }
+    byId.set(id, {
+      id,
+      platforms: new Set(e.platforms),
+      disposition: e.disposition,
+      triaged_on: e.triaged_on,
+      reason: e.reason.trim(),
+    });
+  }
+  return { valid: errors.length === 0, count: byId.size, byId, errors };
+}
+
+export function resolveTriageStatus(dedupeTokens, platform, inKev, triagedMap) {
+  let matched = null;
+  if (triagedMap && triagedMap.size > 0) {
+    for (const tok of dedupeTokens) {
+      const hit = triagedMap.get(String(tok).toUpperCase());
+      if (hit && (hit.platforms.has("all") || hit.platforms.has(platform))) {
+        matched = hit;
+        break;
+      }
+    }
+  }
+  if (!matched) {
+    return { triaged: false, overriddenByKev: false, entry: null };
+  }
+  // CISA KEV actively exploited CVEs are NEVER suppressed by triage entries.
+  if (inKev) {
+    return { triaged: false, overriddenByKev: true, entry: matched };
+  }
+  return { triaged: true, overriddenByKev: false, entry: matched };
+}
+
 export function validateWatchlist() {
   const errors = [];
   let total = 0;
@@ -431,11 +523,18 @@ export function validateWatchlist() {
       }
     }
   }
+
+  const triagedCheck = loadTriagedAdvisories();
+  if (!triagedCheck.valid) {
+    errors.push(...triagedCheck.errors);
+  }
+
   return {
     valid: errors.length === 0,
     total_packages: total,
     total_repos: totalRepos,
     total_nvd_probes: totalNvd,
+    total_triaged: triagedCheck.count,
     errors,
   };
 }
@@ -950,6 +1049,11 @@ async function runRadar(opts) {
   for (const platform of targetPlatforms) {
     skillTextByPlatform[platform] = collectSkillCorpusText(SKILL_DIRS[platform]);
   }
+  const triagedRegistry = loadTriagedAdvisories();
+  if (!triagedRegistry.valid) {
+    warnings.push(...triagedRegistry.errors);
+  }
+  const kevOverrides = [];
 
   const byPlatform = {};
   for (const platform of targetPlatforms) {
@@ -964,9 +1068,6 @@ async function runRadar(opts) {
       if (dedupeTokens.some((tok) => seenIds.has(tok.toUpperCase()))) return;
       for (const tok of dedupeTokens) seenIds.add(tok.toUpperCase());
 
-      const covered = dedupeTokens.some((tok) => skillMentionsToken(skillText, tok));
-      if (opts.uncoveredOnly && covered) return;
-
       let kevHit = null;
       for (const tok of dedupeTokens) {
         const hit = kevRes.byCve.get(tok.toUpperCase());
@@ -975,6 +1076,19 @@ async function runRadar(opts) {
           break;
         }
       }
+      const inKev = Boolean(kevHit);
+
+      const covered = dedupeTokens.some((tok) => skillMentionsToken(skillText, tok));
+      const triageState = resolveTriageStatus(dedupeTokens, platform, inKev, triagedRegistry.byId);
+      if (triageState.overriddenByKev) {
+        kevOverrides.push({
+          id: entry.id,
+          platform,
+          disposition: triageState.entry.disposition,
+          message: `kev_override(${entry.id}): triaged advisory entered CISA KEV and cannot be suppressed`,
+        });
+      }
+      if (opts.uncoveredOnly && (covered || triageState.triaged)) return;
 
       items.push({
         id: entry.id,
@@ -985,12 +1099,16 @@ async function runRadar(opts) {
         role: entry.role,
         published: entry.published,
         severity: entry.severity,
-        in_kev: Boolean(kevHit),
+        in_kev: inKev,
         kev_date_added: kevHit ? kevHit.dateAdded : null,
         kev_due_date: kevHit ? kevHit.dueDate : null,
         fixed_versions: entry.fixed_versions,
         summary: entry.summary,
         covered_in_skill: covered,
+        triaged: triageState.triaged,
+        triaged_disposition: triageState.triaged ? triageState.entry.disposition : null,
+        triaged_reason: triageState.triaged ? triageState.entry.reason : null,
+        triaged_overridden_by_kev: triageState.overriddenByKev,
         triage_hint: classifyTriageHint(entry.summary, entry.details),
         source: entry.source,
       });
@@ -1064,7 +1182,9 @@ async function runRadar(opts) {
       return b.published.localeCompare(a.published);
     });
 
-    const uncovered = items.filter((x) => !x.covered_in_skill);
+    const coveredCount = items.filter((x) => x.covered_in_skill).length;
+    const triagedCount = items.filter((x) => !x.covered_in_skill && x.triaged && !x.in_kev).length;
+    const uncovered = items.filter((x) => !x.covered_in_skill && !(x.triaged && !x.in_kev));
     byPlatform[platform] = {
       watched_packages: WATCHLIST[platform].length,
       watched_repos: (REPO_WATCHLIST[platform] || []).length,
@@ -1072,7 +1192,8 @@ async function runRadar(opts) {
       total_advisories: items.length,
       kev_count: items.filter((x) => x.in_kev).length,
       uncovered_kev_count: uncovered.filter((x) => x.in_kev).length,
-      covered_count: items.length - uncovered.length,
+      covered_count: coveredCount,
+      triaged_count: triagedCount,
       uncovered_count: uncovered.length,
       investigate_pattern_count: uncovered.filter((x) => x.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG").length,
       advisories: items,
@@ -1093,6 +1214,7 @@ async function runRadar(opts) {
       ...(opts.noKev ? [] : ["cisa_kev"]),
     ],
     kev_catalog_version: kevRes.catalogVersion,
+    kev_overrides: kevOverrides,
     warnings,
     platforms: byPlatform,
   };
@@ -1104,20 +1226,31 @@ function formatTextReport(report) {
   lines.push(
     `sevia Advisory Radar (window: last ${report.window_days}d since ${report.cutoff_date}, min severity: ${report.min_severity}, sources: ${report.sources.join("+")}${kevLabel})`
   );
+  if (Array.isArray(report.kev_overrides) && report.kev_overrides.length > 0) {
+    lines.push(
+      `KEV Overrides (${report.kev_overrides.length}): ${report.kev_overrides.map((k) => k.id).join(", ")}`
+    );
+  }
   if (report.warnings.length > 0) {
     lines.push(`Warnings (${report.warnings.length}): ${report.warnings.slice(0, 4).join(" | ")}`);
   }
   for (const [platform, data] of Object.entries(report.platforms)) {
     lines.push("");
     lines.push(
-      `=== ${platform.toUpperCase()} (${data.watched_packages} pkgs, ${data.watched_repos} repos, ${data.watched_nvd_probes} nvd | ${data.total_advisories} advisories | ${data.kev_count} KEV | ${data.covered_count} covered | ${data.uncovered_count} uncovered | ${data.investigate_pattern_count} pattern/config leads) ===`
+      `=== ${platform.toUpperCase()} (${data.watched_packages} pkgs, ${data.watched_repos} repos, ${data.watched_nvd_probes} nvd | ${data.total_advisories} advisories | ${data.kev_count} KEV | ${data.covered_count} covered | ${data.triaged_count || 0} triaged | ${data.uncovered_count} uncovered | ${data.investigate_pattern_count} pattern/config leads) ===`
     );
     if (data.advisories.length === 0) {
       lines.push("  (no matching advisories)");
       continue;
     }
     for (const a of data.advisories) {
-      const cov = a.covered_in_skill ? "COVERED" : a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG" ? "LEAD" : "BUMP";
+      const cov = a.covered_in_skill
+        ? "COVERED"
+        : a.triaged && !a.in_kev
+          ? "TRIAGED"
+          : a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG"
+            ? "LEAD"
+            : "BUMP";
       const kevTag = a.in_kev ? "[KEV] " : "";
       const fix = a.fixed_versions.length > 0 ? ` fix:${a.fixed_versions.slice(0, 2).join(",")}` : "";
       lines.push(

@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cmpFlexVersion } from "./check-baseline-downgrades.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -179,7 +180,7 @@ async function verifyVersionExistsInRegistry(ecosystem, pkgName, version) {
   return exists;
 }
 
-async function checkNodeReleases(baselines, changes) {
+async function checkNodeReleases(baselines, changes, changeRecords) {
   const index = await fetchJson("https://nodejs.org/dist/index.json");
   const lines = [
     { key: "22_lts", major: 22 },
@@ -199,6 +200,17 @@ async function checkNodeReleases(baselines, changes) {
     if (cmpSemver(candidate, current) > 0) {
       baselines.ecosystems.node.runtime_baselines[key] = candidate;
       changes.push(`- Node.js ${major}.x (\`${key}\`): \`${current}\` -> \`${candidate}\` (security release ${latestSecurity.date})`);
+      changeRecords.push({
+        platform: "web",
+        ecosystem: "node",
+        section: "runtime_baselines",
+        key,
+        package: `Node.js ${major}.x`,
+        from: current,
+        to: candidate,
+        direction: "UPGRADE",
+        advisories: [`security release ${latestSecurity.date}`],
+      });
     }
   }
 }
@@ -250,7 +262,7 @@ async function checkOsvPackage(pkgName, currentVersion, majorPin, ecosystem = "n
   return null;
 }
 
-async function checkNpmPackages(baselines, changes, fetchWarnings) {
+async function checkNpmPackages(baselines, changes, changeRecords, fetchWarnings) {
   // Track true npm packages here; self-hosted Supabase server components
   // (supabase_auth_gotrue, supabase_realtime) use separate server release
   // version spaces and are tracked via manual_review_metadata.
@@ -273,6 +285,17 @@ async function checkNpmPackages(baselines, changes, fetchWarnings) {
         pkgs[item.key] = result.fixed;
         const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
         changes.push(`- \`${item.pkg}\` (\`${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        changeRecords.push({
+          platform: "web",
+          ecosystem: "node",
+          section: "packages",
+          key: item.key,
+          package: item.pkg,
+          from: current,
+          to: result.fixed,
+          direction: "UPGRADE",
+          advisories: result.ids,
+        });
       }
     } catch (err) {
       emitWarning(`skipped OSV check for ${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
@@ -280,7 +303,7 @@ async function checkNpmPackages(baselines, changes, fetchWarnings) {
   }
 }
 
-async function checkRustCrates(baselines, changes, fetchWarnings) {
+async function checkRustCrates(baselines, changes, changeRecords, fetchWarnings) {
   const tracked = [
     { key: "actix_web", pkg: "actix-web", majorPin: 4, minorPin: null },
     { key: "actix_http", pkg: "actix-http", majorPin: 3, minorPin: null },
@@ -309,6 +332,17 @@ async function checkRustCrates(baselines, changes, fetchWarnings) {
         pkgs[item.key] = result.fixed;
         const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
         changes.push(`- \`${item.pkg}\` (\`rust.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        changeRecords.push({
+          platform: "web",
+          ecosystem: "rust",
+          section: "packages",
+          key: item.key,
+          package: item.pkg,
+          from: current,
+          to: result.fixed,
+          direction: "UPGRADE",
+          advisories: result.ids,
+        });
       }
     } catch (err) {
       emitWarning(`skipped OSV check for crates.io/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
@@ -316,7 +350,7 @@ async function checkRustCrates(baselines, changes, fetchWarnings) {
   }
 }
 
-async function checkMavenPackages(baselines, changes, fetchWarnings) {
+async function checkMavenPackages(baselines, changes, changeRecords, fetchWarnings) {
   const tracked = [
     { key: "spring_boot_4", pkg: "org.springframework.boot:spring-boot", majorPin: 4, minorPin: 0 },
     { key: "spring_boot_3_5", pkg: "org.springframework.boot:spring-boot", majorPin: 3, minorPin: 5 },
@@ -341,6 +375,17 @@ async function checkMavenPackages(baselines, changes, fetchWarnings) {
         pkgs[item.key] = result.fixed;
         const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
         changes.push(`- \`${item.pkg}\` (\`java.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        changeRecords.push({
+          platform: "web",
+          ecosystem: "java",
+          section: "packages",
+          key: item.key,
+          package: item.pkg,
+          from: current,
+          to: result.fixed,
+          direction: "UPGRADE",
+          advisories: result.ids,
+        });
       }
     } catch (err) {
       emitWarning(`skipped OSV check for Maven/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
@@ -348,7 +393,7 @@ async function checkMavenPackages(baselines, changes, fetchWarnings) {
   }
 }
 
-async function checkPypiPackages(baselines, changes, fetchWarnings) {
+async function checkPypiPackages(baselines, changes, changeRecords, fetchWarnings) {
   const tracked = [
     { key: "django_6_1", pkg: "Django", majorPin: 6, minorPin: 1 },
     { key: "django_5_2_lts", pkg: "Django", majorPin: 5, minorPin: 2 },
@@ -376,6 +421,17 @@ async function checkPypiPackages(baselines, changes, fetchWarnings) {
         pkgs[item.key] = result.fixed;
         const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
         changes.push(`- \`${item.pkg}\` (\`python.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        changeRecords.push({
+          platform: "web",
+          ecosystem: "python",
+          section: "packages",
+          key: item.key,
+          package: item.pkg,
+          from: current,
+          to: result.fixed,
+          direction: "UPGRADE",
+          advisories: result.ids,
+        });
       }
     } catch (err) {
       emitWarning(`skipped OSV check for PyPI/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
@@ -383,7 +439,7 @@ async function checkPypiPackages(baselines, changes, fetchWarnings) {
   }
 }
 
-async function checkGoModules(baselines, changes, fetchWarnings) {
+async function checkGoModules(baselines, changes, changeRecords, fetchWarnings) {
   const stdlibLines = [
     { key: "1_27_min", majorPin: 1, minorPin: 27 },
     { key: "1_26_min", majorPin: 1, minorPin: 26 },
@@ -399,6 +455,17 @@ async function checkGoModules(baselines, changes, fetchWarnings) {
           runtimes[item.key] = result.fixed;
           const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
           changes.push(`- \`go/stdlib\` (\`go.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+          changeRecords.push({
+            platform: "web",
+            ecosystem: "go",
+            section: "runtime_baselines",
+            key: item.key,
+            package: "go/stdlib",
+            from: current,
+            to: result.fixed,
+            direction: "UPGRADE",
+            advisories: result.ids,
+          });
         }
       } catch (err) {
         emitWarning(`skipped OSV check for Go/stdlib (${item.key}): ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
@@ -429,6 +496,17 @@ async function checkGoModules(baselines, changes, fetchWarnings) {
         pkgs[item.key] = result.fixed;
         const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
         changes.push(`- \`${item.pkg}\` (\`go.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        changeRecords.push({
+          platform: "web",
+          ecosystem: "go",
+          section: "packages",
+          key: item.key,
+          package: item.pkg,
+          from: current,
+          to: result.fixed,
+          direction: "UPGRADE",
+          advisories: result.ids,
+        });
       }
     } catch (err) {
       emitWarning(`skipped OSV check for Go/${item.pkg}: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
@@ -481,7 +559,7 @@ function evalPackagistAdvisories(advisories, currentVersion, majorPin, minorPin)
     : null;
 }
 
-async function checkPackagistPackages(baselines, changes, fetchWarnings) {
+async function checkPackagistPackages(baselines, changes, changeRecords, fetchWarnings) {
   const tracked = [
     { key: "laravel_13", pkg: "laravel/framework", majorPin: 13, minorPin: null },
     { key: "laravel_12", pkg: "laravel/framework", majorPin: 12, minorPin: null },
@@ -552,6 +630,17 @@ async function checkPackagistPackages(baselines, changes, fetchWarnings) {
       const uniqueIds = [...new Set(ids)].slice(0, 4);
       const ref = uniqueIds.length > 0 ? ` (${uniqueIds.join(", ")})` : "";
       changes.push(`- \`${item.pkg}\` (\`php.${item.key}\`): \`${current}\` -> \`${bestFix}\`${ref}`);
+      changeRecords.push({
+        platform: "web",
+        ecosystem: "php",
+        section: "packages",
+        key: item.key,
+        package: item.pkg,
+        from: current,
+        to: bestFix,
+        direction: "UPGRADE",
+        advisories: uniqueIds,
+      });
     }
   }
 }
@@ -650,7 +739,7 @@ const MULTI_PLATFORM_OSV_TRACKERS = {
   ],
 };
 
-async function checkPlatformBaselineOsv(platform, baselines, changes, fetchWarnings) {
+async function checkPlatformBaselineOsv(platform, baselines, changes, changeRecords, fetchWarnings) {
   const tracked = MULTI_PLATFORM_OSV_TRACKERS[platform] || [];
   let updated = false;
   for (const item of tracked) {
@@ -664,6 +753,17 @@ async function checkPlatformBaselineOsv(platform, baselines, changes, fetchWarni
         updated = true;
         const ref = result.ids.length > 0 ? ` (${result.ids.join(", ")})` : "";
         changes.push(`- [${platform}] \`${item.pkg}\` (\`${item.section}.${item.key}\`): \`${current}\` -> \`${result.fixed}\`${ref}`);
+        changeRecords.push({
+          platform,
+          ecosystem: item.section,
+          section: "packages",
+          key: item.key,
+          package: item.pkg,
+          from: current,
+          to: result.fixed,
+          direction: "UPGRADE",
+          advisories: result.ids,
+        });
       }
     } catch (err) {
       emitWarning(
@@ -674,6 +774,62 @@ async function checkPlatformBaselineOsv(platform, baselines, changes, fetchWarni
     }
   }
   return updated;
+}
+
+function escapeMdCell(value) {
+  return String(value ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\|/g, "\\|")
+    .trim();
+}
+
+export function formatBaselineSummary(changeRecords) {
+  const sorted = [...(changeRecords || [])].sort(
+    (a, b) =>
+      String(a.platform || "").localeCompare(String(b.platform || "")) ||
+      String(a.ecosystem || "").localeCompare(String(b.ecosystem || "")) ||
+      String(a.key || "").localeCompare(String(b.key || ""))
+  );
+  const downgrades = sorted.filter((r) => {
+    const cmp = cmpFlexVersion(r.to, r.from);
+    return r.direction === "DOWNGRADE" || (cmp !== null && cmp < 0);
+  });
+
+  const lines = [
+    "Updated minimum patched versions in `skills/sevia-*-security/baselines.json`:",
+    "",
+  ];
+  if (downgrades.length > 0) {
+    lines.push(
+      `> **WARNING:** ${downgrades.length} floor **DOWNGRADE** entry(s) detected. Do not merge without verifying upstream release status.`,
+      ""
+    );
+  }
+
+  lines.push(
+    "| Platform | Ecosystem | Key | Package | Previous Floor | New Floor | Direction | Advisories |",
+    "| :--- | :--- | :--- | :--- | :--- | :--- | :---: | :--- |"
+  );
+  for (const r of sorted) {
+    const cmp = cmpFlexVersion(r.to, r.from);
+    const isDown = r.direction === "DOWNGRADE" || (cmp !== null && cmp < 0);
+    const dirCell = isDown ? "**DOWNGRADE**" : cmp === null ? "UNKNOWN" : cmp === 0 ? "UNCHANGED" : "UPGRADE";
+    const advs = Array.isArray(r.advisories) && r.advisories.length > 0 ? escapeMdCell(r.advisories.join(", ")) : "-";
+    lines.push(
+      `| \`${escapeMdCell(r.platform)}\` | \`${escapeMdCell(r.ecosystem)}\` | \`${escapeMdCell(r.key)}\` | \`${escapeMdCell(r.package)}\` | \`${escapeMdCell(r.from)}\` | \`${escapeMdCell(r.to)}\` | ${dirCell} | ${advs} |`
+    );
+  }
+
+  lines.push(
+    "",
+    "**Review checklist before merging into `main`:**",
+    "- Confirm every row shows `UPGRADE` (CI blocks unintended floor downgrades via `scripts/check-baseline-downgrades.mjs`).",
+    "- Verify upstream advisory references or security release notes for each bumped version.",
+    "",
+    "Verified with `python3 tests/validate_skills.py` and `node scripts/check-baseline-downgrades.mjs`."
+  );
+
+  return lines.join("\n");
 }
 
 function writeReport(payload) {
@@ -691,6 +847,7 @@ function writeGithubOutput(entries) {
 async function main() {
   const baselines = JSON.parse(fs.readFileSync(BASELINES_PATH, "utf8"));
   const changes = [];
+  const changeRecords = [];
   const fetchWarnings = [];
   const today = new Date().toISOString().slice(0, 10);
 
@@ -698,17 +855,17 @@ async function main() {
 
   const webBefore = changes.length;
   try {
-    await checkNodeReleases(baselines, changes);
+    await checkNodeReleases(baselines, changes, changeRecords);
   } catch (err) {
     emitWarning(`skipped Node.js index check: ${err.message}`, "Upstream Fetch Warning", fetchWarnings);
   }
 
-  await checkNpmPackages(baselines, changes, fetchWarnings);
-  await checkRustCrates(baselines, changes, fetchWarnings);
-  await checkMavenPackages(baselines, changes, fetchWarnings);
-  await checkPypiPackages(baselines, changes, fetchWarnings);
-  await checkGoModules(baselines, changes, fetchWarnings);
-  await checkPackagistPackages(baselines, changes, fetchWarnings);
+  await checkNpmPackages(baselines, changes, changeRecords, fetchWarnings);
+  await checkRustCrates(baselines, changes, changeRecords, fetchWarnings);
+  await checkMavenPackages(baselines, changes, changeRecords, fetchWarnings);
+  await checkPypiPackages(baselines, changes, changeRecords, fetchWarnings);
+  await checkGoModules(baselines, changes, changeRecords, fetchWarnings);
+  await checkPackagistPackages(baselines, changes, changeRecords, fetchWarnings);
   const webUpdated = changes.length > webBefore;
 
   const updatedFiles = [];
@@ -720,7 +877,7 @@ async function main() {
     const platData = JSON.parse(fs.readFileSync(filePath, "utf8"));
     const label = `sevia-${plat}-security/baselines.json`;
     staleWarnings.push(...checkManualReviewStaleness(platData, label));
-    const platUpdated = await checkPlatformBaselineOsv(plat, platData, changes, fetchWarnings);
+    const platUpdated = await checkPlatformBaselineOsv(plat, platData, changes, changeRecords, fetchWarnings);
     if (platUpdated) updatedFiles.push({ filePath, data: platData });
   }
 
@@ -732,6 +889,7 @@ async function main() {
       platforms_checked: Object.keys(PLATFORM_BASELINES),
       updated: false,
       changes: [],
+      change_records: [],
       stale_warnings: staleWarnings,
       fetch_warnings: fetchWarnings,
     });
@@ -747,13 +905,7 @@ async function main() {
     entry.data.last_updated = today;
   }
 
-  const summary = [
-    "Updated minimum patched versions in `skills/sevia-*-security/baselines.json`:",
-    "",
-    ...changes,
-    "",
-    "Verified with `python3 tests/validate_skills.py`.",
-  ].join("\n");
+  const summary = formatBaselineSummary(changeRecords);
 
   if (!DRY_RUN) {
     for (const entry of updatedFiles) {
@@ -768,6 +920,7 @@ async function main() {
     platforms_checked: Object.keys(PLATFORM_BASELINES),
     updated: true,
     changes,
+    change_records: changeRecords,
     stale_warnings: staleWarnings,
     fetch_warnings: fetchWarnings,
   });
@@ -780,7 +933,9 @@ async function main() {
   });
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
