@@ -40,7 +40,12 @@ Pick your target platforms, scope (**Project** or **Global**), and AI coding age
 npx sevia --skill sevia-web-security --target agents
 npx sevia --skill all --target claude
 npx sevia --doctor
+# Hardened / pinned invocation (zero npm lifecycle scripts + post-install drift check)
+npx --ignore-scripts sevia@<version> --skill all --target agents
+npx sevia --doctor --strict
 ```
+
+Releases publish via npm OIDC Trusted Publishing (verify with `npm audit signatures`; see [SECURITY.md](SECURITY.md) for supply-chain verification and baseline governance).
 
 <details>
 <summary><strong>Alternative install methods (skills.sh, native agent plugins, manual)</strong></summary>
@@ -111,7 +116,7 @@ Generic AI security reviews often flood teams with speculative `CRITICAL` warnin
 
 - **Intentional Pass 1 regex limits (`<= 40` rules/guard, `0%` FP stop-line):** Offline guards cover high-signal deterministic sinks (including `.env*`, `.pem`/`.key`, `.aws/credentials`, `service-account*.json`, `appsettings*.json`, `application*.properties|yml`, `docker-compose*.yml` secrets, `SEC-35` public env prefixes, direct `res.redirect(req.*)` open redirects, and direct `fs.*(path.join/resolve(..., req.*))` traversal) while intentionally leaving high-ambiguity and semantic classes to Pass 2 agent review—including template-literal SQL queries (e.g., ``db.query(`SELECT ... ${id}`)``), JS `jwt.decode()` without visible signature verification (surfaced via `entry_points`), arbitrary non-standard variable names holding hardcoded secrets, cross-file BOLA/TOCTOU/taint flows, absence-of-resource IaC checks (missing CloudTrail/Flow Logs), and live cluster/database runtime policies. Layer dedicated secret scanners (`gitleaks`/`trufflehog`), SAST (`Semgrep`/`CodeQL`), and IaC/lockfile audits alongside `sevia`.
 - **No magic inline-disable comments (anti-evasion):** Guards intentionally do **not** honor inline suppression directives (such as `/* sevia-ignore */` or `/* sevia-selftest:start */`), because magic comment blocks let untrusted PRs or prompt injections silently blind Pass 1 scanning. Installed skills under `.<agent>/skills` are skipped cleanly via `INSTALLED_SKILLS_DIR_RE`, while vendored copies of `sevia`'s own `*-guard.cjs` self-test suites should live under `.<agent>/skills/` or `vendor/`.
-- **No built-in Semgrep / `ast-grep` backend (not planned):** To stay zero-dependency and 100% offline, `sevia` does not bundle or shell out to Semgrep or `ast-grep`. Run `sevia` alongside dedicated SAST/IaC tools (Semgrep, CodeQL, Trivy, Checkov); optional SARIF export/interoperability is tracked for `v2.1+`.
+- **No built-in Semgrep / `ast-grep` backend (not planned) &amp; SARIF 2.1.0 export:** To stay zero-dependency and 100% offline, `sevia` does not bundle or shell out to Semgrep or `ast-grep`. Run `sevia` alongside dedicated SAST/IaC tools (Semgrep, CodeQL, Trivy, Checkov) and export Pass 1 leads as OASIS SARIF 2.1.0 via `npx sevia inventory . --format sarif --output sevia.sarif` for **GitHub Code Scanning** (`github/codeql-action/upload-sarif`) and IDE SARIF viewers.
 - **Measured Pass 2 A/B &amp; prompt-injection evaluation (`v2.1.0`):** Zero-dependency `--run-ab` harness is ready and CI-verified (`npm run test:eval`), enforcing `>= 5` runs per arm, identical user prompts, sandboxed executable exploit re-runs, 95% Wilson CIs, and committed raw artifacts (including losses); published live model results are pending the first funded/local provider run.
 
 ## Before vs After
@@ -149,11 +154,11 @@ With sevia (illustrative):
 | :--- | :--- |
 | **`during` mode** *(default)* | Preventive coding guardrail so vulnerabilities never enter the diff; closes with the Adaptive Delivery Gate (3-line compact gate for small edits, full 5-block gate for auth/payment/AI/multi-file changes). |
 | **`after` mode** *(read-only audit)* | Runs attack-surface inventory, two-pass discovery + adversarial falsification, and waits for your approval before editing code. |
-| `npx sevia inventory [path]` | Maps attack-surface entry points, `recommended_resources`, `coverage` gaps, and heuristic `red_flags` (`--platform auto\|web\|mobile\|desktop\|cloud\|data\|all`, `--fail-on-red-flags`, `--max-entries`, `--max-red-flags`, `--max-files`, `--include-tests`). |
+| `npx sevia inventory [path]` | Maps attack-surface entry points, `recommended_resources`, `coverage` gaps, and heuristic `red_flags` (`--platform auto\|web\|mobile\|desktop\|cloud\|data\|all`, `--format json\|sarif`, `--output <file>`, `--fail-on-red-flags`, `--max-entries`, `--max-red-flags`, `--max-files`, `--include-tests`). |
 | `npx sevia validate <file>` | Validates structured findings JSON against evidence rules, `--root <dir>` file/line bounds, and quoted `code_snippet` content (`--platform auto\|web\|mobile\|desktop\|cloud\|data`, `--require-snippet`). Requires `--root <dir>` by default (pass `--allow-unverified-locations` to skip disk verification with a warning) and rejects blank lines, comment-only `EXPLOITABLE` lines, mismatched `code_snippet` quotes, and placeholder exploit traces. |
 | `npx sevia self-test` | Runs built-in unit tests across all five standalone offline guard scripts (`web`, `mobile`, `desktop`, `cloud`, `data`). |
-| `npx sevia --doctor` | Read-only stack detection, installed skills diagnostics, and legacy `v1.x` migration hints. |
-| `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories and automatically migrates `sevia`-owned legacy `v1.x` folders to `sevia-*`. Only folders `sevia` installed (`.sevia.json` marker or legacy `sevia` banner in `SKILL.md`) are touched; pass `--force` to overwrite or remove a same-named skill from another source (add `--yes` / `-y` for non-interactive `--uninstall --force --custom-dir`). |
+| `npx sevia --doctor` | Read-only stack detection, installed skills SHA-256 drift/tamper verification (pass `--strict` to exit `1` on drift), and legacy `v1.x` migration hints. |
+| `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories, verifies copied files and records SHA-256 hashes in `.sevia.json`, and automatically migrates `sevia`-owned legacy `v1.x` folders to `sevia-*`. Only folders `sevia` installed (`.sevia.json` marker or legacy `sevia` banner in `SKILL.md`) are touched; pass `--force` to overwrite or remove a same-named skill from another source (add `--yes` / `-y` for non-interactive `--uninstall --force --custom-dir`). |
 
 ## Upgrading from v1.x to v2.0.0
 

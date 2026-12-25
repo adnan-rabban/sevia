@@ -22,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -32,8 +33,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run full validation, snippet linter, 5-guard self-test, benchmark, corpus, smoke tests, and contract verifier
+      - name: Run full validation, snippet linter, supply-chain checks, 5-guard self-test, benchmark, corpus, smoke tests, and contract verifier
         run: npm test
+
+      - name: Guard against baseline floor downgrades on pull requests
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: node scripts/check-baseline-downgrades.mjs --base HEAD^1
 
       - name: Verify adversarial LLM eval (dry-run + A/B self-test) and external benchmark manifests
         run: node tests/eval-llm/run-eval.mjs --dry-run && node tests/eval-llm/run-eval.mjs --self-test && node tests/external/run-external-bench.mjs --dry-run

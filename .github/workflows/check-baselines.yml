@@ -46,9 +46,11 @@ jobs:
           BASELINE_REPORT_PATH: ${{ runner.temp }}/baselines-report.json
         run: node scripts/check-baselines.mjs
 
-      - name: Validate updated skills and baselines
+      - name: Validate updated skills and baselines (including floor-downgrade guard)
         if: steps.check.outputs.updated == 'true'
-        run: python3 tests/validate_skills.py
+        run: |
+          python3 tests/validate_skills.py
+          node scripts/check-baseline-downgrades.mjs --base HEAD
 
       - name: Append sanitized baseline summary to Step Summary
         if: always()
@@ -227,6 +229,7 @@ jobs:
             const radar = process.env.RADAR_OUTCOME === "success" ? readJsonSafe(process.env.RADAR_REPORT_PATH) : null;
             const radarOk = Boolean(radar && radar.platforms);
             const radarWarnings = radarOk && Array.isArray(radar.warnings) ? radar.warnings : [];
+            const kevOverrides = radarOk && Array.isArray(radar.kev_overrides) ? radar.kev_overrides : [];
             const radarHealthy = radarOk && radarWarnings.length === 0;
 
             const staleWarnings = [];
@@ -273,6 +276,7 @@ jobs:
             const kevUncovered = [];
             const highLeads = [];
             const otherUncovered = [];
+            const triagedItems = [];
 
             if (radarOk) {
               for (const [platform, data] of Object.entries(radar.platforms)) {
@@ -280,6 +284,10 @@ jobs:
                   if (a.covered_in_skill) continue;
                   const sev = String(a.severity || "UNKNOWN").toUpperCase();
                   const entry = { platform, ...a, severity: sev };
+                  if (a.triaged && !a.in_kev) {
+                    triagedItems.push(entry);
+                    continue;
+                  }
                   if (entry.in_kev) {
                     kevUncovered.push(entry);
                   } else if ((sev === "CRITICAL" || sev === "HIGH") && a.triage_hint === "INVESTIGATE_PATTERN_OR_CONFIG") {
@@ -307,6 +315,9 @@ jobs:
               `- Stale manual baselines (>30d): **${staleWarnings.length}**`,
               `- Multi-platform radar (5 platforms): ${radarOk ? (radarHealthy ? `OK (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`, sources: \`${(radar.sources || []).join("+")}\`${kevVersionNote})` : `**Partial / degraded (${radarWarnings.length} feed warning(s))** (window: last ${radar.window_days}d since \`${radar.cutoff_date}\`${kevVersionNote})`) : "**Degraded / failed**"}`,
               `- Uncovered CISA \`[KEV]\` actively exploited CVEs: **${kevUncovered.length}**`,
+              ...(kevOverrides.length > 0
+                ? [`- **KEV triage overrides (re-escalated from triaged-advisories.json):** ${kevOverrides.map((k) => `\`${cleanText(k.id, 40)}\``).join(", ")}`]
+                : []),
               "",
             ];
 
@@ -314,13 +325,13 @@ jobs:
               summaryLines.push(
                 "### Multi-Platform Advisory Radar (Web, Mobile, Desktop, Cloud, Data)",
                 "",
-                "| Platform | Watched (pkgs/repos/nvd) | Advisories | `[KEV]` | Covered | Uncovered | HIGH/CRIT Leads |",
-                "|---|---:|---:|---:|---:|---:|---:|"
+                "| Platform | Watched (pkgs/repos/nvd) | Advisories | `[KEV]` | Covered | Triaged | Uncovered | HIGH/CRIT Leads |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|"
               );
               for (const [platform, data] of Object.entries(radar.platforms)) {
                 const platHighLeads = highLeads.filter((x) => x.platform === platform).length;
                 summaryLines.push(
-                  `| \`${cleanText(platform, 20)}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | **${data.kev_count || 0}** | ${data.covered_count} | ${data.uncovered_count} | **${platHighLeads}** |`
+                  `| \`${cleanText(platform, 20)}\` | ${data.watched_packages}/${data.watched_repos}/${data.watched_nvd_probes} | ${data.total_advisories} | **${data.kev_count || 0}** | ${data.covered_count} | ${data.triaged_count || 0} | ${data.uncovered_count} | **${platHighLeads}** |`
                 );
               }
               summaryLines.push("");
@@ -357,6 +368,16 @@ jobs:
                 for (const item of otherUncovered.slice(0, 40)) {
                   summaryLines.push(
                     `- [${item.severity}] \`${cleanText(item.platform, 20)}\` ${cleanText(item.published, 16)} \`${cleanText(item.id, 40)}\` (\`${cleanText(item.ecosystem, 20)}:${cleanText(item.package, 60)}\`) - ${cleanText(item.summary, 120)}`
+                  );
+                }
+                summaryLines.push("", "</details>", "");
+              }
+
+              if (triagedItems.length > 0) {
+                summaryLines.push(`<details><summary>Triaged non-KEV advisories (documented in scripts/triaged-advisories.json): ${triagedItems.length}</summary>`, "");
+                for (const item of triagedItems.slice(0, 40)) {
+                  summaryLines.push(
+                    `- [${item.severity}] \`${cleanText(item.platform, 20)}\` \`${cleanText(item.id, 40)}\` (\`${cleanText(item.triaged_disposition || "triaged", 32)}\`) - ${cleanText(item.triaged_reason || item.summary, 140)}`
                   );
                 }
                 summaryLines.push("", "</details>", "");

@@ -145,13 +145,33 @@ jobs:
             console.log("Wrote release notes to", outPath);
           '
 
+      - name: Generate SHA256SUMS.txt release artifact
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+            import { collectDirectoryHashes, hashFileCanonical } from "./cli/integrity.mjs";
+            const hashes = {
+              "package.json": hashFileCanonical("package.json"),
+              ...collectDirectoryHashes("cli", { relPrefix: "cli" }),
+              ...collectDirectoryHashes("skills", { relPrefix: "skills" }),
+            };
+            const lines = Object.entries(hashes)
+              .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+              .map(([rel, digest]) => `${digest}  ${rel}`);
+            const outPath = path.join(process.env.RUNNER_TEMP || "/tmp", "SHA256SUMS.txt");
+            fs.writeFileSync(outPath, `${lines.join("\n")}\n`, "utf8");
+            console.log(`Wrote ${lines.length} SHA-256 entries to ${outPath}`);
+          '
+
       - name: Create GitHub Release
         run: |
           NOTES_FILE="${RUNNER_TEMP:-/tmp}/release-notes.md"
+          SUMS_FILE="${RUNNER_TEMP:-/tmp}/SHA256SUMS.txt"
           if [ -s "$NOTES_FILE" ]; then
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
+            gh release create "$GITHUB_REF_NAME" "$SUMS_FILE" --title "$GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
           else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "$SUMS_FILE" --title "$GITHUB_REF_NAME" --generate-notes
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

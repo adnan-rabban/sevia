@@ -8,7 +8,8 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 
 `tests/validate_skills.py` and `tests/benchmark_guard.mjs` enforce these constraints in CI:
 
-- Zero external runtime dependencies across `package.json`, `cli/`, `scripts/`, and all `*-guard.cjs` scripts (Node.js `>= 22`).
+- Zero external runtime dependencies across `package.json`, `cli/`, `scripts/`, and all `*-guard.cjs` scripts (Node.js `>= 22`), zero npm lifecycle hooks (`preinstall`/`install`/`postinstall`/`prepare`/etc.), and no root `binding.gyp` (enforced by `scripts/check-lifecycle-scripts.mjs`).
+- No baseline floor downgrades: PRs touching `skills/sevia-*-security/baselines.json` are checked in CI by `scripts/check-baseline-downgrades.mjs` against the PR base commit so version floors only move forward (EOL branch removals emit a visible CI warning for human review).
 - Standalone skills only: `sevia-web-security`, `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security` must work when installed alone, with no cross-skill file dependencies (verified by `scripts/verify-shared-contracts.mjs`).
 - Recurring security vulnerability classes only: skip single-app quirks, UX tweaks, and non-security performance advice.
 - `SKILL.md` size caps: `<= 20 KB` for `skills/sevia-web-security/SKILL.md`, and `<= 12 KB` each for `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security`.
@@ -35,11 +36,12 @@ Run these commands before opening a pull request:
 ```bash
 npm test
 node scripts/check-baselines.mjs --dry-run                    # when changing baselines.json or the checker
+node scripts/check-baseline-downgrades.mjs --base origin/main # verify no baseline floor was lowered
 node scripts/check-advisories.mjs --check-watchlist           # when changing advisory radar watchlists
 npm pack --dry-run                                            # when changing cli/, skills/, or package.json
 ```
 
-`npm test` runs `validate` (`tests/validate_skills.py`), `lint:snippets` (`scripts/lint-resource-snippets.mjs`), `test:guard` (5-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:smoke` (cross-OS CLI smoke tests), `test:cli`, and `verify:contracts` (`scripts/verify-shared-contracts.mjs`).
+`npm test` runs `validate` (`tests/validate_skills.py`), `lint:snippets` (`scripts/lint-resource-snippets.mjs`), `verify:lifecycle` (`scripts/check-lifecycle-scripts.mjs`), `test:guard` (5-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:fuzz` (`tests/fuzz-guards.mjs` ReDoS/exhaustion fuzzing), `test:smoke` (cross-OS CLI smoke tests), `test:cli`, and `verify:contracts` (`scripts/verify-shared-contracts.mjs`).
 
 ## Corpus Contributions
 
