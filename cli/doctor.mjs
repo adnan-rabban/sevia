@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LEGACY_SKILL_ALIASES, SKILLS, TARGETS, isSeviaOwned } from "./targets.mjs";
+import { verifyInstalledSkillIntegrity } from "./integrity.mjs";
 import { createPalette } from "./theme.mjs";
 import { getSymbols, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SKILLS_ROOT = path.resolve(__dirname, "..", "skills");
+const PKG_ROOT = path.resolve(__dirname, "..");
+const SKILLS_ROOT = path.join(PKG_ROOT, "skills");
 const BASELINES_PATHS = {
   web: path.join(SKILLS_ROOT, "sevia-web-security", "baselines.json"),
   mobile: path.join(SKILLS_ROOT, "sevia-mobile-security", "baselines.json"),
@@ -565,7 +567,7 @@ function readBaselinesDates() {
   return dates;
 }
 
-export function collectDoctorInfo(dir) {
+export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
   const stacks = detectStacks(dir);
   const baselinesDates = readBaselinesDates();
   const validDates = Object.values(baselinesDates).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
@@ -593,28 +595,139 @@ export function collectDoctorInfo(dir) {
   const globalInstalled = [];
   const legacyProjectInstalled = [];
   const legacyGlobalInstalled = [];
+  const tamperedSkills = [];
+  const versionMismatchSkills = [];
+  const untrackedSkills = [];
+  const foreignSkills = [];
+  let verifiedCount = 0;
   const legacyKeys = Object.keys(LEGACY_SKILL_ALIASES);
 
+  const pathExistsNoFollow = (p) => {
+    try {
+      fs.lstatSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const hasSkillPresence = (baseDir, skillKey) => {
+    const skillDir = path.join(baseDir, skillKey);
+    let st;
+    try {
+      st = fs.lstatSync(skillDir);
+    } catch {
+      return false;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) return true;
+    return pathExistsNoFollow(path.join(skillDir, "SKILL.md")) || pathExistsNoFollow(path.join(skillDir, ".sevia.json"));
+  };
+
+  const inspectIntegrity = (baseDir, skillList, scope, targetKey, locationLabel) => {
+    const integrity = {};
+    for (const s of skillList) {
+      const skillDir = path.join(baseDir, s);
+      let dirStat = null;
+      try {
+        dirStat = fs.lstatSync(skillDir);
+      } catch {
+        dirStat = null;
+      }
+      if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        const res = {
+          status: "tampered",
+          installed_version: null,
+          bundled_checked: false,
+          reason: "symlink_or_non_directory_skill_dir",
+          modified: [],
+          missing: [],
+          unexpected: [],
+          file_count: 0,
+        };
+        integrity[s] = res;
+        tamperedSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          modified: [],
+          missing: [],
+          unexpected: [],
+          reason: res.reason,
+        });
+        continue;
+      }
+
+      const hasMarkerPath = pathExistsNoFollow(path.join(skillDir, ".sevia.json"));
+      if (!hasMarkerPath && !isSeviaOwned(skillDir)) {
+        integrity[s] = { status: "foreign", reason: "missing_marker_and_ownership_banner" };
+        foreignSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          reason: "missing_marker_and_ownership_banner",
+        });
+        continue;
+      }
+
+      const res = verifyInstalledSkillIntegrity(skillDir, s, { pkgRoot: PKG_ROOT, pkgVersion });
+      integrity[s] = res;
+      if (res.status === "verified") {
+        verifiedCount++;
+      } else if (res.status === "tampered") {
+        tamperedSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          modified: res.modified,
+          missing: res.missing,
+          unexpected: res.unexpected,
+          reason: res.reason,
+        });
+      } else if (res.status === "version_mismatch") {
+        versionMismatchSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          installed_version: res.installed_version,
+          expected_version: res.expected_version,
+          reason: res.reason,
+        });
+      } else if (res.status === "untracked") {
+        untrackedSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          reason: res.reason,
+        });
+      }
+    }
+    return integrity;
+  };
+
   for (const [key, info] of Object.entries(TARGETS)) {
-    const pFound = Object.keys(SKILLS).filter((s) =>
-      fs.existsSync(path.join(dir, info.rel, s, "SKILL.md"))
-    );
+    const projectBase = path.join(dir, info.rel);
+    const pFound = Object.keys(SKILLS).filter((s) => hasSkillPresence(projectBase, s));
     if (pFound.length > 0) {
-      projectInstalled.push({ key, skills: pFound, location: `${info.rel}/` });
+      const integrity = inspectIntegrity(projectBase, pFound, "project", key, `${info.rel}/`);
+      projectInstalled.push({ key, skills: pFound, location: `${info.rel}/`, integrity });
     }
     const pLegacy = legacyKeys.filter((s) => {
-      const legacyDir = path.join(dir, info.rel, s);
+      const legacyDir = path.join(projectBase, s);
       return fs.existsSync(path.join(legacyDir, "SKILL.md")) && isSeviaOwned(legacyDir);
     });
     if (pLegacy.length > 0) {
       legacyProjectInstalled.push({ key, skills: pLegacy, location: `${info.rel}/` });
     }
     const gDir = info.globalDir();
-    const gFound = Object.keys(SKILLS).filter((s) =>
-      fs.existsSync(path.join(gDir, s, "SKILL.md"))
-    );
+    const gFound = Object.keys(SKILLS).filter((s) => hasSkillPresence(gDir, s));
     if (gFound.length > 0) {
-      globalInstalled.push({ key, skills: gFound, location: gDir });
+      const integrity = inspectIntegrity(gDir, gFound, "global", key, gDir);
+      globalInstalled.push({ key, skills: gFound, location: gDir, integrity });
     }
     const gLegacy = legacyKeys.filter((s) => {
       const legacyDir = path.join(gDir, s);
@@ -635,7 +748,34 @@ export function collectDoctorInfo(dir) {
     globalInstalled,
     legacyProjectInstalled,
     legacyGlobalInstalled,
+    integritySummary: {
+      verified: verifiedCount,
+      tampered: tamperedSkills.length,
+      version_mismatch: versionMismatchSkills.length,
+      untracked: untrackedSkills.length,
+      foreign: foreignSkills.length,
+    },
+    tamperedSkills,
+    versionMismatchSkills,
+    untrackedSkills,
+    foreignSkills,
   };
+}
+
+function sanitizeDoctorText(text) {
+  return String(text ?? "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
+function summarizeDrift(item) {
+  const parts = [];
+  if (item.modified?.length) parts.push(`modified: ${item.modified.slice(0, 3).map(sanitizeDoctorText).join(", ")}`);
+  if (item.missing?.length) parts.push(`missing: ${item.missing.slice(0, 3).map(sanitizeDoctorText).join(", ")}`);
+  if (item.unexpected?.length) parts.push(`unexpected: ${item.unexpected.slice(0, 3).map(sanitizeDoctorText).join(", ")}`);
+  if (parts.length === 0 && item.reason) parts.push(sanitizeDoctorText(item.reason));
+  return parts.join("; ") || "integrity mismatch";
 }
 
 export function formatDoctorLines(info, palette) {
@@ -659,6 +799,38 @@ export function formatDoctorLines(info, palette) {
       ? `updated ${uniqueDates[0]} (5/5 platforms)`
       : allBaselineDates.map(([p, d]) => `${p}:${d}`).join(", ");
   lines.push(`${sym.ok}  Baselines       ${palette.fg(baselineLabel)}`);
+
+  const intSum = info.integritySummary || {
+    verified: 0,
+    tampered: 0,
+    version_mismatch: 0,
+    untracked: 0,
+    foreign: 0,
+  };
+  const totalTracked =
+    intSum.verified + intSum.tampered + (intSum.version_mismatch || 0) + intSum.untracked + (intSum.foreign || 0);
+  if (totalTracked > 0) {
+    if (intSum.tampered > 0) {
+      lines.push(
+        `${sym.warn}  Integrity       ${palette.amber(`drift detected in ${intSum.tampered}/${totalTracked} installed skill(s)`)}`
+      );
+    } else if ((intSum.version_mismatch || 0) > 0) {
+      lines.push(
+        `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${intSum.version_mismatch} version mismatch (run --update to verify against current CLI)`)}`
+      );
+    } else if (intSum.untracked > 0 || (intSum.foreign || 0) > 0) {
+      const detailParts = [];
+      if (intSum.untracked > 0) detailParts.push(`${intSum.untracked} untracked`);
+      if (intSum.foreign > 0) detailParts.push(`${intSum.foreign} unowned`);
+      lines.push(
+        `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${detailParts.join(", ")} (run --update to record SHA-256 hashes)`)}`
+      );
+    } else {
+      lines.push(
+        `${sym.ok}  Integrity       ${palette.green(`verified (${intSum.verified}/${totalTracked} installed skill(s))`)}`
+      );
+    }
+  }
 
   lines.push("");
   lines.push(palette.boldFg("Project skills"));
@@ -684,6 +856,52 @@ export function formatDoctorLines(info, palette) {
     lines.push(`${sym.done}  ${palette.muted("none installed globally")}`);
   }
 
+  if (Array.isArray(info.tamperedSkills) && info.tamperedSkills.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Integrity drift warnings"));
+    for (const item of info.tamperedSkills) {
+      const scopeTag = item.scope === "global" ? "global:" : "";
+      lines.push(
+        `${sym.warn}  ${palette.amber(`${scopeTag}${item.target}/${item.skill}`)} ${palette.muted(`(${summarizeDrift(item)})`)}`
+      );
+    }
+  }
+
+  if (Array.isArray(info.versionMismatchSkills) && info.versionMismatchSkills.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Version mismatch warnings (unverified against current CLI)"));
+    for (const item of info.versionMismatchSkills) {
+      const scopeTag = item.scope === "global" ? "global:" : "";
+      const inst = sanitizeDoctorText(item.installed_version || "unknown");
+      const exp = sanitizeDoctorText(item.expected_version || "unknown");
+      lines.push(
+        `${sym.warn}  ${palette.amber(`${scopeTag}${item.target}/${item.skill}`)} ${palette.muted(`(installed v${inst} != CLI v${exp})`)}`
+      );
+    }
+  }
+
+  if (Array.isArray(info.untrackedSkills) && info.untrackedSkills.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Untracked installs (missing SHA-256 marker)"));
+    for (const item of info.untrackedSkills) {
+      const scopeTag = item.scope === "global" ? "global:" : "";
+      lines.push(
+        `${sym.warn}  ${palette.amber(`${scopeTag}${item.target}/${item.skill}`)} ${palette.muted(`(${sanitizeDoctorText(item.reason || "untracked")})`)}`
+      );
+    }
+  }
+
+  if (Array.isArray(info.foreignSkills) && info.foreignSkills.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Unowned sevia-* directories"));
+    for (const item of info.foreignSkills) {
+      const scopeTag = item.scope === "global" ? "global:" : "";
+      lines.push(
+        `${sym.warn}  ${palette.amber(`${scopeTag}${item.target}/${item.skill}`)} ${palette.muted(`(${sanitizeDoctorText(item.reason || "foreign")})`)}`
+      );
+    }
+  }
+
   if (info.legacyProjectInstalled.length > 0 || info.legacyGlobalInstalled.length > 0) {
     lines.push("");
     lines.push(palette.boldFg("Legacy installs (migrate to sevia-*)"));
@@ -702,14 +920,41 @@ export function formatDoctorLines(info, palette) {
   return lines;
 }
 
-export function runDoctor(dir, pkg, themeMode = "dark") {
+export function runDoctor(dir, pkg, themeMode = "dark", { strict = false } = {}) {
   const palette = createPalette(themeMode);
-  const info = collectDoctorInfo(dir);
+  const info = collectDoctorInfo(dir, { pkgVersion: pkg?.version || null });
   renderInlineHeader(pkg.name, pkg.version, palette);
   renderNoteBox("Diagnostics", formatDoctorLines(info, palette), palette);
+  const hasTampered = info.tamperedSkills.length > 0;
+  const hasVersionMismatch = (info.versionMismatchSkills?.length || 0) > 0;
+  const hasUntracked = (info.untrackedSkills?.length || 0) > 0;
+  const hasForeign = (info.foreignSkills?.length || 0) > 0;
+  const hasStrictFailure = hasTampered || hasVersionMismatch || hasUntracked || hasForeign;
   const hasLegacy = info.legacyProjectInstalled.length > 0 || info.legacyGlobalInstalled.length > 0;
   const anyFound = info.projectInstalled.length > 0 || info.globalInstalled.length > 0 || hasLegacy;
-  if (hasLegacy) {
+  if (hasTampered) {
+    const first = info.tamperedSkills[0];
+    const scopeFlag = first.scope === "global" ? " --global" : "";
+    renderOutro(
+      `Integrity drift detected${strict ? " (--strict failing)" : ""}. Inspect modified files or run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update`)} to restore.`,
+      palette
+    );
+  } else if (strict && hasStrictFailure) {
+    const first =
+      info.versionMismatchSkills[0] || info.untrackedSkills[0] || info.foreignSkills[0];
+    const scopeFlag = first.scope === "global" ? " --global" : "";
+    renderOutro(
+      `Strict integrity check failed (unverified, version-mismatched, or unowned skill). Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update`)} to verify.`,
+      palette
+    );
+  } else if (hasVersionMismatch) {
+    const first = info.versionMismatchSkills[0];
+    const scopeFlag = first.scope === "global" ? " --global" : "";
+    renderOutro(
+      `Installed skill version differs from running CLI. Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update`)} to align and verify.`,
+      palette
+    );
+  } else if (hasLegacy) {
     const firstTarget = info.legacyProjectInstalled[0]?.key || info.legacyGlobalInstalled[0]?.key || "agents";
     const scopeFlag = info.legacyProjectInstalled.length === 0 ? " --global" : "";
     renderOutro(
@@ -721,4 +966,5 @@ export function runDoctor(dir, pkg, themeMode = "dark") {
   } else {
     renderOutro(palette.muted("Read-only check completed."), palette);
   }
+  return { hasTampered, hasStrictFailure, info };
 }

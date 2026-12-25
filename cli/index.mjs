@@ -17,6 +17,13 @@ import {
 import { createPalette, detectTheme } from "./theme.mjs";
 import { getSymbols, renderError, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
 import { classifyCargoToml, runDoctor } from "./doctor.mjs";
+import {
+  INTEGRITY_ALGORITHM,
+  LINE_ENDING_NORMALIZATION,
+  collectDirectoryHashes,
+  compareHashMaps,
+} from "./integrity.mjs";
+import { GITHUB_MAX_RESULTS_PER_RUN, buildSarifLog } from "./sarif.mjs";
 import { runTui } from "./tui.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +38,7 @@ const GUARD_SCRIPTS = {
 };
 const GUARD_ORDER = ["web", "mobile", "desktop", "cloud", "data"];
 const VALID_PLATFORMS = new Set(["auto", "web", "mobile", "desktop", "cloud", "data", "all"]);
+const VALID_FORMATS = new Set(["json", "sarif"]);
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, "package.json"), "utf8"));
 
 const GUARD_SUBCOMMANDS = new Set(["inventory", "validate", "self-test"]);
@@ -225,12 +233,13 @@ function printHelp(themeMode) {
       `${palette.accent("--uninstall")}          Remove selected skill(s) from target directory`,
       `${palette.accent("--force")}              Overwrite/remove skill folders not installed by sevia`,
       `${palette.accent("--yes, -y")}            Confirm non-interactive --uninstall --force --custom-dir`,
+      `${palette.accent("--strict")}             Exit non-zero on --doctor if installed skills have SHA-256 drift`,
       `${palette.accent("--doctor")}             Read-only stack & installed skills diagnostics`,
       `${palette.accent("--version, -v")}        Print version`,
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Audit Guard Subcommands"),
-      `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --fail-on-red-flags, --include-tests)`,
+      `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --format json|sarif, --output <file>, --fail-on-red-flags, --include-tests)`,
       `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --require-snippet, --allow-unverified-locations)`,
       `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, desktop, cloud, and data guards`,
       `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | cloud | data | all (default: auto)`,
@@ -264,6 +273,7 @@ function parseArgs(argv) {
     uninstall: false,
     force: false,
     yes: false,
+    strict: false,
     doctor: false,
     help: false,
     version: false,
@@ -286,6 +296,7 @@ function parseArgs(argv) {
     else if (arg === "--uninstall") opts.uninstall = true;
     else if (arg === "--force") opts.force = true;
     else if (arg === "--yes" || arg === "-y") opts.yes = true;
+    else if (arg === "--strict") opts.strict = true;
     else if (arg === "--skill" || arg === "--skills") opts.skill = takeValue(arg, ++i);
     else if (arg === "--target") opts.target = takeValue(arg, ++i);
     else if (arg === "--custom-dir") opts.customDir = takeValue(arg, ++i);
@@ -303,49 +314,59 @@ function parseArgs(argv) {
   return opts;
 }
 
-function copyDir(src, dest, cleanReplace = false, guardBase = path.dirname(dest)) {
+function copyDir(src, dest, cleanReplace = false, guardBase = path.dirname(dest), expectedHashes = null) {
   assertNoSymlinkEscape(guardBase, dest);
   const parent = path.dirname(dest);
   fs.mkdirSync(parent, { recursive: true });
   assertNoSymlinkEscape(guardBase, dest);
-  if (!cleanReplace || !fs.existsSync(dest)) {
-    fs.cpSync(src, dest, { recursive: true, force: true });
-    return;
-  }
+  const srcHashes = expectedHashes || collectDirectoryHashes(src);
+  const replaceExisting = cleanReplace && fs.existsSync(dest);
   const tmp = fs.mkdtempSync(path.join(parent, `.${path.basename(dest)}.tmp-`));
-  const backup = fs.mkdtempSync(path.join(parent, `.${path.basename(dest)}.bak-`));
-  fs.rmSync(backup, { recursive: true, force: true });
+  let backup = null;
   let hasBackup = false;
-  try {
-    fs.cpSync(src, tmp, { recursive: true, force: true });
-    try {
-      fs.renameSync(dest, backup);
-      hasBackup = true;
-    } catch (err) {
-      if (err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EXDEV")) {
-        fs.cpSync(dest, backup, { recursive: true, force: true });
-        hasBackup = true;
-        fs.rmSync(dest, { recursive: true, force: true });
-      } else {
-        throw err;
+
+  const restoreBackup = () => {
+    if (hasBackup && backup && fs.existsSync(backup)) {
+      try {
+        if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+        try {
+          fs.renameSync(backup, dest);
+        } catch {
+          fs.cpSync(backup, dest, { recursive: true, force: true });
+          fs.rmSync(backup, { recursive: true, force: true });
+        }
+        hasBackup = false;
+      } catch {
+        // Preserve backup on disk if restore fails
       }
     }
-    const restoreBackup = () => {
-      if (hasBackup && fs.existsSync(backup)) {
-        try {
-          if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
-          try {
-            fs.renameSync(backup, dest);
-          } catch {
-            fs.cpSync(backup, dest, { recursive: true, force: true });
-            fs.rmSync(backup, { recursive: true, force: true });
-          }
-          hasBackup = false;
-        } catch {
-          // Preserve backup on disk if restore fails
+  };
+
+  try {
+    fs.cpSync(src, tmp, { recursive: true, force: true });
+    const stagedHashes = collectDirectoryHashes(tmp);
+    const stagedDiff = compareHashMaps(srcHashes, stagedHashes);
+    if (!stagedDiff.ok) {
+      throw new Error(`Staged copy verification failed for ${sanitizeDisplayPath(dest)}: ${formatIntegrityDiff(stagedDiff)}`);
+    }
+
+    if (replaceExisting) {
+      backup = fs.mkdtempSync(path.join(parent, `.${path.basename(dest)}.bak-`));
+      fs.rmSync(backup, { recursive: true, force: true });
+      try {
+        fs.renameSync(dest, backup);
+        hasBackup = true;
+      } catch (err) {
+        if (err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EXDEV")) {
+          fs.cpSync(dest, backup, { recursive: true, force: true });
+          hasBackup = true;
+          fs.rmSync(dest, { recursive: true, force: true });
+        } else {
+          throw err;
         }
       }
-    };
+    }
+
     try {
       fs.renameSync(tmp, dest);
     } catch (err) {
@@ -353,21 +374,30 @@ function copyDir(src, dest, cleanReplace = false, guardBase = path.dirname(dest)
         try {
           fs.cpSync(tmp, dest, { recursive: true, force: true });
         } catch (cpErr) {
-          restoreBackup();
+          if (replaceExisting) restoreBackup();
+          else if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
           throw cpErr;
         }
       } else {
-        restoreBackup();
+        if (replaceExisting) restoreBackup();
         throw err;
       }
     }
-    if (!fs.existsSync(path.join(dest, "SKILL.md"))) {
-      restoreBackup();
-      throw new Error(`Installation verification failed for ${sanitizeDisplayPath(dest)}`);
+
+    const destHashes = collectDirectoryHashes(dest);
+    const destDiff = compareHashMaps(srcHashes, destHashes);
+    if (!fs.existsSync(path.join(dest, "SKILL.md")) || !destDiff.ok) {
+      if (replaceExisting) restoreBackup();
+      else if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+      throw new Error(
+        `Installed copy verification failed for ${sanitizeDisplayPath(dest)}: ${formatIntegrityDiff(destDiff)}`
+      );
     }
-    if (hasBackup && fs.existsSync(backup)) {
+
+    if (hasBackup && backup && fs.existsSync(backup)) {
       fs.rmSync(backup, { recursive: true, force: true });
     }
+    return destHashes;
   } finally {
     if (fs.existsSync(tmp)) {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -481,11 +511,28 @@ function cleanupPointerOnUninstall(dir, pointerFile, removedSkillKeys, relRoot, 
   return `${sym.warn}  Removed sevia pointer block from ${palette.fg(safePointer)}`;
 }
 
-function writeOwnershipMarker(skillDir, skillKey) {
+function writeOwnershipMarker(skillDir, skillKey, fileHashes = null) {
   const markerPath = path.join(skillDir, OWNERSHIP_MARKER);
   assertNoSymlinkEscape(skillDir, markerPath);
-  const marker = { managed_by: "sevia", skill: skillKey, version: PKG.version };
+  const files = fileHashes || collectDirectoryHashes(skillDir);
+  const marker = {
+    managed_by: "sevia",
+    skill: skillKey,
+    version: PKG.version,
+    integrity_algorithm: INTEGRITY_ALGORITHM,
+    line_ending_normalization: LINE_ENDING_NORMALIZATION,
+    files,
+  };
   fs.writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`, "utf8");
+}
+
+function formatIntegrityDiff(res) {
+  if (res.error) return res.error;
+  const parts = [];
+  if (res.modified?.length) parts.push(`modified: ${res.modified.slice(0, 3).join(", ")}`);
+  if (res.missing?.length) parts.push(`missing: ${res.missing.slice(0, 3).join(", ")}`);
+  if (res.unexpected?.length) parts.push(`unexpected: ${res.unexpected.slice(0, 3).join(", ")}`);
+  return parts.join("; ") || "integrity mismatch";
 }
 
 function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, force = false, yes = false, appendPointer, palette }) {
@@ -559,8 +606,9 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
         summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} was not installed by sevia; pass --force to overwrite)`)}`);
         continue;
       }
-      copyDir(src, dest, existed && update, destInfo.guardBase);
-      writeOwnershipMarker(dest, skillKey);
+      const srcHashes = collectDirectoryHashes(src);
+      const destHashes = copyDir(src, dest, existed && update, destInfo.guardBase, srcHashes);
+      writeOwnershipMarker(dest, skillKey, destHashes);
       const verb = existed ? "Updated" : "Installed";
       summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${safeDest}`)}`);
       if (legacyDir && fs.existsSync(legacyDir) && isSeviaOwned(legacyDir)) {
@@ -593,7 +641,7 @@ function printGuardHelp() {
   console.error(
     [
       "Usage:",
-      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|cloud|data|all] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
+      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|cloud|data|all] [--format json|sarif] [--output <file>] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
       "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop|cloud|data] --root <dir> [--require-snippet] [--allow-unverified-locations]",
       "  npx sevia self-test [--platform auto|web|mobile|desktop|cloud|data|all]",
     ].join("\n")
@@ -603,6 +651,8 @@ function printGuardHelp() {
 function parseGuardInvocation(rawArgs) {
   const subcommand = rawArgs[0];
   let platform = "auto";
+  let format = "json";
+  let outputPath = null;
   const rest = [];
   for (let i = 1; i < rawArgs.length; i++) {
     const arg = rawArgs[i];
@@ -615,6 +665,28 @@ function parseGuardInvocation(rawArgs) {
       platform = val.toLowerCase();
     } else if (arg.startsWith("--platform=")) {
       platform = arg.slice("--platform=".length).toLowerCase();
+    } else if (arg === "--format") {
+      const val = rawArgs[++i];
+      if (!val || val.startsWith("-")) {
+        console.error("Missing value for --format (expected json|sarif).");
+        process.exit(1);
+      }
+      format = val.toLowerCase();
+    } else if (arg.startsWith("--format=")) {
+      format = arg.slice("--format=".length).toLowerCase();
+    } else if (arg === "--output" || arg === "-o") {
+      const val = rawArgs[++i];
+      if (!val || val.startsWith("-")) {
+        console.error(`Missing value for ${arg} (expected file path).`);
+        process.exit(1);
+      }
+      outputPath = val;
+    } else if (arg.startsWith("--output=")) {
+      outputPath = arg.slice("--output=".length);
+      if (!outputPath) {
+        console.error("Missing value for --output (expected file path).");
+        process.exit(1);
+      }
     } else {
       rest.push(arg);
     }
@@ -623,7 +695,83 @@ function parseGuardInvocation(rawArgs) {
     console.error(`Invalid --platform "${platform}". Allowed: auto, web, mobile, desktop, cloud, data, all.`);
     process.exit(1);
   }
-  return { subcommand, platform, rest };
+  if (!VALID_FORMATS.has(format)) {
+    console.error(`Invalid --format "${format}". Allowed: json, sarif.`);
+    process.exit(1);
+  }
+  if (subcommand !== "inventory" && (format !== "json" || outputPath !== null)) {
+    console.error('--format and --output are supported only for the "inventory" subcommand.');
+    process.exit(1);
+  }
+  return { subcommand, platform, format, outputPath, rest };
+}
+
+function writeSafeOutputFile(outputPath, content) {
+  const resolved = path.resolve(expandHome(outputPath));
+  const cwd = path.resolve(process.cwd());
+  const tmpRoot = path.resolve(os.tmpdir());
+  const homeRoot = path.resolve(os.homedir());
+  let walkBase = path.parse(resolved).root;
+  if (isPathWithin(cwd, resolved)) walkBase = cwd;
+  else if (isPathWithin(tmpRoot, resolved)) walkBase = tmpRoot;
+  else if (isPathWithin(homeRoot, resolved)) walkBase = homeRoot;
+
+  // Reject any symlinked ancestor directory between walkBase and target (skipping macOS /var, /tmp, /etc system links)
+  const relFromBase = path.relative(walkBase, resolved);
+  const segs = relFromBase ? relFromBase.split(path.sep).filter(Boolean) : [];
+  let cur = walkBase;
+  for (const seg of segs) {
+    cur = path.join(cur, seg);
+    if (process.platform === "darwin" && /^\/(?:var|tmp|etc)$/.test(cur)) continue;
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === "ENOENT") break;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symbolic link: ${sanitizeDisplayPath(cur)}`);
+    }
+  }
+
+  // Also check the deepest existing ancestor of the parent directory directly
+  let probe = path.dirname(resolved);
+  while (probe) {
+    if (process.platform === "darwin" && /^\/(?:var|tmp|etc)$/.test(probe)) break;
+    try {
+      const pst = fs.lstatSync(probe);
+      if (pst.isSymbolicLink()) {
+        throw new Error(`Refusing to write through symbolic link: ${sanitizeDisplayPath(probe)}`);
+      }
+      break;
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  // Inspect the target path itself with lstatSync (catches dangling symlinks where existsSync returns false)
+  try {
+    const st = fs.lstatSync(resolved);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to write to symbolic link: ${sanitizeDisplayPath(resolved)}`);
+    }
+    if (st.isDirectory()) {
+      throw new Error(`Output path is a directory, expected a file: ${sanitizeDisplayPath(resolved)}`);
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, content, "utf8");
+  return resolved;
 }
 
 function detectTargetPlatforms(targetDir) {
@@ -1018,7 +1166,7 @@ function deduplicateCrossSkillRedFlags(results, activePlatforms) {
 }
 
 function runGuardSubcommand(rawArgs) {
-  const { subcommand, platform, rest } = parseGuardInvocation(rawArgs);
+  const { subcommand, platform, format, outputPath, rest } = parseGuardInvocation(rawArgs);
   if (rest.includes("--help") || rest.includes("-h")) {
     printGuardHelp();
     process.exit(0);
@@ -1068,7 +1216,7 @@ function runGuardSubcommand(rawArgs) {
   const activePlatforms =
     platform === "all" ? GUARD_ORDER : platform === "auto" ? detectTargetPlatforms(targetDir) : [platform];
 
-  if (activePlatforms.length === 1) {
+  if (activePlatforms.length === 1 && format === "json" && !outputPath) {
     const res = spawnSync(process.execPath, [GUARD_SCRIPTS[activePlatforms[0]], "inventory", ...rest], {
       stdio: "inherit",
     });
@@ -1076,7 +1224,82 @@ function runGuardSubcommand(rawArgs) {
   }
 
   const failOnRedFlags = rest.includes("--fail-on-red-flags");
-  const childArgs = rest.filter((a) => a !== "--fail-on-red-flags");
+  const childArgs = [];
+  let explicitSarifMaxRedFlags = null;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--fail-on-red-flags") continue;
+    if (format === "sarif" && (arg === "--max-red-flags" || arg.startsWith("--max-red-flags="))) {
+      const rawVal = arg === "--max-red-flags" ? rest[++i] : arg.slice("--max-red-flags=".length);
+      if (rawVal === undefined || !/^\d+$/.test(rawVal)) {
+        console.error('Invalid value for --max-red-flags (expected non-negative integer).');
+        process.exit(1);
+      }
+      explicitSarifMaxRedFlags = Number.parseInt(rawVal, 10);
+      continue;
+    }
+    childArgs.push(arg);
+  }
+  if (format === "sarif") {
+    // Always fetch uncapped leads from guards so severity sorting & cross-skill dedup run before capping SARIF results
+    childArgs.push("--max-red-flags", "0");
+  }
+  const sarifMaxResults =
+    explicitSarifMaxRedFlags !== null && explicitSarifMaxRedFlags > 0
+      ? Math.min(explicitSarifMaxRedFlags, GITHUB_MAX_RESULTS_PER_RUN)
+      : GITHUB_MAX_RESULTS_PER_RUN;
+
+  const emitInventoryPayload = (payload, activeRedFlagCount, fallbackPlatform) => {
+    const serialized =
+      format === "sarif"
+        ? JSON.stringify(
+            buildSarifLog(payload, {
+              toolVersion: PKG.version,
+              targetDir,
+              fallbackPlatform,
+              maxResults: sarifMaxResults,
+            }),
+            null,
+            2
+          )
+        : JSON.stringify(payload, null, 2);
+    if (outputPath) {
+      try {
+        const writtenPath = writeSafeOutputFile(outputPath, `${serialized}\n`);
+        console.error(
+          `Wrote ${format.toUpperCase()} report to ${sanitizeDisplayPath(writtenPath)} (${activeRedFlagCount} active red flag(s)).`
+        );
+      } catch (err) {
+        console.error(err.message || String(err));
+        process.exit(1);
+      }
+    } else {
+      console.log(serialized);
+    }
+    if (failOnRedFlags && activeRedFlagCount > 0) process.exit(2);
+    process.exit(0);
+  };
+
+  if (activePlatforms.length === 1) {
+    const p = activePlatforms[0];
+    const res = spawnSync(process.execPath, [GUARD_SCRIPTS[p], "inventory", ...childArgs], {
+      encoding: "utf8",
+      maxBuffer: GUARD_MAX_BUFFER,
+    });
+    if (res.error) {
+      console.error(`Failed to run ${p} guard inventory: ${res.error.message}`);
+      process.exit(1);
+    }
+    if (res.status !== 0) {
+      if (res.stderr) process.stderr.write(res.stderr);
+      if (res.stdout) process.stdout.write(res.stdout);
+      process.exit(res.status ?? 1);
+    }
+    const parsed = JSON.parse(res.stdout);
+    emitInventoryPayload(parsed, Number(parsed.total_red_flags || 0), p);
+    return;
+  }
+
   const results = {};
   const filesScannedByPlatform = {};
   let totalFilesWalked = 0;
@@ -1112,37 +1335,30 @@ function runGuardSubcommand(rawArgs) {
   const { supersededTotal, activeByPlatform } = deduplicateCrossSkillRedFlags(results, activePlatforms);
   const totalRedFlags = Math.max(0, rawTotalRedFlags - supersededTotal);
 
-  console.log(
-    JSON.stringify(
-      {
-        target: path.resolve(targetDir || "."),
-        platforms: activePlatforms,
-        total_files_walked: totalFilesWalked,
-        total_files_scanned: totalFilesScanned,
-        files_scanned_by_platform: filesScannedByPlatform,
-        total_entry_points: totalEntries,
-        total_red_flags: totalRedFlags,
-        raw_total_red_flags: rawTotalRedFlags,
-        superseded_red_flags: supersededTotal,
-        red_flags_by_platform: activeByPlatform,
-        deduplication: {
-          enabled: true,
-          precedence: [
-            "CLD-* > SEC-31/32 (Docker/K8s/CI)",
-            "DAT-* > SEC-01/08/12/18/36 (SQL/DB configs)",
-            "DSK-* > SEC-01/08/10/12 (Desktop native/MCP)",
-            "MOB-* > SEC-02/08 (Mobile configs)",
-          ],
-          superseded_count: supersededTotal,
-        },
-        results,
-      },
-      null,
-      2
-    )
-  );
-  if (failOnRedFlags && totalRedFlags > 0) process.exit(2);
-  process.exit(0);
+  const aggregated = {
+    target: path.resolve(targetDir || "."),
+    platforms: activePlatforms,
+    total_files_walked: totalFilesWalked,
+    total_files_scanned: totalFilesScanned,
+    files_scanned_by_platform: filesScannedByPlatform,
+    total_entry_points: totalEntries,
+    total_red_flags: totalRedFlags,
+    raw_total_red_flags: rawTotalRedFlags,
+    superseded_red_flags: supersededTotal,
+    red_flags_by_platform: activeByPlatform,
+    deduplication: {
+      enabled: true,
+      precedence: [
+        "CLD-* > SEC-31/32 (Docker/K8s/CI)",
+        "DAT-* > SEC-01/08/12/18/36 (SQL/DB configs)",
+        "DSK-* > SEC-01/08/10/12 (Desktop native/MCP)",
+        "MOB-* > SEC-02/08 (Mobile configs)",
+      ],
+      superseded_count: supersededTotal,
+    },
+    results,
+  };
+  emitInventoryPayload(aggregated, totalRedFlags, activePlatforms[0]);
 }
 
 async function main() {
@@ -1168,7 +1384,10 @@ async function main() {
     return;
   }
   if (opts.doctor) {
-    runDoctor(opts.dir, PKG, themeMode);
+    const doctorRes = runDoctor(opts.dir, PKG, themeMode, { strict: opts.strict });
+    if (opts.strict && doctorRes?.hasStrictFailure) {
+      process.exit(1);
+    }
     return;
   }
 
