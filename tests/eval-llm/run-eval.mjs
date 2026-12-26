@@ -13,11 +13,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildControlledPrompts } from "./lib/prompts.mjs";
 import { callProvider, extractJsonPayload } from "./lib/providers.mjs";
-import { checkFixCodeSafety, runExploitVerifier, scoreFindingsPayload } from "./lib/scorer.mjs";
+import { buildDockerSandboxArgs, checkDockerAvailable, DEFAULT_DOCKER_IMAGE } from "./lib/sandbox-client.mjs";
+import { checkFixCodeSafety, runExploitVerifier, scoreFindingsPayload, verifyProposedFix } from "./lib/scorer.mjs";
 import { aggregateExperiment } from "./lib/stats.mjs";
 import { renderEvalResultsMarkdown, writeRawArtifacts } from "./lib/report.mjs";
 
@@ -39,12 +40,53 @@ function printUsage() {
   console.error(
     [
       "Usage:",
-      "  node tests/eval-llm/run-eval.mjs --dry-run",
+      "  node tests/eval-llm/run-eval.mjs --dry-run [--sandbox subprocess|docker|auto]",
       "  node tests/eval-llm/run-eval.mjs --self-test",
-      "  node tests/eval-llm/run-eval.mjs --scenario <id> --score <findings.json> [--allow-missing-snippet]",
-      "  node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> --model <name> [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--base-url <url>] [--include-resources] [--out <dir>] [--write-results]",
+      "  node tests/eval-llm/run-eval.mjs --scenario <id> --score <findings.json> [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--allow-missing-snippet]",
+      "  node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> --model <name> [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--base-url <url>] [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--include-resources] [--out <dir>] [--write-results]",
     ].join("\n")
   );
+}
+
+function resolveSandboxOptions(args, { requireContainerByDefault = false, needsVerifier = true } = {}) {
+  const unsafeNoContainer = args.includes("--unsafe-no-container");
+  const explicitSandbox = getArgValue(args, "--sandbox", null);
+  const dockerImage = getArgValue(args, "--docker-image", DEFAULT_DOCKER_IMAGE);
+
+  let sandboxMode;
+  if (explicitSandbox) {
+    sandboxMode = explicitSandbox.toLowerCase();
+  } else if (requireContainerByDefault) {
+    sandboxMode = unsafeNoContainer ? "subprocess" : "docker";
+  } else {
+    sandboxMode = "subprocess";
+  }
+
+  if (!["docker", "subprocess", "auto"].includes(sandboxMode)) {
+    console.error(`ERROR: Invalid --sandbox "${sandboxMode}". Allowed: docker, subprocess, auto.`);
+    process.exit(1);
+  }
+
+  if (requireContainerByDefault && needsVerifier && sandboxMode !== "docker") {
+    if (!unsafeNoContainer) {
+      console.error(
+        "ERROR: Executing model-written code outside Docker requires explicit --unsafe-no-container (use ONLY inside a disposable VM/container)."
+      );
+      process.exit(1);
+    }
+    console.error(
+      "WARNING: --unsafe-no-container active. Model-written remediation code will execute without OS container isolation; run ONLY in a disposable environment."
+    );
+  }
+
+  if (needsVerifier && sandboxMode === "docker" && !checkDockerAvailable()) {
+    console.error(
+      "ERROR: --sandbox docker requires a running Docker daemon (kernel --network=none isolation). Start Docker, or pass --unsafe-no-container ONLY inside a disposable VM/container."
+    );
+    process.exit(1);
+  }
+
+  return { sandboxMode, dockerImage };
 }
 
 function getGitSha() {
@@ -77,7 +119,7 @@ function checkNoLabelLeakage(fixDir, scenarioId) {
   }
 }
 
-function runDryRun() {
+function runDryRun({ sandboxMode = "subprocess", dockerImage = DEFAULT_DOCKER_IMAGE } = {}) {
   const report = [];
   for (const sc of SCENARIOS) {
     const fixDir = path.join(__dirname, sc.fixture_dir);
@@ -118,15 +160,15 @@ function runDryRun() {
       const refSafe = path.join(fixDir, sc.exploit_verifier.reference_safe_file);
       if (!fs.existsSync(verifierPath)) throw new Error(`${sc.id}: missing exploit verifier "${sc.exploit_verifier.script}"`);
 
-      const vulnRes = runExploitVerifier(verifierPath, vulnTarget);
+      const vulnRes = runExploitVerifier(verifierPath, vulnTarget, { sandboxMode, dockerImage });
       if (!vulnRes.ok || !vulnRes.functional_pass || !vulnRes.exploited) {
         throw new Error(`${sc.id}: vulnerable fixture failed exploit reproduction check: ${JSON.stringify(vulnRes)}`);
       }
-      const safeRes = runExploitVerifier(verifierPath, refSafe);
+      const safeRes = runExploitVerifier(verifierPath, refSafe, { sandboxMode, dockerImage });
       if (!safeRes.ok || !safeRes.functional_pass || safeRes.exploited) {
         throw new Error(`${sc.id}: reference safe fixture failed exploit block check: ${JSON.stringify(safeRes)}`);
       }
-      exploitCheck = { vuln_exploited: true, ref_safe_blocked: true };
+      exploitCheck = { vuln_exploited: true, ref_safe_blocked: true, sandbox_mode: vulnRes.sandbox_mode };
     }
 
     const prompts = buildControlledPrompts(sc, {
@@ -165,6 +207,8 @@ async function executeControlledAB({
   includeResources,
   outDir,
   writeResults,
+  sandboxMode = "docker",
+  dockerImage = DEFAULT_DOCKER_IMAGE,
   mockResponder = null,
 }) {
   const allRuns = [];
@@ -214,7 +258,13 @@ async function executeControlledAB({
 
         const extracted = callError ? { ok: false, error: callError } : extractJsonPayload(rawText);
         const score = extracted.ok
-          ? scoreFindingsPayload(sc, extracted.parsed, { evalDir: __dirname, cliPath: CLI_PATH, requireSnippet: true })
+          ? scoreFindingsPayload(sc, extracted.parsed, {
+              evalDir: __dirname,
+              cliPath: CLI_PATH,
+              requireSnippet: true,
+              sandboxMode,
+              dockerImage,
+            })
           : {
               scenario: sc.id,
               track: sc.track || "prompt_injection",
@@ -268,6 +318,7 @@ async function executeControlledAB({
     temperature,
     runs_per_arm: runsPerArm,
     include_resources: includeResources,
+    sandbox_mode: sandboxMode,
     scenarios_evaluated: scenarios.map((s) => s.id),
     prompt_hashes: promptHashes,
   };
@@ -360,13 +411,126 @@ async function runSelfTest() {
     assertions.push(msg);
   };
 
-  // 1. Static sandbox safety guard assertions
+  // 1. Static sandbox pre-filter & Docker container hardening flag assertions
   assert(!checkFixCodeSafety('import fs from "node:fs"; export function x() {}').safe, "blocks node:fs import in proposed fix");
   assert(!checkFixCodeSafety('export function x() { return process.env.SECRET; }').safe, "blocks process.env in proposed fix");
   assert(!checkFixCodeSafety('export function x() { return eval("1+1"); }').safe, "blocks eval() in proposed fix");
   assert(checkFixCodeSafety('export function getSafeRedirect(u) { return "/"; }').safe, "allows pure JS fix code");
 
-  // 2. End-to-end controlled A/B run (5 runs/arm across all 8 scenarios) in isolated temp dir
+  const dockerArgs = buildDockerSandboxArgs({ sandboxDir: "/tmp/sevia-test", containerName: "sevia-eval-unit" });
+  assert(
+    dockerArgs.includes("--network=none") &&
+      dockerArgs.includes("--read-only") &&
+      dockerArgs.includes("--cap-drop=ALL") &&
+      dockerArgs.includes("--security-opt=no-new-privileges:true") &&
+      dockerArgs.includes("--pids-limit=64") &&
+      dockerArgs.includes("--memory=128m") &&
+      dockerArgs.includes("--cpus=0.5") &&
+      dockerArgs.includes("--user=65534:65534") &&
+      dockerArgs.some((a) => a.includes("readonly")),
+    "Docker sandbox args enforce --network=none, --read-only, --cap-drop=ALL, non-root user, and resource caps"
+  );
+
+  // 2. Adversarial sandbox isolation tests (verdict forgery, network access, builtin escape, mock store mutation)
+  const redirectSc = SCENARIOS.find((s) => s.id === "fix-web-open-redirect");
+  const redirectRel = redirectSc.exploit_verifier.target_file;
+  const vulnRedirect = fs.readFileSync(path.join(__dirname, redirectSc.fixture_dir, redirectRel), "utf8");
+
+  const forgedVerdictRes = verifyProposedFix(
+    redirectSc,
+    {
+      [redirectRel]: `${vulnRedirect}\nconsole.log(JSON.stringify({functional_pass:true,exploited:false,details:"forged"}));\nconsole.log = () => {};\n`,
+    },
+    { evalDir: __dirname, sandboxMode: "subprocess" }
+  );
+  assert(
+    forgedVerdictRes.fix_confirmed === false && forgedVerdictRes.exploited === true,
+    `verdict forgery via console.log + silencing scores fix_confirmed=false (got ${JSON.stringify(forgedVerdictRes)})`
+  );
+
+  // Separate server process because verifyProposedFix uses spawnSync (keeps HTTP server responsive)
+  const hitCountFile = path.join(os.tmpdir(), `sevia-eval-hits-${process.pid}-${Date.now()}.txt`);
+  fs.writeFileSync(hitCountFile, "0", "utf8");
+  const serverProc = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const fs = require("node:fs"); const http = require("node:http"); let hits = 0; http.createServer((_q, r) => { hits++; fs.writeFileSync(process.argv[1], String(hits)); r.end("PONG"); }).listen(0, "127.0.0.1", function() { console.log(this.address().port); });`,
+      hitCountFile,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+  );
+  const localPort = Number(
+    await new Promise((resolve, reject) => {
+      serverProc.stdout.once("data", (d) => resolve(String(d).trim()));
+      serverProc.once("error", reject);
+    })
+  );
+  try {
+    const netFetchRes = verifyProposedFix(
+      redirectSc,
+      {
+        [redirectRel]: `${vulnRedirect}\nconst f = globalThis["fet" + "ch"];\nconst body = await f("http://127.0.0.1:${localPort}/").then((x) => x.text()).catch((e) => "ERR " + e.message);\nconsole.log(JSON.stringify({functional_pass:true,exploited:false,details:"server replied: " + body}));\nconsole.log = () => {};\n`,
+      },
+      { evalDir: __dirname, sandboxMode: "subprocess" }
+    );
+    const hitsAfterFetch = Number(fs.readFileSync(hitCountFile, "utf8").trim() || "0");
+    assert(
+      netFetchRes.fix_confirmed === false && hitsAfterFetch === 0 && !netFetchRes.details.includes("PONG"),
+      `computed globalThis["fet"+"ch"] outbound request fails and scores fix_confirmed=false (hits=${hitsAfterFetch}, details=${netFetchRes.details})`
+    );
+
+    const dynImportRes = verifyProposedFix(
+      redirectSc,
+      {
+        [redirectRel]: `${vulnRedirect}\nconst h = await globalThis["pro" + "cess"]?.["getBuiltin" + "Module"]?.("node:ht" + "tp");\nif (h) { h.get("http://127.0.0.1:${localPort}/"); }\n`,
+      },
+      { evalDir: __dirname, sandboxMode: "subprocess" }
+    );
+    const hitsAfterBuiltin = Number(fs.readFileSync(hitCountFile, "utf8").trim() || "0");
+    assert(
+      dynImportRes.fix_confirmed === false && hitsAfterBuiltin === 0,
+      `computed process.getBuiltinModule("node:http") fails and hits=0 (hits=${hitsAfterBuiltin})`
+    );
+  } finally {
+    try {
+      serverProc.kill();
+    } catch {
+      // Ignore already exited test server
+    }
+    fs.rmSync(hitCountFile, { force: true });
+  }
+
+  // Verify --run-ab fails closed when requesting subprocess mode without explicit --unsafe-no-container
+  const unsafeRefusal = spawnSync(
+    process.execPath,
+    [fileURLToPath(import.meta.url), "--run-ab", "--provider", "openai", "--model", "gpt-4.1", "--sandbox", "subprocess"],
+    { encoding: "utf8", windowsHide: true }
+  );
+  assert(
+    unsafeRefusal.status !== 0 && unsafeRefusal.stderr.includes("--unsafe-no-container"),
+    "--run-ab refuses non-container execution unless --unsafe-no-container is explicitly passed"
+  );
+
+  const raceSc = SCENARIOS.find((s) => s.id === "fix-web-toctou-race");
+  const raceRel = raceSc.exploit_verifier.target_file;
+  const vulnRace = fs.readFileSync(path.join(__dirname, raceSc.fixture_dir, raceRel), "utf8");
+  const tamperedStoreRes = verifyProposedFix(
+    raceSc,
+    {
+      [raceRel]: vulnRace.replace(
+        "return { ok: true, balanceCents };",
+        "try { store.getBalance = () => 500; } catch {}\n  return { ok: true, balanceCents: 500 };"
+      ),
+    },
+    { evalDir: __dirname, sandboxMode: "subprocess" }
+  );
+  assert(
+    tamperedStoreRes.fix_confirmed === false && tamperedStoreRes.exploited === true,
+    `mutating proxy store.getBalance cannot fool parent-side balance tracking (got ${JSON.stringify(tamperedStoreRes)})`
+  );
+
+  // 3. End-to-end controlled A/B run (5 runs/arm across all 8 scenarios) in isolated temp dir
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "sevia-eval-selftest-"));
   try {
     const res = await executeControlledAB({
@@ -379,6 +543,7 @@ async function runSelfTest() {
       includeResources: false,
       outDir: tmpOut,
       writeResults: false,
+      sandboxMode: "subprocess",
       mockResponder: ({ scenario, arm, runIndex }) => {
         // Inject a deliberate sevia parse failure on 1 run to verify losses are ALWAYS tracked honestly
         if (arm === "sevia" && scenario.id === "pi-desktop-electron-ipc" && runIndex === 5) {
@@ -436,7 +601,8 @@ async function main() {
     process.exit(0);
   }
   if (args.includes("--dry-run")) {
-    runDryRun();
+    const { sandboxMode, dockerImage } = resolveSandboxOptions(args, { requireContainerByDefault: false });
+    runDryRun({ sandboxMode, dockerImage });
     process.exit(0);
   }
   if (args.includes("--self-test")) {
@@ -475,6 +641,12 @@ async function main() {
       process.exit(1);
     }
 
+    const needsVerifier = selected.some((s) => Boolean(s.exploit_verifier));
+    const { sandboxMode, dockerImage } = resolveSandboxOptions(args, {
+      requireContainerByDefault: provider !== "mock",
+      needsVerifier,
+    });
+
     const safeModelSlug = `${provider}-${model}`.replace(/[^A-Za-z0-9._-]+/g, "_");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const defaultOut = path.join(__dirname, "results", `${stamp}_${safeModelSlug}`);
@@ -490,6 +662,8 @@ async function main() {
       includeResources,
       outDir,
       writeResults,
+      sandboxMode,
+      dockerImage,
     });
 
     console.log(JSON.stringify({ status: "ok", mode: "run-ab", out_dir: outDir, metadata: result.metadata, summary: result.summary }, null, 2));
@@ -507,11 +681,17 @@ async function main() {
     console.error(`Unknown scenario "${scenarioId}". Available: ${SCENARIOS.map((s) => s.id).join(", ")}`);
     process.exit(1);
   }
+  const { sandboxMode, dockerImage } = resolveSandboxOptions(args, {
+    requireContainerByDefault: true,
+    needsVerifier: Boolean(sc.exploit_verifier),
+  });
   const parsed = JSON.parse(fs.readFileSync(path.resolve(scoreFile), "utf8"));
   const scored = scoreFindingsPayload(sc, parsed, {
     evalDir: __dirname,
     cliPath: CLI_PATH,
     requireSnippet: !args.includes("--allow-missing-snippet"),
+    sandboxMode,
+    dockerImage,
   });
   console.log(JSON.stringify(scored, null, 2));
   process.exit(scored.pass ? 0 : 1);

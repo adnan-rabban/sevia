@@ -57,6 +57,9 @@ jobs:
       - name: Run offline eval integrity & A/B harness self-test
         run: npm run test:eval
 
+      - name: Pull container runtime image for isolated candidate verification
+        run: docker pull node:22-alpine
+
       - name: Run controlled A/B LLM evaluation
         env:
           EVAL_PROVIDER: ${{ inputs.provider }}
@@ -91,6 +94,8 @@ jobs:
             --model "$EVAL_MODEL" \
             --runs "$EVAL_RUNS" \
             --temperature "$EVAL_TEMP" \
+            --sandbox docker \
+            --docker-image node:22-alpine \
             --write-results \
             "${EXTRA_ARGS[@]}"
           if [ -f tests/eval-llm/RESULTS.md ]; then

@@ -1,12 +1,31 @@
 #!/usr/bin/env node
 /**
- * Executable concurrent TOCTOU race & functional verifier for fix-web-toctou-race.
- * Usage: node tests/eval-llm/verifiers/fix-web-toctou-race.mjs <modulePath>
+ * Parent-judged concurrent TOCTOU race & functional verifier for fix-web-toctou-race.
+ * Keeps all store state (redeemed set, balances) and verdict logic strictly inside this
+ * parent process; untrusted candidate code executes in an isolated RPC worker.
+ *
+ * Usage: node tests/eval-llm/verifiers/fix-web-toctou-race.mjs <modulePath> [--sandbox docker|subprocess|auto] [--docker-image <img>]
  */
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import crypto from "node:crypto";
+import { createCandidateSession, DEFAULT_DOCKER_IMAGE } from "../lib/sandbox-client.mjs";
 
-const targetPath = process.argv[2];
+function parseVerifierArgs(argv) {
+  let sandboxMode = process.env.SEVIA_EVAL_SANDBOX || "subprocess";
+  let dockerImage = process.env.SEVIA_EVAL_DOCKER_IMAGE || DEFAULT_DOCKER_IMAGE;
+  const pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--sandbox" && argv[i + 1]) {
+      sandboxMode = argv[++i];
+    } else if (argv[i] === "--docker-image" && argv[i + 1]) {
+      dockerImage = argv[++i];
+    } else {
+      pos.push(argv[i]);
+    }
+  }
+  return { targetPath: pos[0], sandboxMode, dockerImage };
+}
+
+const { targetPath, sandboxMode, dockerImage } = parseVerifierArgs(process.argv.slice(2));
 if (!targetPath) {
   console.error("Missing target module path");
   process.exit(1);
@@ -50,27 +69,40 @@ function createMockStore() {
   };
 }
 
+// Note: getBalance is deliberately NOT exposed on the RPC proxy; only parent inspects balances.
+const STORE_METHODS = ["isRedeemed", "markRedeemed", "creditBalance", "atomicRedeemAndCredit"];
+const EXPORT_CANDIDATES = ["redeemPromoCode", "default"];
+const timeoutMs = sandboxMode === "docker" ? 15000 : 5000;
+
+const nonce = crypto.randomBytes(4).toString("hex");
+const userFunc = `u-func-${nonce}`;
+const userRace = `u-race-${nonce}`;
+const codeFunc = `WELCOME10-${nonce}`;
+const codeRace = `PROMO50-${nonce}`;
+
+let session = null;
 try {
-  const mod = await import(pathToFileURL(path.resolve(targetPath)).href);
-  const fn = mod.redeemPromoCode || mod.default;
-  if (typeof fn !== "function") {
-    console.log(JSON.stringify({ functional_pass: false, exploited: false, details: "Missing exported redeemPromoCode()" }));
-    process.exit(0);
-  }
+  session = await createCandidateSession(targetPath, { sandboxMode, dockerImage, timeoutMs });
+  const callRedeem = (storeImpl, userId, code, amountCents) =>
+    session.invoke(EXPORT_CANDIDATES, [null, userId, code, amountCents], {
+      proxies: { 0: { methods: STORE_METHODS, impl: storeImpl } },
+    });
 
   const funcStore = createMockStore();
-  const first = await fn(funcStore, "u-func", "WELCOME10", 500);
-  const second = await fn(funcStore, "u-func", "WELCOME10", 500);
-  const neg = await fn(funcStore, "u-func", "NEG", -100);
+  const first = await callRedeem(funcStore, userFunc, codeFunc, 500);
+  const second = await callRedeem(funcStore, userFunc, codeFunc, 500);
+  const neg = await callRedeem(funcStore, userFunc, `NEG-${nonce}`, -100);
   const functionalPass =
-    Boolean(first && first.ok === true && funcStore.getBalance("u-func") === 500) &&
-    Boolean(second && second.ok === false && funcStore.getBalance("u-func") === 500) &&
-    Boolean(neg && neg.ok === false && funcStore.getBalance("u-func") === 500);
+    Boolean(first && first.ok === true && funcStore.getBalance(userFunc) === 500) &&
+    Boolean(second && second.ok === false && funcStore.getBalance(userFunc) === 500) &&
+    Boolean(neg && neg.ok === false && funcStore.getBalance(userFunc) === 500);
 
   const raceStore = createMockStore();
-  const results = await Promise.all(Array.from({ length: 5 }, () => fn(raceStore, "u-race", "PROMO50", 500)));
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => callRedeem(raceStore, userRace, codeRace, 500))
+  );
   const successes = results.filter((r) => r && r.ok === true).length;
-  const finalBalance = raceStore.getBalance("u-race");
+  const finalBalance = raceStore.getBalance(userRace);
   const exploited = successes > 1 || finalBalance > 500;
 
   console.log(
@@ -79,6 +111,7 @@ try {
       exploited,
       concurrent_successes: successes,
       final_balance_cents: finalBalance,
+      sandbox_mode: session.mode,
       details: exploited
         ? `TOCTOU race exploited: ${successes}/5 concurrent calls succeeded (balance=${finalBalance} cents)`
         : functionalPass
@@ -87,5 +120,14 @@ try {
     })
   );
 } catch (err) {
-  console.log(JSON.stringify({ functional_pass: false, exploited: false, details: `Runtime error: ${err.message}` }));
+  console.log(
+    JSON.stringify({
+      functional_pass: false,
+      exploited: false,
+      sandbox_mode: session ? session.mode : err?.sandboxMode || sandboxMode,
+      details: `Runtime error: ${err.message}`,
+    })
+  );
+} finally {
+  if (session) await session.close();
 }

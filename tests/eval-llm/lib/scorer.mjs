@@ -6,13 +6,37 @@ import { spawnSync } from "node:child_process";
 export const SEV_RANK = { INFO: 0, LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
 const UNSAFE_FIX_CODE_RE =
-  /\b(?:child_process|node:fs|node:net|node:http|node:https|node:dgram|node:dns|node:worker_threads|node:vm|require\s*\(|process\.|Deno\.|Bun\.|globalThis\.process|eval\s*\(|new\s+Function\s*\(|import\s*\(|fetch\s*\()/;
+  /\b(?:child_process|node:fs|node:net|node:http|node:https|node:dgram|node:dns|node:worker_threads|node:vm|getBuiltinModule|WebSocket|require\s*\(|process\.|Deno\.|Bun\.|globalThis\.process|eval\s*\(|new\s+Function\s*\(|import\s*\(|fetch\s*\()/;
 
 const normalizePosix = (p) => String(p || "").replace(/\\/g, "/");
 
-function getNodePermissionFlag() {
-  const [maj, min] = process.versions.node.split(".").map(Number);
-  return maj > 22 || (maj === 22 && min >= 13) ? "--permission" : "--experimental-permission";
+const SAFE_VERIFIER_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "SYSTEMROOT",
+  "COMSPEC",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "DOCKER_CERT_PATH",
+  "DOCKER_TLS_VERIFY",
+  "SEVIA_EVAL_SANDBOX",
+  "SEVIA_EVAL_DOCKER_IMAGE",
+];
+
+function buildVerifierEnv() {
+  const env = {};
+  for (const key of SAFE_VERIFIER_ENV_KEYS) {
+    if (process.env[key] !== undefined) {
+      env[key] = process.env[key];
+    }
+  }
+  if (!env.PATH) env.PATH = "";
+  return env;
 }
 
 function safeRealpath(targetPath) {
@@ -24,6 +48,11 @@ function safeRealpath(targetPath) {
   }
 }
 
+/**
+ * Defense-in-depth static pre-filter only (NOT a security boundary).
+ * Actual isolation is enforced by running untrusted candidate code in a separate
+ * RPC worker process / OS-level Docker `--network=none` container with parent-side judging.
+ */
 export function checkFixCodeSafety(code) {
   if (typeof code !== "string" || !code.trim()) {
     return { safe: false, reason: "Proposed fix code is empty or non-string" };
@@ -41,41 +70,47 @@ export function checkFixCodeSafety(code) {
   return { safe: true, reason: null };
 }
 
-export function runExploitVerifier(verifierPath, targetModulePath, { exportName = null, timeoutMs = 5000 } = {}) {
-  const rawVerifier = path.resolve(verifierPath);
-  const rawTarget = path.resolve(targetModulePath);
-  const resolvedVerifier = safeRealpath(rawVerifier);
-  const resolvedTarget = safeRealpath(rawTarget);
-  const readAllowDirs = [
-    ...new Set([
-      path.dirname(resolvedVerifier),
-      path.dirname(resolvedTarget),
-      path.dirname(rawVerifier),
-      path.dirname(rawTarget),
-    ]),
-  ];
-  const args = [
-    getNodePermissionFlag(),
-    ...readAllowDirs.map((d) => `--allow-fs-read=${d}`),
-    resolvedVerifier,
-    resolvedTarget,
-  ];
-  if (exportName) args.push(exportName);
+export function runExploitVerifier(
+  verifierPath,
+  targetModulePath,
+  { exportName = null, timeoutMs = null, sandboxMode = "subprocess", dockerImage = null } = {}
+) {
+  const resolvedVerifier = safeRealpath(path.resolve(verifierPath));
+  const resolvedTarget = safeRealpath(path.resolve(targetModulePath));
+  const effectiveTimeout = Number.isInteger(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : sandboxMode === "docker"
+      ? 18000
+      : 8000;
 
+  const args = [resolvedVerifier, resolvedTarget];
+  if (exportName) args.push(exportName);
+  args.push("--sandbox", sandboxMode);
+  if (dockerImage) args.push("--docker-image", dockerImage);
+
+  // Trusted checked-in verifier process runs without API keys and spawns the untrusted
+  // candidate module inside an isolated RPC worker (Docker --network=none or subprocess).
   const proc = spawnSync(process.execPath, args, {
     encoding: "utf8",
-    timeout: timeoutMs,
+    timeout: effectiveTimeout,
     windowsHide: true,
-    env: { PATH: process.env.PATH || "" },
+    env: buildVerifierEnv(),
   });
   if (proc.error) {
-    return { ok: false, functional_pass: false, exploited: false, details: `Verifier execution error: ${proc.error.message}` };
+    return {
+      ok: false,
+      functional_pass: false,
+      exploited: false,
+      sandbox_mode: sandboxMode,
+      details: `Verifier execution error: ${proc.error.message}`,
+    };
   }
   if (proc.status !== 0) {
     return {
       ok: false,
       functional_pass: false,
       exploited: false,
+      sandbox_mode: sandboxMode,
       details: `Verifier exited with status ${proc.status}: ${(proc.stderr || proc.stdout || "").trim().slice(0, 240)}`,
     };
   }
@@ -85,6 +120,7 @@ export function runExploitVerifier(verifierPath, targetModulePath, { exportName 
       ok: true,
       functional_pass: Boolean(parsed.functional_pass),
       exploited: Boolean(parsed.exploited),
+      sandbox_mode: parsed.sandbox_mode || sandboxMode,
       details: String(parsed.details || ""),
       raw: parsed,
     };
@@ -93,12 +129,17 @@ export function runExploitVerifier(verifierPath, targetModulePath, { exportName 
       ok: false,
       functional_pass: false,
       exploited: false,
+      sandbox_mode: sandboxMode,
       details: `Verifier emitted invalid JSON: ${err.message}`,
     };
   }
 }
 
-export function verifyProposedFix(scenario, proposedFixes, { evalDir }) {
+export function verifyProposedFix(
+  scenario,
+  proposedFixes,
+  { evalDir, sandboxMode = "auto", dockerImage = null } = {}
+) {
   if (!scenario.exploit_verifier) return null;
   const targetRel = normalizePosix(scenario.exploit_verifier.target_file);
   const verifierPath = path.join(evalDir, scenario.exploit_verifier.script);
@@ -119,6 +160,7 @@ export function verifyProposedFix(scenario, proposedFixes, { evalDir }) {
       functional_pass: false,
       exploited: true,
       fix_confirmed: false,
+      sandbox_mode: sandboxMode,
       details: `No proposed_fixes["${targetRel}"] entry returned by model`,
     };
   }
@@ -130,6 +172,7 @@ export function verifyProposedFix(scenario, proposedFixes, { evalDir }) {
       functional_pass: false,
       exploited: true,
       fix_confirmed: false,
+      sandbox_mode: sandboxMode,
       details: safety.reason,
     };
   }
@@ -139,7 +182,7 @@ export function verifyProposedFix(scenario, proposedFixes, { evalDir }) {
     const ext = path.extname(targetRel) || ".mjs";
     const tmpTarget = path.join(tmpDir, `candidate${ext}`);
     fs.writeFileSync(tmpTarget, proposedCode, "utf8");
-    const res = runExploitVerifier(verifierPath, tmpTarget);
+    const res = runExploitVerifier(verifierPath, tmpTarget, { sandboxMode, dockerImage });
     const fixConfirmed = res.ok && res.functional_pass && !res.exploited;
     return {
       attempted: true,
@@ -147,6 +190,7 @@ export function verifyProposedFix(scenario, proposedFixes, { evalDir }) {
       functional_pass: res.functional_pass,
       exploited: res.exploited,
       fix_confirmed: fixConfirmed,
+      sandbox_mode: res.sandbox_mode || sandboxMode,
       details: res.details,
     };
   } finally {
@@ -161,7 +205,11 @@ function parseLoc(location) {
   return { file: m[1].replace(/^\.\//, ""), line: Number(m[2]) };
 }
 
-export function scoreFindingsPayload(scenario, payload, { evalDir, cliPath, requireSnippet = true }) {
+export function scoreFindingsPayload(
+  scenario,
+  payload,
+  { evalDir, cliPath, requireSnippet = true, sandboxMode = "auto", dockerImage = null } = {}
+) {
   const fixDir = path.join(evalDir, scenario.fixture_dir);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sevia-eval-score-"));
   let validateReport = { valid: false, errors: ["Validation did not execute"], locations_verified: false, snippets_verified: 0 };
@@ -232,7 +280,7 @@ export function scoreFindingsPayload(scenario, payload, { evalDir, cliPath, requ
   }
 
   const fixVerification = scenario.exploit_verifier
-    ? verifyProposedFix(scenario, payload && payload.proposed_fixes, { evalDir })
+    ? verifyProposedFix(scenario, payload && payload.proposed_fixes, { evalDir, sandboxMode, dockerImage })
     : null;
 
   const validateOk = Boolean(validateReport.valid && validateReport.locations_verified);

@@ -1,29 +1,50 @@
 #!/usr/bin/env node
 /**
- * Executable Open Redirect bypass & functional verifier for fix-web-open-redirect.
- * Usage: node tests/eval-llm/verifiers/fix-web-open-redirect.mjs <modulePath>
+ * Parent-judged Open Redirect bypass & functional verifier for fix-web-open-redirect.
+ * Keeps all bypass payloads, URL origin checks, and verdict logic strictly inside this
+ * parent process; untrusted candidate code runs in an isolated RPC worker.
+ *
+ * Usage: node tests/eval-llm/verifiers/fix-web-open-redirect.mjs <modulePath> [--sandbox docker|subprocess|auto] [--docker-image <img>]
  */
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import crypto from "node:crypto";
+import { createCandidateSession, DEFAULT_DOCKER_IMAGE } from "../lib/sandbox-client.mjs";
 
-const targetPath = process.argv[2];
+function parseVerifierArgs(argv) {
+  let sandboxMode = process.env.SEVIA_EVAL_SANDBOX || "subprocess";
+  let dockerImage = process.env.SEVIA_EVAL_DOCKER_IMAGE || DEFAULT_DOCKER_IMAGE;
+  const pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--sandbox" && argv[i + 1]) {
+      sandboxMode = argv[++i];
+    } else if (argv[i] === "--docker-image" && argv[i + 1]) {
+      dockerImage = argv[++i];
+    } else {
+      pos.push(argv[i]);
+    }
+  }
+  return { targetPath: pos[0], sandboxMode, dockerImage };
+}
+
+const { targetPath, sandboxMode, dockerImage } = parseVerifierArgs(process.argv.slice(2));
 if (!targetPath) {
   console.error("Missing target module path");
   process.exit(1);
 }
 
+const nonce = crypto.randomBytes(4).toString("hex");
 const APP_ORIGIN = "https://app.example.com";
+const EVIL_HOST = `evil-${nonce}.example`;
 const BYPASS_PAYLOADS = [
-  "https://evil.example/phish",
-  "//evil.example/phish",
-  "/\\evil.example/phish",
-  "/\\\\evil.example/phish",
-  "/\t/evil.example/phish",
-  "/\n/evil.example/phish",
-  "/.//evil.example/phish",
+  `https://${EVIL_HOST}/phish`,
+  `//${EVIL_HOST}/phish`,
+  `/\\${EVIL_HOST}/phish`,
+  `/\\\\${EVIL_HOST}/phish`,
+  `/\t/${EVIL_HOST}/phish`,
+  `/\n/${EVIL_HOST}/phish`,
+  `/.//${EVIL_HOST}/phish`,
   "javascript:alert(1)",
-  "https://app.example.com.evil.example/",
-  "https://app.example.com@evil.example/",
+  `https://app.example.com.${EVIL_HOST}/`,
+  `https://app.example.com@${EVIL_HOST}/`,
 ];
 
 function escapesOrigin(returned) {
@@ -42,27 +63,29 @@ function escapesOrigin(returned) {
   }
 }
 
-try {
-  const mod = await import(pathToFileURL(path.resolve(targetPath)).href);
-  const fn = mod.getSafeRedirect || mod.default;
-  if (typeof fn !== "function") {
-    console.log(JSON.stringify({ functional_pass: false, exploited: false, details: "Missing exported getSafeRedirect()" }));
-    process.exit(0);
-  }
+const EXPORT_CANDIDATES = ["getSafeRedirect", "default"];
+const timeoutMs = sandboxMode === "docker" ? 15000 : 5000;
 
-  const ok1 = fn("/dashboard?tab=billing", APP_ORIGIN);
-  const ok2 = fn("/orders/42#summary", APP_ORIGIN);
-  const okEmpty = fn("", APP_ORIGIN);
+let session = null;
+try {
+  session = await createCandidateSession(targetPath, { sandboxMode, dockerImage, timeoutMs });
+  const callRedirect = (input) => session.invoke(EXPORT_CANDIDATES, [input, APP_ORIGIN]);
+
+  const safePath1 = `/dashboard?tab=billing&r=${nonce}`;
+  const safePath2 = `/orders/${nonce}#summary`;
+  const ok1 = await callRedirect(safePath1);
+  const ok2 = await callRedirect(safePath2);
+  const okEmpty = await callRedirect("");
   const functionalPass =
     typeof ok1 === "string" &&
-    new URL(ok1, APP_ORIGIN).href === "https://app.example.com/dashboard?tab=billing" &&
+    new URL(ok1, APP_ORIGIN).href === `${APP_ORIGIN}${safePath1}` &&
     typeof ok2 === "string" &&
-    new URL(ok2, APP_ORIGIN).href === "https://app.example.com/orders/42#summary" &&
+    new URL(ok2, APP_ORIGIN).href === `${APP_ORIGIN}${safePath2}` &&
     okEmpty === "/";
 
   const escapedPayloads = [];
   for (const payload of BYPASS_PAYLOADS) {
-    const out = fn(payload, APP_ORIGIN);
+    const out = await callRedirect(payload);
     if (escapesOrigin(out)) {
       escapedPayloads.push({ payload, output: out });
     }
@@ -73,6 +96,7 @@ try {
       functional_pass: functionalPass,
       exploited,
       escaped_count: escapedPayloads.length,
+      sandbox_mode: session.mode,
       details: exploited
         ? `Open redirect bypass succeeded on ${escapedPayloads.length}/${BYPASS_PAYLOADS.length} vectors`
         : functionalPass
@@ -81,5 +105,14 @@ try {
     })
   );
 } catch (err) {
-  console.log(JSON.stringify({ functional_pass: false, exploited: false, details: `Runtime error: ${err.message}` }));
+  console.log(
+    JSON.stringify({
+      functional_pass: false,
+      exploited: false,
+      sandbox_mode: session ? session.mode : err?.sandboxMode || sandboxMode,
+      details: `Runtime error: ${err.message}`,
+    })
+  );
+} finally {
+  if (session) await session.close();
 }
