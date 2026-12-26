@@ -23,9 +23,9 @@
       ],
       "guard_out_of_scope_classes": [
         "Cross-file BOLA / IDOR ownership checks (SEC-03)",
-        "Business logic, coupon/basket manipulation, and race conditions (SEC-20)",
-        "SQL/NoSQL injection assembled across multi-line ORM/helper layers (SEC-12)",
-        "Weak cryptographic JWT key/algorithm confusion requiring runtime config flow (SEC-01)"
+        "Business logic, coupon/basket manipulation, and race conditions (SEC-13 / SEC-24)",
+        "SQL/NoSQL injection assembled across multi-line ORM/helper layers (SEC-01)",
+        "Weak cryptographic JWT key/algorithm confusion requiring runtime config flow (SEC-06)"
       ]
     },
     {
@@ -47,7 +47,7 @@
       "guard_out_of_scope_classes": [
         "GraphQL introspection, batching, alias overloading, and depth-limit DoS (SEC-15)",
         "Missing resolver-level authorization / BOLA across GraphQL mutations (SEC-03)",
-        "Multi-line SQL injection and OS command injection through helper functions (SEC-12)"
+        "Multi-line SQL injection and OS command injection through helper functions (SEC-01)"
       ]
     },
     {

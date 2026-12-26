@@ -25,6 +25,57 @@ const RESULTS_MD_PATH = path.join(__dirname, "RESULTS.md");
 const VALID_PLATFORMS = new Set(["web", "mobile", "desktop", "cloud", "data"]);
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
 
+const CROSS_SKILL_PRECEDENCE = [
+  { winner: "cloud", winnerPrefix: "CLD-", loser: "web", loserRules: new Set(["SEC-31", "SEC-32"]) },
+  { winner: "data", winnerPrefix: "DAT-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-12", "SEC-18", "SEC-36"]) },
+  { winner: "desktop", winnerPrefix: "DSK-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-10", "SEC-12"]) },
+  { winner: "mobile", winnerPrefix: "MOB-", loser: "web", loserRules: new Set(["SEC-02", "SEC-08"]) },
+];
+
+function deduplicateTargetRedFlags(rawByPlatform, activePlatforms) {
+  const normLoc = (rf) => `${String(rf?.file || "").replace(/\\/g, "/")}:${rf?.line ?? ""}`;
+  const byLoc = new Map();
+  for (const p of activePlatforms) {
+    const flags = Array.isArray(rawByPlatform[p]?.red_flags) ? rawByPlatform[p].red_flags : [];
+    for (const rf of flags) {
+      const key = normLoc(rf);
+      if (!byLoc.has(key)) byLoc.set(key, []);
+      byLoc.get(key).push({ platform: p, flag: rf });
+    }
+  }
+
+  let supersededTotal = 0;
+  const activeFlagsByPlatform = {};
+  const supersededByPlatform = {};
+
+  for (const p of activePlatforms) {
+    const flags = Array.isArray(rawByPlatform[p]?.red_flags) ? rawByPlatform[p].red_flags : [];
+    const active = [];
+    let platSuperseded = 0;
+    for (const rf of flags) {
+      const peers = byLoc.get(normLoc(rf)) || [];
+      let isSuperseded = false;
+      for (const spec of CROSS_SKILL_PRECEDENCE) {
+        if (spec.loser !== p || !spec.loserRules.has(rf.rule)) continue;
+        if (peers.some((peer) => peer.platform === spec.winner && String(peer.flag?.rule || "").startsWith(spec.winnerPrefix))) {
+          isSuperseded = true;
+          break;
+        }
+      }
+      if (isSuperseded) {
+        platSuperseded++;
+        supersededTotal++;
+      } else {
+        active.push(rf);
+      }
+    }
+    activeFlagsByPlatform[p] = active;
+    supersededByPlatform[p] = platSuperseded;
+  }
+
+  return { supersededTotal, activeFlagsByPlatform, supersededByPlatform };
+}
+
 function loadTargets() {
   const raw = JSON.parse(fs.readFileSync(TARGETS_PATH, "utf8"));
   if (!raw || !Array.isArray(raw.targets) || raw.targets.length === 0) {
@@ -105,10 +156,12 @@ function checkoutPinnedCommit(repoUrl, commitSha, destDir) {
 }
 
 function runInventoryOnTarget(target, repoDir) {
+  const rawByPlatform = {};
   const perPlatform = {};
   const rulesTriggered = new Set();
   let totalRedFlags = 0;
   let totalEntryPoints = 0;
+  let filesWalked = 0;
   let filesScanned = 0;
 
   for (const plat of target.platforms) {
@@ -120,20 +173,39 @@ function runInventoryOnTarget(target, repoDir) {
     if (res.status !== 0) {
       throw new Error(`sevia inventory (${plat}) failed on ${target.id}: ${res.stderr || res.stdout}`);
     }
-    const parsed = JSON.parse(res.stdout);
-    const rfByRule = parsed.red_flags_by_rule || {};
-    for (const r of Object.keys(rfByRule)) rulesTriggered.add(r);
-    totalRedFlags += Number(parsed.total_red_flags || 0);
+    rawByPlatform[plat] = JSON.parse(res.stdout);
+  }
+
+  const { supersededTotal, activeFlagsByPlatform, supersededByPlatform } = deduplicateTargetRedFlags(
+    rawByPlatform,
+    target.platforms
+  );
+
+  for (const plat of target.platforms) {
+    const parsed = rawByPlatform[plat];
+    const activeFlags = activeFlagsByPlatform[plat] || [];
+    const activeByRule = {};
+    for (const rf of activeFlags) {
+      const rule = rf.rule || "UNKNOWN";
+      activeByRule[rule] = (activeByRule[rule] || 0) + 1;
+      rulesTriggered.add(rule);
+    }
+    totalRedFlags += activeFlags.length;
     totalEntryPoints += Number(parsed.total_entry_points || 0);
-    filesScanned = Math.max(filesScanned, Number(parsed.total_files_walked ?? parsed.coverage?.files_walked ?? parsed.total_files_scanned ?? 0));
+    const platWalked = Number(parsed.total_files_walked ?? parsed.coverage?.files_walked ?? 0);
+    const platScanned = Number(parsed.total_files_scanned ?? parsed.coverage?.files_pattern_scanned ?? 0);
+    filesWalked = Math.max(filesWalked, platWalked);
+    filesScanned = Math.max(filesScanned, platScanned);
     perPlatform[plat] = {
-      files_walked: parsed.total_files_walked ?? parsed.coverage?.files_walked ?? 0,
-      files_pattern_scanned: parsed.total_files_scanned ?? parsed.coverage?.files_pattern_scanned ?? 0,
+      files_walked: platWalked,
+      files_pattern_scanned: platScanned,
       detected_stacks: parsed.detected_stacks || [],
       recommended_resources: parsed.recommended_resources || [],
       total_entry_points: parsed.total_entry_points || 0,
-      total_red_flags: parsed.total_red_flags || 0,
-      red_flags_by_rule: rfByRule,
+      total_red_flags: activeFlags.length,
+      raw_red_flags: Number(parsed.total_red_flags || 0),
+      superseded_red_flags: supersededByPlatform[plat] || 0,
+      red_flags_by_rule: activeByRule,
       coverage_complete: Boolean(parsed.coverage?.complete),
       unscanned_languages: (parsed.coverage?.unscanned_languages || []).map((l) => `${l.language}(${l.files})`),
     };
@@ -148,9 +220,11 @@ function runInventoryOnTarget(target, repoDir) {
     repo: target.repo.replace(/\.git$/, ""),
     commit: target.commit,
     platforms: target.platforms,
+    files_walked: filesWalked,
     files_scanned: filesScanned,
     pass1_entry_points: totalEntryPoints,
     pass1_red_flags: totalRedFlags,
+    superseded_red_flags: supersededTotal,
     rules_triggered: [...rulesTriggered].sort(),
     documented_vuln_classes: target.documented_vuln_classes,
     pass1_matched_classes: matchedDocumentedClasses,
@@ -169,8 +243,8 @@ function renderResultsMarkdown(dateStr, seviaVersion, results) {
     "",
     "## Pass 1 Offline Guard Telemetry vs. Pass 2 Agent Scope",
     "",
-    "| Target | Pinned Commit | Platform(s) | Files Walked | Pass 1 Entry Points | Pass 1 Red Flags | Documented Classes Hit (Pass 1) | Agent + sevia (Pass 2) |",
-    "| :--- | :--- | :--- | ---: | ---: | ---: | :--- | :--- |",
+    "| Target | Pinned Commit | Platform(s) | Files Walked | Files Scanned | Pass 1 Entry Points | Pass 1 Red Flags | Documented Classes Hit (Pass 1) | Agent + sevia (Pass 2) |",
+    "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | :--- | :--- |",
   ];
 
   let totalMatched = 0;
@@ -183,12 +257,14 @@ function renderResultsMarkdown(dateStr, seviaVersion, results) {
     const hitCount = `${r.pass1_matched_classes.length}/${r.documented_vuln_classes.length}`;
     const hitList = r.pass1_matched_classes.length > 0 ? ` (${r.pass1_matched_classes.join(", ")})` : "";
     lines.push(
-      `| [${r.name}](${r.repo}) | ${shortSha} | ${plats} | ${r.files_scanned} | ${r.pass1_entry_points} | ${r.pass1_red_flags} | ${hitCount}${hitList} | _Unmeasured (pending v2.1.0 A/B eval)_ |`
+      `| [${r.name}](${r.repo}) | ${shortSha} | ${plats} | ${r.files_walked} | ${r.files_scanned} | ${r.pass1_entry_points} | ${r.pass1_red_flags} | ${hitCount}${hitList} | _Unmeasured (pending v2.1.0 A/B eval)_ |`
     );
   }
 
   const pct = totalDocumented > 0 ? ((totalMatched / totalDocumented) * 100).toFixed(1) : "0.0";
   lines.push(
+    "",
+    "_Note: For multi-platform targets (such as OWASP crAPI across `web` + `data`), `Files Scanned` reports the maximum per-platform pattern-scanned file count, and `Pass 1 Red Flags` reflects cross-skill deduplicated active flags (matching `npx sevia inventory`)._",
     "",
     `**Headline Pass 1 documented-class recall (external benchmark):** \`${totalMatched}/${totalDocumented}\` (\`${pct}%\`) across ${results.length} pinned third-party targets. Pass 2 (\`agent + sevia\`) recall is **currently unmeasured** and scheduled for controlled A/B runs (\`>= 5\` runs per arm with raw findings committed) in \`v2.1.0\` (\`tests/eval-llm/\`).`,
     "",
