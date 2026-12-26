@@ -17,6 +17,90 @@ const MAX_HASH_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_MARKER_BYTES = 512 * 1024;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const DEFAULT_IGNORE_FILES = new Set([".DS_Store", "Thumbs.db"]);
+const RELEASE_HASHES_REL = path.join("cli", "release-hashes.json");
+const releaseHashesCache = new Map();
+
+export function computeDirectoryTreeDigest(fileHashes) {
+  const keys = Object.keys(fileHashes).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const payload = keys.map((k) => `${k}\0${fileHashes[k]}\n`).join("");
+  return crypto.createHash(INTEGRITY_ALGORITHM).update(payload, "utf8").digest("hex");
+}
+
+export function loadReleaseHashes(pkgRoot = DEFAULT_PKG_ROOT) {
+  const resolvedRoot = path.resolve(pkgRoot);
+  const manifestPath = path.join(resolvedRoot, RELEASE_HASHES_REL);
+  let st = null;
+  try {
+    st = fs.lstatSync(manifestPath);
+  } catch {
+    return Object.create(null);
+  }
+  if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_MARKER_BYTES) {
+    return Object.create(null);
+  }
+  const cacheKey = `${manifestPath}:${st.size}:${st.mtimeMs}`;
+  if (releaseHashesCache.has(cacheKey)) {
+    return releaseHashesCache.get(cacheKey);
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return Object.create(null);
+  }
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    parsed.schema_version !== 1 ||
+    parsed.algorithm !== INTEGRITY_ALGORITHM ||
+    !parsed.releases ||
+    typeof parsed.releases !== "object" ||
+    Array.isArray(parsed.releases)
+  ) {
+    return Object.create(null);
+  }
+  const out = Object.create(null);
+  for (const [ver, skillsMap] of Object.entries(parsed.releases)) {
+    if (!skillsMap || typeof skillsMap !== "object" || Array.isArray(skillsMap)) continue;
+    const cleanSkills = Object.create(null);
+    let count = 0;
+    for (const [skillDir, digest] of Object.entries(skillsMap)) {
+      if (typeof digest === "string" && SHA256_HEX_RE.test(digest)) {
+        cleanSkills[skillDir] = digest;
+        count++;
+      }
+    }
+    if (count > 0) out[ver] = cleanSkills;
+  }
+  releaseHashesCache.set(cacheKey, out);
+  return out;
+}
+
+export function matchKnownReleaseTree(
+  skillDirName,
+  actualHashes,
+  { expectedVersion = null, releaseHashes = null, pkgRoot = DEFAULT_PKG_ROOT } = {}
+) {
+  const releases = releaseHashes || loadReleaseHashes(pkgRoot);
+  const treeDigest = computeDirectoryTreeDigest(actualHashes);
+  if (expectedVersion) {
+    if (
+      Object.hasOwn(releases, expectedVersion) &&
+      Object.hasOwn(releases[expectedVersion], skillDirName) &&
+      releases[expectedVersion][skillDirName] === treeDigest
+    ) {
+      return { matched: true, version: expectedVersion, tree_digest: treeDigest };
+    }
+    return { matched: false, version: null, tree_digest: treeDigest };
+  }
+  const versions = Object.keys(releases).reverse();
+  for (const ver of versions) {
+    if (Object.hasOwn(releases[ver], skillDirName) && releases[ver][skillDirName] === treeDigest) {
+      return { matched: true, version: ver, tree_digest: treeDigest };
+    }
+  }
+  return { matched: false, version: null, tree_digest: treeDigest };
+}
 
 export function canonicalizeBufferForHash(buf) {
   if (buf.includes(0)) return buf;
@@ -248,6 +332,42 @@ export function verifyInstalledSkillIntegrity(skillDir, skillKey, { pkgRoot = DE
 
   const installedVersion = typeof marker.version === "string" ? marker.version : null;
   if (marker.files === undefined) {
+    let actualNoHash;
+    try {
+      actualNoHash = collectDirectoryHashes(skillDir);
+    } catch (err) {
+      return {
+        status: "tampered",
+        installed_version: installedVersion,
+        expected_version: pkgVersion,
+        bundled_checked: false,
+        reason: err.message,
+        modified: [],
+        missing: [],
+        unexpected: [],
+        file_count: 0,
+      };
+    }
+    if (installedVersion && Object.keys(actualNoHash).length > 0) {
+      const known = matchKnownReleaseTree(skillKey, actualNoHash, {
+        expectedVersion: installedVersion,
+        pkgRoot,
+      });
+      if (known.matched) {
+        return {
+          status: "verified_previous_release",
+          installed_version: installedVersion,
+          expected_version: pkgVersion,
+          matched_release: known.version,
+          bundled_checked: false,
+          reason: "verified_previous_release",
+          modified: [],
+          missing: [],
+          unexpected: [],
+          file_count: Object.keys(actualNoHash).length,
+        };
+      }
+    }
     return {
       status: "untracked",
       installed_version: installedVersion,
@@ -257,7 +377,7 @@ export function verifyInstalledSkillIntegrity(skillDir, skillKey, { pkgRoot = DE
       modified: [],
       missing: [],
       unexpected: [],
-      file_count: 0,
+      file_count: Object.keys(actualNoHash).length,
     };
   }
 
@@ -306,12 +426,32 @@ export function verifyInstalledSkillIntegrity(skillDir, skillKey, { pkgRoot = DE
   const unexpectedSet = new Set(markerDiff.unexpected);
 
   // Cross-check live against the running package's pristine skills/<skillKey>/ when versions match.
-  // If marker.version differs from the running CLI version, never report clean "verified" without
-  // live package verification (prevents co-tampering SKILL.md + marker.files + marker.version).
+  // When installedVersion differs from pkgVersion, check the canonical tree digest against published
+  // release hashes (never trusting self-recorded marker.files alone, so co-tampering still fails closed).
   let bundledChecked = false;
   if (pkgVersion) {
     if (installedVersion !== pkgVersion) {
       const hasMarkerDrift = modifiedSet.size > 0 || missingSet.size > 0 || unexpectedSet.size > 0;
+      if (!hasMarkerDrift && installedVersion) {
+        const known = matchKnownReleaseTree(skillKey, actual, {
+          expectedVersion: installedVersion,
+          pkgRoot,
+        });
+        if (known.matched) {
+          return {
+            status: "verified_previous_release",
+            installed_version: installedVersion,
+            expected_version: pkgVersion,
+            matched_release: known.version,
+            bundled_checked: false,
+            reason: "verified_previous_release",
+            modified: [],
+            missing: [],
+            unexpected: [],
+            file_count: Object.keys(actual).length,
+          };
+        }
+      }
       return {
         status: hasMarkerDrift ? "tampered" : "version_mismatch",
         installed_version: installedVersion,
@@ -359,6 +499,136 @@ export function verifyInstalledSkillIntegrity(skillDir, skillKey, { pkgRoot = DE
     modified,
     missing,
     unexpected,
+    file_count: Object.keys(actual).length,
+  };
+}
+
+export function verifyLegacySkillIntegrity(legacyDir, legacyKey, { pkgRoot = DEFAULT_PKG_ROOT } = {}) {
+  try {
+    const dirStat = fs.lstatSync(legacyDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return {
+        status: "tampered",
+        installed_version: null,
+        matched_release: null,
+        reason: "symlink_or_non_directory_skill_dir",
+        file_count: 0,
+      };
+    }
+  } catch {
+    return {
+      status: "tampered",
+      installed_version: null,
+      matched_release: null,
+      reason: "unreadable_skill_dir",
+      file_count: 0,
+    };
+  }
+
+  let installedVersion = null;
+  const markerPath = path.join(legacyDir, OWNERSHIP_MARKER);
+  let markerStat = null;
+  try {
+    markerStat = fs.lstatSync(markerPath);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      return {
+        status: "tampered",
+        installed_version: null,
+        matched_release: null,
+        reason: "unreadable_marker",
+        file_count: 0,
+      };
+    }
+  }
+
+  if (markerStat) {
+    if (markerStat.isSymbolicLink() || !markerStat.isFile() || markerStat.size > MAX_MARKER_BYTES) {
+      return {
+        status: "tampered",
+        installed_version: null,
+        matched_release: null,
+        reason: "invalid_or_symlink_marker",
+        file_count: 0,
+      };
+    }
+    let marker = null;
+    try {
+      marker = JSON.parse(fs.readFileSync(markerPath, "utf8").replace(/^\uFEFF/, ""));
+    } catch {
+      return {
+        status: "tampered",
+        installed_version: null,
+        matched_release: null,
+        reason: "corrupted_marker_json",
+        file_count: 0,
+      };
+    }
+    if (!marker || typeof marker !== "object" || Array.isArray(marker) || marker.managed_by !== "sevia") {
+      return {
+        status: "tampered",
+        installed_version: null,
+        matched_release: null,
+        reason: "invalid_marker_metadata",
+        file_count: 0,
+      };
+    }
+    if (typeof marker.skill === "string" && marker.skill !== legacyKey) {
+      return {
+        status: "tampered",
+        installed_version: typeof marker.version === "string" ? marker.version : null,
+        matched_release: null,
+        reason: "marker_skill_mismatch",
+        file_count: 0,
+      };
+    }
+    if (typeof marker.version === "string" && marker.version.trim()) {
+      installedVersion = marker.version.trim();
+    }
+  }
+
+  let actual;
+  try {
+    actual = collectDirectoryHashes(legacyDir);
+  } catch (err) {
+    return {
+      status: "tampered",
+      installed_version: installedVersion,
+      matched_release: null,
+      reason: err.message,
+      file_count: 0,
+    };
+  }
+
+  if (Object.keys(actual).length === 0) {
+    return {
+      status: "untracked",
+      installed_version: installedVersion,
+      matched_release: null,
+      reason: "empty_legacy_dir",
+      file_count: 0,
+    };
+  }
+
+  const known = matchKnownReleaseTree(legacyKey, actual, {
+    expectedVersion: installedVersion,
+    pkgRoot,
+  });
+  if (known.matched) {
+    return {
+      status: "verified_previous_release",
+      installed_version: installedVersion || known.version,
+      matched_release: known.version,
+      reason: "verified_previous_release",
+      file_count: Object.keys(actual).length,
+    };
+  }
+
+  return {
+    status: "untracked",
+    installed_version: installedVersion,
+    matched_release: null,
+    reason: installedVersion ? "legacy_release_modified_or_unknown" : "legacy_unverified_contents",
     file_count: Object.keys(actual).length,
   };
 }

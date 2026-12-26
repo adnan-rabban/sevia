@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "algorithm": "sha256",
+  "line_ending_normalization": "lf",
+  "tree_format": "sorted-posix-relpath-nul-file-sha256-lf",
+  "releases": {
+    "1.0.0": {
+      "desktop-security": "e4ffd31fd2c7f3f463d472936b0fb8ebc3f9cd88875747bc41697ecb51e6ee26",
+      "mobile-security": "32feefd2e87c918515f72396df08543dfdcce7fe5156b1c634e500ec49ab8da4",
+      "web-security": "9d181b9d8ad0373221dbad1b2206041f1f4880d6984df1b5abfd83eb43a57c53"
+    },
+    "1.0.1": {
+      "desktop-security": "2fe3a0c67cd17cbd6e7035ff30a6a27582ce7e79690e995d3fe7f08a483388f5",
+      "mobile-security": "b64aecec496821d144521d09065b01c7ffc341a8d7750784a4ac38bd2410c981",
+      "web-security": "4d2e7b89eec2422c38fc049db62f29c6fd92f76f8721a8f5c5052bda9b94dfe5"
+    },
+    "1.0.2": {
+      "desktop-security": "309d74095fbf90d91412a1f4fd10b6e1b56b1eaf0e684c9edbcbe2dc8c83228d",
+      "mobile-security": "90c496220496e26f630b987979ba32505040d9f51cffaed44991e6a323468447",
+      "web-security": "d6f25d2528e76101e8d760553c51b1b2bbff2711339f024c1bcab71e70fe228a"
+    },
+    "1.1.0": {
+      "desktop-security": "9afae6c7546257aa8a60b6c3e12ca61fcd3e0caf59d0f9916e00eba2169757d8",
+      "mobile-security": "b4000b87c5e6519d9ad3f1b6af8133c09649bd1135c610412193e949ec0d5efa",
+      "web-security": "3661d96dd2413ca019e336a42589b9da3cc3758af8d28901c4fc2288e8ac3aa1"
+    },
+    "1.2.0": {
+      "desktop-security": "9f65bb6a1ae4d9fdac94f38c063b4168b32a7859a6814f8f84739a36ad5f3513",
+      "mobile-security": "c34981880a9e7171396805f2612eab6a0447c54bf7e07520ba0a4471423ae232",
+      "web-security": "eca04466034336ba7119afb9d152290a72838d753605a9c7837274a5642f4cec"
+    },
+    "1.3.0": {
+      "desktop-security": "3c78ed3aa3d1d9a8d3f1857b0d4f11f0649d522dac9a19170953f0afc867f348",
+      "mobile-security": "95b6b9ecf7cb8f872a6191a799b51bc10de99a6c19d292c3b538983dd45d9470",
+      "web-security": "72680924116ae3390666bb9ed7318d394fee209ec68d89748b8060d3c7990d14"
+    },
+    "1.4.0": {
+      "desktop-security": "481e3d2c430446bdf02f47db904246c7ee499ed538aab1def7fe37da223cfd4f",
+      "mobile-security": "c7548554cdc39b2e90ab8bb10b3ab6149402798da1da456c7ef1a7e4b6a8985a",
+      "web-security": "8494e96f63324ea1885e269db7e5e66b03dff6cea2fc706bc523e4689edd32b1"
+    },
+    "1.4.1": {
+      "desktop-security": "170b11dca0d79695abd445280994f02f33bc27029db8b0bc0eb6608a716565df",
+      "mobile-security": "f6b22c91d3e4ecf8e3860574d40b84e9c2af715e471690c007034e21e4686a07",
+      "web-security": "890bb0bbfddf6dc213577047fee9d752b192f65e020f314df4cdcc664b75af1e"
+    },
+    "1.4.2": {
+      "desktop-security": "b4b9cf407ea257de90a7c3e36a0dc35ed57b2358be05dbe570bdbaca8b59b12e",
+      "mobile-security": "3deeb392f7d23dbf6dd6cf8feb31c05023736ed82221e259fce5882b5f89e739",
+      "web-security": "5f6474947fa8f5ad2112ccbbda9ec965a50de8d0fb6aa1dd3408393bf5aac66d"
+    },
+    "2.0.0": {
+      "sevia-cloud-security": "972fa8d971e7589733cb7faec1d6c2270c0cd6d22b2f3ec007e26de7ca15358e",
+      "sevia-data-security": "57f1e6cc4e8a624a71e51d724f6c6a7fdf23add2b180a6bc5ac855d4a7de52a1",
+      "sevia-desktop-security": "b1935eadb67396807e5c8ef775bfca2c245c1346aed04c9321442ece67e57819",
+      "sevia-mobile-security": "0fd62ff620d42e7776f7c2aa5cbe6c93389557008e90bf091af9718461bb2c06",
+      "sevia-web-security": "b771ed913b539ee3c6eb57afc4b43a3202830e94c967cd70fc675f57e6ab0ec1"
+    },
+    "2.0.1": {
+      "sevia-cloud-security": "6d57c9c792703ae93e4ba9c39cfc7210302e25ac5079c627242f62c66576dde4",
+      "sevia-data-security": "911fb9a58aee7dddfd48db1330642cc8eadef1815a903c626da5d0d6244508ed",
+      "sevia-desktop-security": "284623e6d2ef0873f54942afa72fa9379bc3fcceefa24c5e3fd221d7b98f2ca5",
+      "sevia-mobile-security": "889322ae9dcf30c1e694e9083fc6c4454956ec9689906c37046fc5aca0c62ac8",
+      "sevia-web-security": "cde9f1c20eb85a361af624c384bf91b8e2e74d9141bbc9c96011c36ec7ba508d"
+    },
+    "2.0.2": {
+      "sevia-cloud-security": "696ba0c1cae9789202fbcfa748ecc3f03c6be9b50960577bfb74ff6e3649052b",
+      "sevia-data-security": "926e31f8958ef03f9716d1109870e28766b00edd74a5f2313c5bd781bb35b2a7",
+      "sevia-desktop-security": "d7c333be7516d4044078700c3b95568cdff2421fa2d0f178a85e35b36806614d",
+      "sevia-mobile-security": "71a163e225f728478c1710fdbeb62030f47af9659deb20d04c5e4c3ed3239b65",
+      "sevia-web-security": "0cf6c265cebdf9106b3f45583342a09dd567d24862ea62fb8b23c93e7e0a2448"
+    },
+    "2.1.0": {
+      "sevia-cloud-security": "9ae0f2e0ff2559aadda39767f2746642b06af107f07c3c7b6198eb44d1cf0b91",
+      "sevia-data-security": "80629f8b86ffe7e66349ace590768e250c7ae2705ae5e388fcb244931432d0d5",
+      "sevia-desktop-security": "c4ab438ae854df38952c1ea8ff176722cd6d4f376ff3687d62ec3278a55d2c25",
+      "sevia-mobile-security": "cfd64ac9d387f07ef0309eb2470b2ca3aa8d3f9dc8be4274dd285605b2342198",
+      "sevia-web-security": "6acdfa8971db739e0bfd6df3a7597936be4ec53526dd0ffc69e4c86eecdd34b1"
+    },
+    "2.1.1": {
+      "sevia-cloud-security": "5fd7dbaa6ae6034a22181a1e82a8abccf40d197b51fa39806cfb20c3fbb81f61",
+      "sevia-data-security": "f700e5aca67315c6ea0ca7f1bb6ae22e15ad27d92ce6e0f83c3112bfb20f3d38",
+      "sevia-desktop-security": "5bab1734cc4b6972e214a1ec10fc1ff1c712c6365b8fb98df60e4c9821374e54",
+      "sevia-mobile-security": "31a7d6cadc20635579cee3ce880fca1f28f27557448cec215aa167cf69606540",
+      "sevia-web-security": "aba5de289278e99c1276f962293827f8475388f78049942818d6a74ac637c4e4"
+    }
+  }
+}
