@@ -4,7 +4,7 @@ description: "Database data-plane hardening, encryption, backup/audit integrity,
 ---
 # sevia-data-security
 
-> Part of **sevia** (`v2.0.2`). Database Data-Plane & Privacy-by-Code Security Module (`DAT-01`–`DAT-16`) for **PostgreSQL, MySQL/MariaDB, SQL Server, Redis/Valkey, MongoDB, Search/Vector DBs, Migrations/Pools, and PII Lifecycle**, aligned with **CIS Database Benchmarks (PostgreSQL/MySQL/MongoDB)**, **NIST Privacy Framework (`ID-P`/`GV-P`/`CT-P`/`CM-P`/`PR-P`) + NIST CSF `RS`**, **UU PDP (Indonesia Law No. 27/2022 & PP 33/2026)**, **GDPR**, **PCI-DSS 4.0.1**, **CWE Top 25**, and **NIST SSDF (`SP 800-218`)**.
+> Part of **sevia** (`v2.1.0`). Database Data-Plane & Privacy-by-Code Security Module (`DAT-01`–`DAT-16`) for **PostgreSQL, MySQL/MariaDB, SQL Server, Redis/Valkey, MongoDB, Search/Vector DBs, Migrations/Pools, and PII Lifecycle**, aligned with **CIS Database Benchmarks (PostgreSQL/MySQL/MongoDB)**, **NIST Privacy Framework (`ID-P`/`GV-P`/`CT-P`/`CM-P`/`PR-P`) + NIST CSF `RS`**, **UU PDP (Indonesia Law No. 27/2022 & PP 33/2026)**, **GDPR**, **PCI-DSS 4.0.1**, **CWE Top 25**, and **NIST SSDF (`SP 800-218`)**.
 
 A single `trust` rule in `pg_hba.conf`, `SECURITY DEFINER` function without pinned `search_path`, `sslmode=disable` string, unauthenticated Redis Lua `EVAL`, or unmasked staging dump exposes every customer record at once. Block data-plane and privacy flaws before they enter schema, config, or app diffs.
 

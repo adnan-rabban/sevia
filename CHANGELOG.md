@@ -2,6 +2,33 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.1.0] - 2026-12-26
+
+### Added
+- **OASIS SARIF 2.1.0 export (`cli/sarif.mjs`, `cli/index.mjs`):**
+  - Added `--format json|sarif` and `--output <file>` to `npx sevia inventory` for direct GitHub Code Scanning ingestion across single- and multi-platform scans (`superseded_by` duplicates automatically omitted).
+  - Emits GitHub Code Scanning rule metadata (`security-severity`, `precision`, `tags: ["security", ...]`), deterministic `ruleIndex`, `properties.requires_falsification`, `invocations[].properties.coverage`, severity-prioritized result capping (`<= 5,000` results/run or explicit `--max-red-flags <N>`), and stable SHA-256 `primaryLocationLineHash` with per-file occurrence disambiguation (`:<n>`) without embedding raw secret or source snippets.
+  - Hardened `--output` writes against directory targets, dangling symlinks, and symlinked ancestor directories across Windows, Linux, and macOS.
+- **Install content integrity & fail-closed `--doctor --strict` (`cli/integrity.mjs`, `cli/doctor.mjs`, `cli/index.mjs`):**
+  - Added canonical LF-normalized SHA-256 hashing across Windows, macOS, and Linux, atomic staged copy verification and rollback inside `copyDir()`, and recorded SHA-256 file maps in `.sevia.json`.
+  - Upgraded `npx sevia --doctor --strict` to verify installed skills live against the running package's pristine `skills/` tree and fail closed (exit `1`) on tampered files, co-tampered markers, version mismatch/spoofing, deleted `SKILL.md`, corrupted/missing markers, symlinked skill directories, and unowned `sevia-*` directories.
+  - Added automated `SHA256SUMS.txt` (`package.json`, `cli/**`, `skills/**`) release artifact generation in `.github/workflows/release.yml`.
+- **Supply-chain CI guards & KEV-safe advisory radar triage (`scripts/` & `.github/workflows/`):**
+  - Added `scripts/check-lifecycle-scripts.mjs` (wired into `npm test` as `verify:lifecycle`) blocking all `24` npm lifecycle hooks, root `binding.gyp`, and runtime/bundled dependencies.
+  - Added `scripts/check-baseline-downgrades.mjs` (wired into `.github/workflows/ci.yml` on PRs via `HEAD^1` and `check-baselines.yml`) and upgraded `scripts/check-baselines.mjs` (`formatBaselineSummary`) with `cmpFlexVersion` Markdown floor-change tables for 1/2/3-part versions.
+  - Added `scripts/triaged-advisories.json` and KEV-safe triage filtering in `scripts/check-advisories.mjs` (separate `kev_overrides` field so CISA KEV actively exploited CVEs are never suppressed and never degrade `radarHealthy`) plus a `Triaged` summary column in `.github/workflows/check-baselines.yml`.
+- **ReDoS & parser exhaustion fuzz suite (`tests/fuzz-guards.mjs`, wired as `test:fuzz` in `npm test`):**
+  - Exercises primary and secondary regexes (`7,956` regex evaluations across `234` regexes and `34` adversarial probes) plus adversarial workspaces and overlong-line boundaries across all 5 guards.
+
+### Fixed
+- **ReDoS backtracking & parser linearization across all 5 standalone guards:**
+  - Linearized pathological regexes in `desktop-guard.cjs` (`FLATPAK_CONTENT_RE` split into independent checks), `audit-guard.cjs` (removed cubic `spawn*` branch from `node_shell_command_injection.regex`; bounded Twig `|raw`, `iframe`, `postMessage`, and CORS rules), and `data-guard.cjs` (`pg_grant_public_schema_create`, `mongo_bind_all_interfaces`, `pg_session_level_tenant_set`, `orm_prod_query_logging`).
+  - Replaced quadratic regex XML/HTML/Twig comment stripping with linear `stripDelimitedComment()` and added `MAX_LINE_LENGTH` bounds in lookahead helpers (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`, `data-guard.cjs`).
+  - Added fast-path early exits in `stripInlineComment()` and converted `maskDiagnosticLines()` across all 5 guards to an incremental `O(N)` quote-tracking cursor.
+- **External benchmark & security baselines:**
+  - Added cross-skill precedence deduplication and `Files Walked` vs `Files Scanned` tracking in `tests/external/run-external-bench.mjs`, corrected out-of-scope rule labels in `tests/external/targets.json`, and refreshed `tests/external/RESULTS.md` across all 7 pinned third-party repos.
+  - Updated `skills/sevia-web-security/baselines.json` (`java.spring_security_7`: `7.0.6` -> `7.0.9` for `GHSA-jvvm-h938-83p5` and `GHSA-vj7f-9q44-g5xv`).
+
 ## [2.0.2] - 2026-12-21
 
 ### Fixed

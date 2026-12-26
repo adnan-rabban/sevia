@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "sevia",
   "displayName": "Sevia",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Modular security skills (sevia-web-security, sevia-mobile-security, sevia-desktop-security, sevia-cloud-security, sevia-data-security) with evidence-based offline guards and version baselines for AI coding agents.",
   "logo": "assets/sevia-icon.png",
   "suggestedPrompts": [

@@ -1,6 +1,6 @@
 # External Third-Party Benchmark Results
 
-> Generated on **2026-12-25** with **sevia `v2.0.2`** via `node tests/external/run-external-bench.mjs --target all --write-results`.
+> Generated on **2026-12-26** with **sevia `v2.1.0`** via `node tests/external/run-external-bench.mjs --target all --write-results`.
 > Target repositories are shallow-cloned at exact pinned commit SHAs into an external temp/cache directory (never vendored into `sevia` or the npm tarball, and zero target repo code is ever executed).
 
 ## Pass 1 Offline Guard Telemetry vs. Pass 2 Agent Scope
