@@ -1,5 +1,5 @@
 /**
- * audit-guard.cjs (sevia v2.1.0)
+ * audit-guard.cjs (sevia v2.1.1)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
@@ -68,8 +68,11 @@ const CODE_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.vue',
   '.svelte',
+  '.astro',
   '.py',
   '.go',
   '.php',
@@ -115,7 +118,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'file_upload_or_ssrf',
-    regex: /\b(?:multer|formidable|busboy|UploadFile|FormFile|undici|axios\.|httpx\.|requests\.(?:get|post|request)|urllib\.request|urllib3\.|aiohttp|http\.(?:Get|Post|Head|DefaultClient)|InsecureSkipVerify|file_get_contents|curl_exec|CURLOPT_SSL_VERIFYPEER|reqwest::|danger_accept_invalid_certs|danger_accept_invalid_hostnames|RestTemplate|RestClient|WebClient|X509TrustManager|puppeteer|playwright|WeasyPrint)\b|\bHttp::(?:get|post|put|patch|delete|withOptions|withoutVerifying)\b|['"]verify['"]\s*=>\s*false\b|\b(?:sharp|fetch|got|ky)\s*\(|\bverify\s*=\s*False\b|text\/event-stream|(?:\b(?:fs|fsPromises)\.(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|unlinkSync)|res\.sendFile)\s*\(|\b(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync)\s*\(\s*path\.(?:join|resolve)\s*\(/,
+    regex: /\b(?:multer|formidable|busboy|UploadFile|FormFile|undici|axios\.|httpx\.|requests\.(?:get|post|request)|urllib\.request|urllib3\.|aiohttp|http\.(?:Get|Post|Head|DefaultClient)|InsecureSkipVerify|rejectUnauthorized|file_get_contents|curl_exec|CURLOPT_SSL_VERIFYPEER|reqwest::|danger_accept_invalid_certs|danger_accept_invalid_hostnames|RestTemplate|RestClient|WebClient|X509TrustManager|puppeteer|playwright|WeasyPrint)\b|\bHttp::(?:get|post|put|patch|delete|withOptions|withoutVerifying)\b|['"]verify['"]\s*=>\s*false\b|\b(?:sharp|fetch|got|ky)\s*\(|\bverify\s*=\s*False\b|text\/event-stream|(?:\b(?:fs|fsPromises)\.(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|unlinkSync)|res\.sendFile)\s*\(|\b(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync)\s*\(\s*path\.(?:join|resolve)\s*\(/,
   },
   {
     type: 'injection_or_deserialization_sink',
@@ -135,7 +138,8 @@ const ENTRY_POINT_PATTERNS = [
   },
 ];
 
-const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
+const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
+const JS_TS_SFC_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro']);
 const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
 const BINARY_CREDENTIAL_EXTS = new Set(['.p12', '.pfx', '.jks', '.keystore', '.kdbx']);
 const SENSITIVE_CREDENTIAL_EXTS = new Set(['.pem', '.key']);
@@ -143,11 +147,11 @@ const SENSITIVE_CREDENTIAL_BASENAME_RE =
   /^(?:credentials|\.npmrc|\.pypirc|\.netrc|\.git-credentials|service[-_]?account(?:[._-][a-z0-9_-]+)?\.json|gcp[-_]?credentials(?:[._-][a-z0-9_-]+)?\.json|firebase[-_]?adminsdk(?:[._-][a-z0-9_-]+)?\.json)$/i;
 const TEXT_CREDENTIAL_CONFIG_EXTS = new Set(['.pem', '.key', '.properties', '.tfvars', '.ini', '.conf', '.cfg']);
 const TEXT_CREDENTIAL_CONFIG_BASENAME_RE =
-  /^(?:credentials|\.npmrc|\.pypirc|\.netrc|\.git-credentials|application(?:[._-][a-z0-9_-]+)?\.(?:properties|ya?ml)|appsettings(?:\.[a-z0-9_-]+)?\.json|service[-_]?account(?:[._-][a-z0-9_-]+)?\.json|gcp[-_]?credentials(?:[._-][a-z0-9_-]+)?\.json|firebase[-_]?adminsdk(?:[._-][a-z0-9_-]+)?\.json)$/i;
+  /^(?:credentials|\.npmrc|\.pypirc|\.netrc|\.git-credentials|(?:application|database|secrets)(?:[._-][a-z0-9_-]+)?\.ya?ml|application(?:[._-][a-z0-9_-]+)?\.properties|appsettings(?:\.[a-z0-9_-]+)?\.json|service[-_]?account(?:[._-][a-z0-9_-]+)?\.json|gcp[-_]?credentials(?:[._-][a-z0-9_-]+)?\.json|firebase[-_]?adminsdk(?:[._-][a-z0-9_-]+)?\.json)$/i;
 const LOCKFILE_JSON_RE = /^(?:package-lock\.json|npm-shrinkwrap\.json|composer\.lock)$/i;
 const APPSETTINGS_OR_SA_JSON_RE =
   /^(?:appsettings(?:\.[a-z0-9_-]+)?\.json|service[-_]?account(?:[._-][a-z0-9_-]+)?\.json|gcp[-_]?credentials(?:[._-][a-z0-9_-]+)?\.json|firebase[-_]?adminsdk(?:[._-][a-z0-9_-]+)?\.json)$/i;
-const SPRING_APP_YAML_RE = /^application(?:[._-][a-z0-9_-]+)?\.ya?ml$/i;
+const YAML_CREDENTIAL_CONFIG_RE = /^(?:application|database|secrets)(?:[._-][a-z0-9_-]+)?\.ya?ml$/i;
 
 function isBinaryCredentialFile(ext) {
   return BINARY_CREDENTIAL_EXTS.has(ext);
@@ -170,9 +174,9 @@ const DOCKER_COMPOSE_RE = /^docker-compose.*\.ya?ml$|^compose.*\.ya?ml$/i;
 const DOCKERFILE_RE = /^Dockerfile(?:\..+)?$|\.Dockerfile$/i;
 const REQUIREMENTS_RE = /^requirements.*\.txt$/i;
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
-const SHELL_SCRIPT_EXTS = new Set(['.sh', '.ps1', '.bat', '.cmd']);
+const SHELL_SCRIPT_EXTS = new Set(['.sh', '.bash', '.ps1', '.bat', '.cmd']);
 const INSTALLER_SCRIPT_RE =
-  /^(?:install|setup|deploy|bootstrap|entrypoint|start|init|run|release|build)(?:[._-].*)?\.(?:sh|ps1|bat|cmd)$/i;
+  /^(?:install|setup|deploy|bootstrap|entrypoint|start|init|run|release|build)(?:[._-].*)?\.(?:sh|bash|ps1|bat|cmd)$/i;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.go$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php)$)/;
 const RED_FLAGS_NOTE =
   'Heuristic single-line pattern leads (with bounded multi-line call lookahead on selected rules; test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST.';
@@ -182,8 +186,18 @@ const RED_FLAG_RULES = [
     id: 'tls_reject_unauthorized_false',
     rule: 'SEC-08',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base) => JS_TS_EXTS.has(ext) || (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
-    regex: /\brejectUnauthorized\s*:\s*false\b|\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0\b/,
+    matchFile: (ext, base) => JS_TS_SFC_EXTS.has(ext) || (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
+    regex:
+      /(?:(?<![.\w$])rejectUnauthorized|['"`]rejectUnauthorized['"`]\s*\]?)\s*:\s*(?:false\b|0(?!\.\d)\b|!\s*(?:true\b|1\b)|!!\s*(?:false\b|0(?!\.\d)\b)|Boolean\s*\(\s*(?:false|0|''|"")\s*\)|null\b|''|""|``)(?=\s*(?:[,;}\)\]]|$))|(?:\brejectUnauthorized|['"`]rejectUnauthorized['"`]\s*\])\s*(?<![=!<>])=(?!=)\s*(?:false\b|0(?!\.\d)\b|!\s*(?:true\b|1\b)|!!\s*(?:false\b|0(?!\.\d)\b)|Boolean\s*\(\s*(?:false|0|''|"")\s*\)|null\b|''|""|``)(?=\s*(?:[,;}\)\]]|$))|(?:\bNODE_TLS_REJECT_UNAUTHORIZED|['"]NODE_TLS_REJECT_UNAUTHORIZED['"]\s*\]?)\s*(?::|(?<![=!<>])=(?!=))\s*['"]?0(?!\.\d)\b['"]?(?=\s*(?:[,;}\)\]]|$))/,
+    customCheck: (lines, idx, match) => {
+      const line = lines[idx] || '';
+      if (/^[^=:]*:/.test(match[0]) && !/NODE_TLS_REJECT_UNAUTHORIZED/.test(match[0])) {
+        const before = line.slice(0, match.index);
+        const lastQ = before.lastIndexOf('?');
+        if (lastQ >= 0 && before.indexOf('{', lastQ) < 0) return false;
+      }
+      return true;
+    },
     message: 'TLS certificate verification disabled in Node.js',
   },
   {
@@ -274,7 +288,7 @@ const RED_FLAG_RULES = [
     id: 'prisma_raw_unsafe',
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex: /\$(?:query|execute)RawUnsafe\s*\(/,
     message: 'Prisma unsafe raw SQL helper ($queryRawUnsafe/$executeRawUnsafe)',
   },
@@ -315,10 +329,10 @@ const RED_FLAG_RULES = [
     id: 'hardcoded_fallback_secret',
     rule: 'SEC-02',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.py',
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext) || ext === '.py',
     regex:
       /(?:\b(?:[A-Z][A-Z0-9_]*_)?(?:SECRET(?:_KEY|_TOKEN)?|APP_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|HMAC_KEY|MASTER_KEY)\b[^\n]{0,30}(?:\|\||\?\?)\s*(?:['"][^'"]{3,}['"]|`[^`${}\n]{3,}`)|\bos\.(?:environ\.get|getenv)\s*\(\s*['"](?:[A-Z][A-Z0-9_]*_)?(?:SECRET(?:_KEY|_TOKEN)?|APP_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|HMAC_KEY|MASTER_KEY)['"]\s*,\s*['"][^'"]{3,}['"]\s*\))/,
-    customCheck: (_lines, _idx, match, ext) => (/^os\./.test(match[0]) ? ext === '.py' : JS_TS_EXTS.has(ext)),
+    customCheck: (_lines, _idx, match, ext) => (/^os\./.test(match[0]) ? ext === '.py' : JS_TS_SFC_EXTS.has(ext)),
     message: 'Hardcoded fallback secret literal in env lookup (fail closed when secret is unset)',
   },
   {
@@ -331,7 +345,7 @@ const RED_FLAG_RULES = [
       isTextCredentialConfigFile(ext, base) ||
       DOCKER_COMPOSE_RE.test(base),
     regex:
-      /(?:\b(?:A(?:KI|SI)A[0-9A-Z]{16}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|sk-proj-[0-9A-Za-z_-]{20,}|sk-ant-api03-[0-9A-Za-z_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{20,}|npm_[0-9A-Za-z]{36}|pypi-[0-9A-Za-z_-]{30,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 |ENCRYPTED )?PRIVATE KEY-----|(?:secret|passw(?:or)?d|pwd|token|api[_-]?key|private[_-]?key|service[_-]?role|sentry[_-]?dsn|database[_-]?url|db[_-]?url|postgres(?:ql)?[_-]?url|mysql[_-]?url|mongodb[_-]?(?:uri|url)|redis[_-]?url|amqp[_-]?url|broker[_-]?url|connection[_-]?string|defaultconnection)[A-Za-z0-9_.-]{0,40}['"]?\s*(?::\s*(?:string|str)\s*)?[:=]|https?:\/\/[^:@/\s]+:[^@/\s]{6,}@|\bpassword\s+\S{8,})/i,
+      /(?:\b(?:A(?:KI|SI)A[0-9A-Z]{16}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|sk-proj-[0-9A-Za-z_-]{20,}|sk-ant-api03-[0-9A-Za-z_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{20,}|npm_[0-9A-Za-z]{36}|pypi-[0-9A-Za-z_-]{30,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 |ENCRYPTED )?PRIVATE KEY-----|(?:secret|passw(?:or)?d|pwd|token|api[_-]?key|private[_-]?key|service[_-]?role|sentry[_-]?dsn|database[_-]?url|db[_-]?url|postgres(?:ql)?[_-]?url|mysql[_-]?url|mongodb[_-]?(?:uri|url)|redis[_-]?url|amqp[_-]?url|broker[_-]?url|connection[_-]?string|defaultconnection)[A-Za-z0-9_.-]{0,40}['"]?\s*(?::\s*(?:string|str)\s*)?[:=]|(?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:@/\s]+:[^@/\s]{6,}@|\bpassword\s+\S{8,})/i,
     customCheck: (lines, idx, match, ext, base) => isHardcodedProviderOrLiteralSecret(lines, idx, match, ext, base),
     message: 'Hardcoded live provider credential, private key, or secret literal in source or config',
   },
@@ -380,18 +394,21 @@ const RED_FLAG_RULES = [
     id: 'node_shell_command_injection',
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /(?:^|[^.\w$])(?:child_process\.)?(?:exec|execSync)\s*\(\s*`[^`\n]*\$\{/,
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
+    regex:
+      /(?:^|[^.\w$])(?:child_process\.)?(?:exec|execSync)\s*\(\s*(?:`[^`\n]{0,512}(?:\$\{|`\s*\+\s*(?:[A-Za-z_$(]|`[^`\n]{0,256}\$\{))|(?:(?:'[^'\n]{0,256}'|"[^"\n]{0,256}")\s*\+\s*){1,4}(?:[A-Za-z_$(]|`[^`\n]{0,256}\$\{)|[A-Za-z_$][A-Za-z0-9_$.]{0,64}(?:\([^()\n]{0,64}\))?\s*\+\s*['"`])/,
     multilineTrigger: /\b(?:child_process\.)?(?:spawn|spawnSync|execFile|execFileSync)\s*\(/,
     multilineMatch: (block) =>
-      extractCallArguments(block).some((arg, argIdx) => argIdx >= 1 && arg.startsWith('{') && /\bshell\s*:\s*true\b/.test(arg)),
-    message: 'Node.js shell command invocation with template interpolation or shell: true (use execFile/spawn with argument array and shell: false)',
+      extractCallArguments(block).some(
+        (arg, argIdx) => argIdx >= 1 && arg.startsWith('{') && /\bshell\s*:\s*true\b/.test(maskQuotedStrings(arg))
+      ),
+    message: 'Node.js shell command invocation with template interpolation, string concatenation, or shell: true (use execFile/spawn with argument array and shell: false)',
   },
   {
     id: 'cors_wildcard_with_credentials',
     rule: 'SEC-15',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.py',
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext) || ext === '.py',
     regex: /(?:origin\s*:\s*(?:['"]\*['"]|true\b)[^\n]{0,256}credentials\s*:\s*true\b|credentials\s*:\s*true\b[^\n]{0,256}origin\s*:\s*(?:['"]\*['"]|true\b)|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][^\n]{0,256}allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[^\n]{0,256}allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
     multilineTrigger: /(?:\bcors\s*\(|\badd_middleware\s*\(|\bCORSMiddleware\s*\(|\bcors(?:Opts|Options|Config)\s*[:=]\s*\{)/,
     multilineRegex: /(?:origin\s*:\s*(?:['"]\*['"]|true\b)[\s\S]{0,512}credentials\s*:\s*true\b|credentials\s*:\s*true\b[\s\S]{0,512}origin\s*:\s*(?:['"]\*['"]|true\b)|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][\s\S]{0,512}allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[\s\S]{0,512}allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
@@ -461,7 +478,7 @@ const RED_FLAG_RULES = [
     id: 'node_vm_run_in_context',
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex: /\bvm\.runIn(?:New|This)?Context\s*\(/,
     message: 'Node.js vm.runIn*Context() is not a security sandbox for untrusted code',
   },
@@ -499,7 +516,7 @@ const RED_FLAG_RULES = [
     id: 'unvalidated_direct_redirect',
     rule: 'WEB-06',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex: /\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\(\s*(?:30[12378]\s*,\s*)?(?:req|request)\.(?:query|params|body)\b/,
     message: 'HTTP redirect receives request input directly without allowlist or same-origin path validation',
   },
@@ -507,7 +524,7 @@ const RED_FLAG_RULES = [
     id: 'direct_req_path_traversal_fs',
     rule: 'SEC-09',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext),
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex:
       /(?:\b(?:fs|fsPromises|res)\.)?(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|unlinkSync|sendFile)\s*\(\s*path\.(?:join|resolve)\s*\([^)\n]*\b(?:req|request)\.(?:query|params|body)\b/,
     customCheck: (_lines, _idx, match) => !/\bpath\.basename\s*\(/.test(match[0]),
@@ -517,8 +534,7 @@ const RED_FLAG_RULES = [
     id: 'iframe_sandbox_scripts_same_origin',
     rule: 'WEB-05',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) =>
-      JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte' || ext === '.html' || ext === '.php' || ext === '.twig',
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext) || ext === '.html' || ext === '.php' || ext === '.twig',
     regex: /\bsandbox\s*=\s*(['"])([^'"\n]{1,512})\1/i,
     customCheck: (_lines, _idx, match) => /\ballow-scripts\b/i.test(match[2]) && /\ballow-same-origin\b/i.test(match[2]),
     message: 'iframe combines allow-scripts and allow-same-origin (breaks sandbox isolation on same-origin content; falsify in Pass 2 if src is strictly cross-origin)',
@@ -527,7 +543,7 @@ const RED_FLAG_RULES = [
     id: 'js_postmessage_wildcard',
     rule: 'WEB-05',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte',
+    matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex: /\bpostMessage\s*\([^()\n;]{1,512},\s*['"`]\*['"`]\s*(?:,[^\n)]{0,128})?\)/,
     useBlockMatcher: true,
     multilineTrigger: /\bpostMessage\s*\(/,
@@ -555,10 +571,43 @@ const RED_FLAG_RULES = [
   },
 ];
 
+function maskQuotedStrings(text) {
+  const out = [];
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+        out.push(' ');
+      } else if (ch === '\\') {
+        escaped = true;
+        out.push(' ');
+      } else if (ch === quote) {
+        quote = null;
+        out.push(ch);
+      } else {
+        out.push(' ');
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out.push(ch);
+      continue;
+    }
+    out.push(ch);
+  }
+  return out.join('');
+}
+
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
   if (ext === '.pem' || ext === '.key' || ext === '.json') return false;
+  if (ext === '.bat' || ext === '.cmd') return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed);
+  if (ext === '.sh' || ext === '.bash' || ext === '.ps1') return trimmed.startsWith('#');
   if (ext === '.properties') return trimmed.startsWith('#') || trimmed.startsWith('!');
   if (ext === '.ini' || ext === '.conf' || ext === '.cfg' || base === 'credentials' || base === '.npmrc' || base === '.pypirc') {
     return trimmed.startsWith('#') || trimmed.startsWith(';');
@@ -592,7 +641,7 @@ function isCommentLine(lineText, ext, base = '') {
     if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext, base).trim();
     return false;
   }
-  if (ext === '.vue' || ext === '.svelte' || ext === '.twig' || ext === '.html') {
+  if (ext === '.vue' || ext === '.svelte' || ext === '.astro' || ext === '.twig' || ext === '.html') {
     if (trimmed.startsWith('<!--')) {
       const end = trimmed.indexOf('-->');
       return end < 0 || !trimmed.slice(end + 3).trim();
@@ -601,10 +650,10 @@ function isCommentLine(lineText, ext, base = '') {
       const end = trimmed.indexOf('#}');
       return end < 0 || !trimmed.slice(end + 2).trim();
     }
-    if ((ext === '.vue' || ext === '.svelte') && trimmed.startsWith('/*')) {
+    if ((ext === '.vue' || ext === '.svelte' || ext === '.astro') && trimmed.startsWith('/*')) {
       return !stripInlineComment(trimmed, ext, base).trim();
     }
-    if ((ext === '.vue' || ext === '.svelte') && trimmed.startsWith('//')) {
+    if ((ext === '.vue' || ext === '.svelte' || ext === '.astro') && trimmed.startsWith('//')) {
       return true;
     }
     return false;
@@ -621,8 +670,11 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.vue',
   '.svelte',
+  '.astro',
   '.go',
   '.rs',
   '.java',
@@ -639,11 +691,14 @@ const BACKTICK_MULTILINE_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.vue',
   '.svelte',
+  '.astro',
   '.go',
 ]);
-const XML_HTML_COMMENT_EXTS = new Set(['.html', '.twig', '.vue', '.svelte']);
+const XML_HTML_COMMENT_EXTS = new Set(['.html', '.twig', '.vue', '.svelte', '.astro']);
 
 function maskMultilineXmlComments(lines, ext) {
   let inXmlComment = false;
@@ -772,19 +827,24 @@ const JS_REGEX_PREV_KEYWORDS = new Set([
   'return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'instanceof', 'new', 'of', 'yield', 'await', 'else', 'do',
 ]);
 
-function readJsRegexLiteralEnd(src, startIdx) {
+function readJsRegexLiteralEnd(src, startIdx, budgetRef = null) {
+  if (startIdx + 1 >= src.length || src[startIdx + 1] === '/' || src[startIdx + 1] === '*') return -1;
   let j = startIdx + 1;
   let inClass = false;
   let escaped = false;
   while (j < src.length) {
+    if (budgetRef) {
+      if (budgetRef.remaining <= 0) return -1;
+      budgetRef.remaining--;
+    }
     const c = src[j];
     if (escaped) {
       escaped = false;
     } else if (c === '\\') {
       escaped = true;
-    } else if (c === '[') {
+    } else if (c === '[' && !inClass) {
       inClass = true;
-    } else if (c === ']') {
+    } else if (c === ']' && inClass) {
       inClass = false;
     } else if (c === '/' && !inClass) {
       let end = j + 1;
@@ -800,7 +860,8 @@ function maskMultilineBlockComments(lines, ext) {
   let inBlock = false;
   let inBacktick = false;
   const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
-  const supportsJsRegex = JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte';
+  const supportsJsRegex = JS_TS_SFC_EXTS.has(ext);
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
   const goRawBacktick = ext === '.go';
   return lines.map((lineText) => {
     if (lineText.length > MAX_LINE_LENGTH) {
@@ -823,6 +884,7 @@ function maskMultilineBlockComments(lines, ext) {
     let verbatim = false;
     let escaped = false;
     let prevTokenType = 'op';
+    const regexBudget = { remaining: lineText.length };
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
       if (inBlock) {
@@ -907,8 +969,8 @@ function maskMultilineBlockComments(lines, ext) {
         i++;
         continue;
       }
-      if (supportsJsRegex && ch === '/' && prevTokenType === 'op') {
-        const reEnd = readJsRegexLiteralEnd(lineText, i);
+      if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+        const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
         if (reEnd > i) {
           out.push(lineText.slice(i, reEnd));
           i = reEnd - 1;
@@ -962,6 +1024,10 @@ function stripDelimitedComment(text, openToken, closeToken) {
 
 function stripInlineComment(lineText, ext, base = '') {
   if (ext === '.pem' || ext === '.key' || ext === '.json' || ext === '.properties') return lineText;
+  if (ext === '.bat' || ext === '.cmd') {
+    const trimmed = lineText.trim();
+    return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed) ? '' : lineText;
+  }
   const isHashConfig =
     ext === '.yml' ||
     ext === '.yaml' ||
@@ -969,6 +1035,9 @@ function stripInlineComment(lineText, ext, base = '') {
     ext === '.conf' ||
     ext === '.cfg' ||
     ext === '.tfvars' ||
+    ext === '.sh' ||
+    ext === '.bash' ||
+    ext === '.ps1' ||
     base.startsWith('.env') ||
     base === 'credentials' ||
     base === '.npmrc' ||
@@ -1046,7 +1115,7 @@ function stripInlineComment(lineText, ext, base = '') {
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
 
   let src = lineText;
-  if ((ext === '.vue' || ext === '.svelte') && src.includes('<!--')) {
+  if ((ext === '.vue' || ext === '.svelte' || ext === '.astro') && src.includes('<!--')) {
     src = stripDelimitedComment(src, '<!--', '-->');
   }
   if (!src.includes('//') && !src.includes('/*') && !(ext === '.php' && src.includes('#'))) {
@@ -1057,8 +1126,11 @@ function stripInlineComment(lineText, ext, base = '') {
   let quote = null;
   let verbatim = false;
   let escaped = false;
-  const supportsJsRegex = JS_TS_EXTS.has(ext) || ext === '.vue' || ext === '.svelte';
+  const supportsJsRegex = JS_TS_SFC_EXTS.has(ext);
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  const isSfcMarkup = ext === '.vue' || ext === '.svelte' || ext === '.astro';
   let prevTokenType = 'op';
+  const regexBudget = { remaining: src.length };
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (quote) {
@@ -1101,7 +1173,14 @@ function stripInlineComment(lineText, ext, base = '') {
       out.push(ch);
       continue;
     }
-    if (ch === '/' && src[i + 1] === '/') break;
+    if (ch === '/' && src[i + 1] === '/') {
+      if (isSfcMarkup && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(src.slice(Math.max(0, i - 16), i))) {
+        out.push('//');
+        i++;
+        continue;
+      }
+      break;
+    }
     if (ch === '/' && src[i + 1] === '*') {
       const end = src.indexOf('*/', i + 2);
       if (end < 0) break;
@@ -1110,8 +1189,8 @@ function stripInlineComment(lineText, ext, base = '') {
       continue;
     }
     if (ext === '.php' && ch === '#' && src[i + 1] !== '[') break;
-    if (supportsJsRegex && ch === '/' && prevTokenType === 'op') {
-      const reEnd = readJsRegexLiteralEnd(src, i);
+    if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && src[i - 1] === '<')) {
+      const reEnd = readJsRegexLiteralEnd(src, i, regexBudget);
       if (reEnd > i) {
         out.push(src.slice(i, reEnd));
         i = reEnd - 1;
@@ -1265,7 +1344,7 @@ const GENERIC_CODE_SECRET_KEY_RE = /^(?:secret|password|passwd|pwd|apiKey|api_ke
 const STRICT_CODE_SECRET_KEY_RE =
   /^(?:(?:[A-Za-z0-9_]*_)?(?:JWT_SECRET|SESSION_SECRET|AUTH_SECRET|NEXTAUTH_SECRET|STRIPE_SECRET_KEY|SECRET_KEY|API_SECRET|APP_SECRET|CLIENT_SECRET|WEBHOOK_SECRET|SIGNING_SECRET|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|PRIVATE_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GOOGLE_API_KEY|GEMINI_API_KEY|AWS_SECRET_ACCESS_KEY|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|POSTGRES_PASSWORD|MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|DB_PASSWORD|DATABASE_URL|POSTGRES_URL|MYSQL_URL|MONGODB_URI|REDIS_URL|SENTRY_DSN)|(?:jwt|session|auth|nextAuth|stripe|api|app|client|webhook|signing|encryption|master|private|serviceRole|openai|anthropic|google|gemini|aws)(?:Secret|SecretKey|PrivateKey|SigningKey|EncryptionKey|ApiKey|ServiceRoleKey|AccessKey)|secret|apiKey|api_key|secretKey|privateKey|signingKey|clientSecret|webhookSecret|accessToken|authToken)$/i;
 const CONFIG_SECRET_KEY_RE =
-  /(?:^|[._-])(?:jwt_?secret|session_?secret|auth_?secret|nextauth_?secret|stripe_?secret_?key|secret_?key|api_?secret|app_?secret|client_?secret|webhook_?secret|signing_?secret|signing_?key|encryption_?key|master_?key|private_?key|openai_?api_?key|anthropic_?api_?key|google_?api_?key|gemini_?api_?key|aws_?secret_?access_?key|supabase_?service_?role_?key|service_?role_?key|sentry_?dsn|auth_?token|access_?token|api_?key|secret|password|passwd|pwd|database_?url|db_?url|postgres(?:ql)?_?url|mysql_?url|mongodb_?(?:uri|url)|redis_?url|amqp_?url|broker_?url|connection_?string|defaultconnection)$/i;
+  /(?:^|[._-])(?:jwt_?secret|session_?secret|auth_?secret|nextauth_?secret|stripe_?secret_?key|secret_?key(?:_?base)?|api_?secret|app_?secret|client_?secret|webhook_?secret|signing_?secret|signing_?key|encryption_?key|master_?key|private_?key|openai_?api_?key|anthropic_?api_?key|google_?api_?key|gemini_?api_?key|aws_?secret_?access_?key|supabase_?service_?role_?key|service_?role_?key|sentry_?dsn|auth_?token|access_?token|api_?key|secret|(?:db|database|admin|redis|postgres|mysql|smtp|master)_?password|password|passwd|pwd|database_?url|db_?url|postgres(?:ql)?_?url|mysql_?url|mongodb_?(?:uri|url)|redis_?url|amqp_?url|broker_?url|connection_?string|defaultconnection)$/i;
 const TRIVIAL_DB_PASS_RE =
   /^(?:postgres|password|root|admin|secret|changeme|example|test|dev|local|123456|12345678|qwerty|pass|user)$/i;
 
@@ -1298,7 +1377,7 @@ function isLikelyRealSecretValue(keyName, rawVal, { isConfig = false } = {}) {
   if (val.length < 8) return false;
   if (val === AWS_DOC_EXAMPLE_SECRET) return false;
   if (PLACEHOLDER_SECRET_RE.test(val)) return false;
-  if (/^\$\{|\{\{|^<[A-Za-z0-9_.\-\s]+>$/.test(val)) return false;
+  if (/^\$\{|\$\(|\{\{|#\{[^}]+\}#$|^@[A-Za-z0-9_.-]+@$|^\*[A-Za-z0-9_.-]+$|^<[A-Za-z0-9_.\-\s]+>$/.test(val)) return false;
   if (/^(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_|FIREBASE_)/i.test(keyName)) return false;
   if (EXCLUDED_SECRET_KEY_SUFFIX_RE.test(keyName)) return false;
 
@@ -1335,6 +1414,33 @@ function isLikelyRealSecretValue(keyName, rawVal, { isConfig = false } = {}) {
   return true;
 }
 
+function isNonPlaceholderConnPass(pass) {
+  const cleaned = String(pass || '').trim();
+  if (cleaned.length < 8) return false;
+  if (cleaned === AWS_DOC_EXAMPLE_SECRET) return false;
+  if (PLACEHOLDER_SECRET_RE.test(cleaned) || TRIVIAL_DB_PASS_RE.test(cleaned)) return false;
+  if (/^(?:\$\{|\$\(|\{\{|#\{[^}]+\}#$|@[A-Za-z0-9_.-]+@$|\*[A-Za-z0-9_.-]+$|<[^>]+>|%[A-Z_][A-Z0-9_]*%$)/i.test(cleaned)) {
+    return false;
+  }
+  return true;
+}
+
+function hasEmbeddedConnectionSecret(lineText) {
+  const connPassRe =
+    /\b(?:Server|Data\s+Source|Host|jdbc:[a-z0-9+.-]+:)[^"'\n]{0,256}?(?:;|[?&])\s*(?:Password|Pwd)\s*=\s*([^;&"'`\n]{8,})/gi;
+  let connMatch;
+  while ((connMatch = connPassRe.exec(lineText)) !== null) {
+    if (isNonPlaceholderConnPass(connMatch[1])) return true;
+  }
+  const dbUriRe =
+    /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:@/\s]+:([^@/\s"'`]{8,})@[^/\s]+/gi;
+  let uriMatch;
+  while ((uriMatch = dbUriRe.exec(lineText)) !== null) {
+    if (isNonPlaceholderConnPass(uriMatch[1])) return true;
+  }
+  return false;
+}
+
 function isNamedSecretConfigLine(lineText, ext, base) {
   if (base === '.netrc') {
     const m = /\bpassword\s+(\S{8,})/i.exec(lineText);
@@ -1348,6 +1454,7 @@ function isNamedSecretConfigLine(lineText, ext, base) {
     const m = /:_authToken\s*=\s*(\S{8,})/i.exec(lineText);
     if (m && isLikelyRealSecretValue('auth_token', m[1], { isConfig: true })) return true;
   }
+  if (hasEmbeddedConnectionSecret(lineText)) return true;
   if (APPSETTINGS_OR_SA_JSON_RE.test(base)) {
     const csMatch = /"[^"]*(?:connection|connstr)[^"]*"\s*:\s*"([^"]*(?:Password|Pwd)\s*=[^"]+)"/i.exec(lineText);
     if (csMatch && isLikelyRealSecretValue('connection_string', csMatch[1], { isConfig: true })) return true;
@@ -1359,8 +1466,8 @@ function isNamedSecretConfigLine(lineText, ext, base) {
     return false;
   }
 
-  // .env*, docker-compose*.yml, application*.yml, .properties, .ini/.conf/.cfg/.tfvars, credentials, .pypirc
-  const isComposeOrYaml = DOCKER_COMPOSE_RE.test(base) || SPRING_APP_YAML_RE.test(base);
+  // .env*, docker-compose*.yml, application*.yml, database*.yml, secrets*.yml, .properties, .ini/.conf/.cfg/.tfvars, credentials, .pypirc
+  const isComposeOrYaml = DOCKER_COMPOSE_RE.test(base) || YAML_CREDENTIAL_CONFIG_RE.test(base);
   const envOrCfgRe = isComposeOrYaml
     ? /^\s*(?:-\s*)?['"]?([A-Za-z_][A-Za-z0-9_.-]{2,80})['"]?\s*(?:=|:)\s*(.+?)\s*$/
     : /^\s*(?:export\s+)?['"]?([A-Za-z_][A-Za-z0-9_.-]{2,80})['"]?\s*(?:=|:)\s*(.+?)\s*$/;
@@ -1378,7 +1485,7 @@ function isNamedSecretConfigLine(lineText, ext, base) {
 }
 
 function isNamedSecretCodeLine(lineText, ext) {
-  if (!JS_TS_EXTS.has(ext) && ext !== '.py') return false;
+  if (!JS_TS_SFC_EXTS.has(ext) && ext !== '.py') return false;
   // Assignment form: [export] [const|let|var] [this.]KEY [: type] = 'literal'|"literal"|`literal`
   const assignRe =
     /(?:^\s*|[;{(,]\s*)(?:export\s+)?(?:(?:const|let|var)\s+)?(?:this\.)?([A-Za-z_][A-Za-z0-9_]{2,64})\s*(?::\s*(?:string|str)\s*)?=\s*('[^'\n]{8,}'|"[^"\n]{8,}"|`[^`${}\n]{8,}`)/g;
@@ -1452,7 +1559,7 @@ function sanitizeOutputPath(p) {
   return String(p ?? '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '');
+    .replace(/[\x00-\x1f\x7f-\x9f\u00ad\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, '');
 }
 
 function isNonEmptyString(value) {
@@ -1485,7 +1592,21 @@ const UNSCANNED_LANGUAGE_EXTS = {
   '.py': 'Python',
   '.rs': 'Rust',
   '.ts': 'TypeScript',
+  '.tsx': 'TypeScript',
+  '.mts': 'TypeScript',
+  '.cts': 'TypeScript',
   '.js': 'JavaScript',
+  '.jsx': 'JavaScript',
+  '.mjs': 'JavaScript',
+  '.cjs': 'JavaScript',
+  '.vue': 'Vue',
+  '.svelte': 'Svelte',
+  '.astro': 'Astro',
+  '.sh': 'Shell',
+  '.bash': 'Shell',
+  '.ps1': 'PowerShell',
+  '.bat': 'Batch',
+  '.cmd': 'Batch',
   '.c': 'C',
   '.cpp': 'C++',
 };
@@ -1802,6 +1923,60 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
   return selected;
 }
 
+const HIGH_PRIORITY_RED_FLAG_RULES = new Set(['SEC-01', 'SEC-02', 'SEC-06', 'SEC-35', 'SEC-36']);
+const LOW_PRIORITY_RED_FLAG_IDS = new Set([
+  'rust_rustls_deprecated_ring',
+  'iframe_sandbox_scripts_same_origin',
+  'js_postmessage_wildcard',
+]);
+
+function getRedFlagPriority(rf) {
+  if (LOW_PRIORITY_RED_FLAG_IDS.has(rf.id)) return 2;
+  if (HIGH_PRIORITY_RED_FLAG_RULES.has(rf.rule)) return 0;
+  return 1;
+}
+
+function selectPrioritizedRedFlags(redFlags, maxRedFlags) {
+  const tiers = [new Map(), new Map(), new Map()];
+  for (const rf of redFlags) {
+    const tierIdx = getRedFlagPriority(rf);
+    const key = `${rf.rule || ''}/${rf.id || ''}`;
+    const bucket = tiers[tierIdx];
+    if (!bucket.has(key)) bucket.set(key, []);
+    bucket.get(key).push(rf);
+  }
+  const tierQueues = tiers.map((bucket) =>
+    [...bucket.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([, items]) => items)
+  );
+  const selected = [];
+  const cursors = tierQueues.map((qs) => qs.map(() => 0));
+  for (let t = 0; t <= 1 && selected.length < maxRedFlags; t++) {
+    for (let qi = 0; qi < tierQueues[t].length && selected.length < maxRedFlags; qi++) {
+      const q = tierQueues[t][qi];
+      if (cursors[t][qi] < q.length) {
+        selected.push(q[cursors[t][qi]++]);
+      }
+    }
+  }
+  for (let t = 0; t < tierQueues.length && selected.length < maxRedFlags; t++) {
+    const qs = tierQueues[t];
+    let progressed = true;
+    while (selected.length < maxRedFlags && progressed) {
+      progressed = false;
+      for (let qi = 0; qi < qs.length; qi++) {
+        if (cursors[t][qi] < qs[qi].length) {
+          selected.push(qs[qi][cursors[t][qi]++]);
+          progressed = true;
+          if (selected.length >= maxRedFlags) break;
+        }
+      }
+    }
+  }
+  return selected;
+}
+
 function computeRecommendedResources(stacks, summaryByCategory = {}) {
   const rec = [];
   const add = (p) => {
@@ -1873,8 +2048,11 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.vue',
   '.svelte',
+  '.astro',
   '.py',
   '.go',
   '.rs',
@@ -1895,7 +2073,72 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
 ]);
 
 const DIAGNOSTIC_CALL_RE =
-  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+
+const JS_REGEX_PREFIX_CHARS = new Set([
+  '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '~', '^', '+', '-', '*', '%', '<', '>',
+]);
+const JS_REGEX_PREFIX_KEYWORDS = new Set([
+  'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete', 'await', 'yield', 'else', 'do', 'new',
+]);
+
+function canStartJsRegexLiteral(lineText, slashIdx, ext) {
+  if (slashIdx + 1 >= lineText.length) return false;
+  const next = lineText[slashIdx + 1];
+  if (next === '/' || next === '*') return false;
+  const isJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  let prev = slashIdx - 1;
+  while (prev >= 0 && (lineText[prev] === ' ' || lineText[prev] === '\t')) prev--;
+  if (prev < 0) return true;
+  const prevCh = lineText[prev];
+  if (isJsx && prevCh === '<' && prev === slashIdx - 1) return false;
+  if (isJsx && next === '>' && prevCh === '}') return false;
+  if (prevCh === '+' && prev > 0 && lineText[prev - 1] === '+') return false;
+  if (prevCh === '-' && prev > 0 && lineText[prev - 1] === '-') return false;
+  if (JS_REGEX_PREFIX_CHARS.has(prevCh)) return true;
+  if (/[A-Za-z0-9_$]/.test(prevCh)) {
+    let start = prev;
+    while (start > 0 && prev - start < 12 && /[A-Za-z0-9_$]/.test(lineText[start - 1])) start--;
+    const word = lineText.slice(start, prev + 1);
+    if (!JS_REGEX_PREFIX_KEYWORDS.has(word)) return false;
+    let beforeWord = start - 1;
+    while (beforeWord >= 0 && (lineText[beforeWord] === ' ' || lineText[beforeWord] === '\t')) beforeWord--;
+    if (beforeWord >= 0 && lineText[beforeWord] === '.') return false;
+    return true;
+  }
+  return false;
+}
+
+function skipJsRegexLiteral(lineText, pos, ext, budgetRef) {
+  if (budgetRef.remaining <= 0 || !canStartJsRegexLiteral(lineText, pos, ext)) return -1;
+  let j = pos + 1;
+  let inClass = false;
+  while (j < lineText.length && budgetRef.remaining > 0) {
+    budgetRef.remaining--;
+    const c = lineText[j];
+    if (c === '\\' && j + 1 < lineText.length) {
+      j += 2;
+      continue;
+    }
+    if (c === '[' && !inClass) {
+      inClass = true;
+      j++;
+      continue;
+    }
+    if (c === ']' && inClass) {
+      inClass = false;
+      j++;
+      continue;
+    }
+    if (c === '/' && !inClass) {
+      j++;
+      while (j < lineText.length && /[A-Za-z]/.test(lineText[j])) j++;
+      return j;
+    }
+    j++;
+  }
+  return -1;
+}
 
 function maskDiagnosticLines(codeLines, ext = '.js') {
   if (!Array.isArray(codeLines) || codeLines.length === 0) return codeLines;
@@ -1917,8 +2160,11 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
     ext === '.jsx' ||
     ext === '.mjs' ||
     ext === '.cjs' ||
+    ext === '.mts' ||
+    ext === '.cts' ||
     ext === '.vue' ||
-    ext === '.svelte';
+    ext === '.svelte' ||
+    ext === '.astro';
   const isRust = ext === '.rs';
   const isGo = ext === '.go';
   const isPy = ext === '.py';
@@ -1929,6 +2175,8 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
   let spanRemaining = 0;
   let inBacktick = false;
   let interpDepth = 0;
+  let interpQuote = null;
+  let interpEsc = false;
 
   return codeLines.map((lineText) => {
     if (!lineText || lineText.length > MAX_LINE_LENGTH) {
@@ -1936,6 +2184,8 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
         diagDepth = 0;
         inBacktick = false;
         interpDepth = 0;
+        interpQuote = null;
+        interpEsc = false;
       }
       return lineText;
     }
@@ -1946,6 +2196,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
 
     const chars = lineText.split('');
     let i = 0;
+    const regexBudget = { remaining: lineText.length };
 
     const scanDiagRange = (startIdx) => {
       let pos = startIdx;
@@ -1953,8 +2204,33 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
         const ch = lineText[pos];
         if (inBacktick) {
           if (interpDepth > 0) {
+            if (interpQuote) {
+              if (interpEsc) interpEsc = false;
+              else if (ch === '\\') interpEsc = true;
+              else if (ch === interpQuote) interpQuote = null;
+              pos++;
+              continue;
+            }
+            if (ch === "'" || ch === '"') {
+              interpQuote = ch;
+              pos++;
+              continue;
+            }
+            if (isJs && ch === '/') {
+              const rxEnd = skipJsRegexLiteral(lineText, pos, ext, regexBudget);
+              if (rxEnd > pos) {
+                pos = rxEnd;
+                continue;
+              }
+            }
             if (ch === '{') interpDepth++;
-            else if (ch === '}') interpDepth--;
+            else if (ch === '}') {
+              interpDepth--;
+              if (interpDepth === 0) {
+                interpQuote = null;
+                interpEsc = false;
+              }
+            }
             pos++;
             continue;
           }
@@ -2021,6 +2297,13 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           pos = j < lineText.length ? j + 1 : lineText.length;
           continue;
         }
+        if (isJs && ch === '/') {
+          const rxEnd = skipJsRegexLiteral(lineText, pos, ext, regexBudget);
+          if (rxEnd > pos) {
+            pos = rxEnd;
+            continue;
+          }
+        }
         if (ch === '"' || (ch === "'" && !isRust)) {
           const quote = ch;
           const isPyFString =
@@ -2076,6 +2359,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
 
     let scanPos = 0;
     let preQuote = null;
+    let preVerbatim = false;
     let preEsc = false;
 
     if (diagDepth > 0) {
@@ -2090,11 +2374,32 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       for (let k = scanPos; k < m.index; k++) {
         const c = lineText[k];
         if (preQuote) {
-          if (preEsc) preEsc = false;
-          else if (c === '\\' && !(isGo && preQuote === '`')) preEsc = true;
-          else if (c === preQuote) preQuote = null;
+          if (preVerbatim) {
+            if (c === '"' && lineText[k + 1] === '"') {
+              k++;
+            } else if (c === '"') {
+              preQuote = null;
+              preVerbatim = false;
+            }
+          } else if (preEsc) {
+            preEsc = false;
+          } else if (c === '\\' && !(isGo && preQuote === '`')) {
+            preEsc = true;
+          } else if (c === preQuote) {
+            preQuote = null;
+          }
+        } else if (isJs && c === '/') {
+          const rxEnd = skipJsRegexLiteral(lineText, k, ext, regexBudget);
+          if (rxEnd > k) {
+            k = rxEnd - 1;
+          }
+        } else if (ext === '.cs' && c === '@' && lineText[k + 1] === '"') {
+          preQuote = '"';
+          preVerbatim = true;
+          k++;
         } else if (c === '"' || (c === "'" && !isRust) || (c === '`' && (isJs || isGo))) {
           preQuote = c;
+          preVerbatim = false;
         }
       }
       scanPos = m.index;
@@ -2107,6 +2412,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       i = scanDiagRange(m.index + m[0].length);
       scanPos = i;
       preQuote = null;
+      preVerbatim = false;
       preEsc = false;
     }
 
@@ -2114,6 +2420,8 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       diagDepth = 0;
       inBacktick = false;
       interpDepth = 0;
+      interpQuote = null;
+      interpEsc = false;
     }
 
     return chars.join('');
@@ -2265,7 +2573,7 @@ function buildInventory(targetDir = '.', options = {}) {
   const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
   const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
-  const returnedRedFlags = redFlagsTruncated ? redFlags.slice(0, maxRedFlags) : redFlags;
+  const returnedRedFlags = redFlagsTruncated ? selectPrioritizedRedFlags(redFlags, maxRedFlags) : redFlags;
 
   return {
     target: sanitizeOutputPath(resolvedRoot),
@@ -3585,6 +3893,128 @@ function runSelfTest() {
         credsAndSecretsInv.red_flags.filter((rf) => rf.file === 'src/redirect-and-fs.js' && rf.id === 'direct_req_path_traversal_fs').length === 1,
       'flags direct res.redirect(req.query.*) and readFileSync(path.join(..., req.query.*)) while allowing path.basename() decoy'
     );
+
+    // Extension coverage (.mts/.cts/.astro/.sh), config secrets (database.yml/secrets.yml/ADO.NET-JDBC), falsy/bracket TLS, and exec concat
+    const extCfgDir = path.join(tmpCov, 'ext-cfg-tls-exec');
+    fs.mkdirSync(path.join(extCfgDir, 'src', 'pages'), { recursive: true });
+    fs.mkdirSync(path.join(extCfgDir, 'config'), { recursive: true });
+    fs.mkdirSync(path.join(extCfgDir, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(extCfgDir, 'src', 'app.mts'),
+      [
+        "const a = { ['rejectUnauthorized']: !true };",
+        "const b = { 'rejectUnauthorized': 0 };",
+        'opts["rejectUnauthorized"] = Boolean(0);',
+        'opts.rejectUnauthorized = null;',
+        "opts.rejectUnauthorized = '';",
+        "const envTls = { env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' } };",
+        'const ternaryObj = useBad ? { rejectUnauthorized: false } : {};',
+        'const safeDyn = { rejectUnauthorized: config.tls };',
+        'const safeUndef = { rejectUnauthorized: undefined };',
+        'const safeTernary = hasTls ? config.rejectUnauthorized : false;',
+        'const safeCoalesce = { rejectUnauthorized: null ?? true };',
+        "if (opts.rejectUnauthorized === false || opts['rejectUnauthorized'] == 0) throw new Error('bad');",
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'src', 'app.cts'),
+      [
+        "execSync('curl ' + targetUrl);",
+        'exec("ping -c 1 " + host);',
+        'exec(userCmd + " --force");',
+        "exec('curl ' + '-s ' + targetUrl);",
+        "exec('echo ' + `hello ${user}`);",
+        "exec(getCmd() + ' --flag');",
+        "exec('echo ' + 'static');",
+        "re.exec('foo ' + targetUrl);",
+        "spawn('echo', ['ok'], { env: { NOTE: 'shell: true' }, shell: false });",
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'src', 'pages', 'index.astro'),
+      [
+        '---',
+        '// rejectUnauthorized: false',
+        'const agent = new https.Agent({ rejectUnauthorized: false });',
+        `const STRIPE_SECRET_KEY = "${'sk_' + 'live_' + synth(24)}";`,
+        '---',
+        '<!-- <iframe sandbox="allow-scripts allow-same-origin" /> -->',
+        '<script>eval(location.hash.slice(1));</script>',
+        '<p>Visit https://example.com</p><iframe sandbox="allow-scripts allow-same-origin" />',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'config', 'database.yml'),
+      [
+        'production:',
+        '  adapter: postgresql',
+        '  password: S3cr3tP4ssw0rd',
+        '  url: postgres://app_admin:S3cr3tP4ssw0rd@db.internal.example.com:5432/app',
+        'development:',
+        '  password: ${DEV_DB_PASS}',
+        '  alias_pw: *default_password',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'config', 'secrets.yml'),
+      'production:\n  jwt_secret: prod-signing-key-9f8e7d6c5b4a2f1e\n  secret_key_base: prod-rails-key-base-9f8e7d6c5b4a2f1e\n  dummy_secret: <INSERT_SECRET>\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'config', 'appsettings.json'),
+      JSON.stringify(
+        {
+          ConnectionStrings: {
+            Default: 'Server=db.internal.example.com;User Id=app_admin;Password=S3cr3tP4ssw0rd;',
+            Safe: 'Server=localhost;User Id=app;Password=<your_password>;',
+            SafeTokens: 'Server=localhost;User Id=app;Password=$(DB_PASSWORD);',
+          },
+          DbPassword: 'prod-db-password-9f8e7d6c',
+        },
+        null,
+        2
+      ) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'config', 'appsettings.Production.json'),
+      '{"ConnectionStrings":{"Real":"Server=db.internal;Password=S3cr3tP4ssw0rd;","Later":"Server=db2.internal;Password=<your_password>;"}}\n'
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'config', 'application.yml'),
+      'spring:\n  datasource:\n    url: jdbc:postgresql://db.internal.example.com:5432/app?user=app_admin&password=S3cr3tP4ssw0rd\n'
+    );
+    fs.writeFileSync(path.join(extCfgDir, 'scripts', 'seed-db.sh'), '#!/bin/sh\necho seed\n');
+    fs.writeFileSync(path.join(extCfgDir, 'scripts', 'install.bash'), '#!/usr/bin/env bash\necho install\n');
+    const extCfgInv = buildInventory(extCfgDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      extCfgInv.red_flags.filter((rf) => rf.file === 'src/app.mts' && rf.id === 'tls_reject_unauthorized_false').length === 7 &&
+        extCfgInv.entry_points.some((ep) => ep.file === 'src/app.mts' && ep.line === 8 && ep.categories.includes('file_upload_or_ssrf')),
+      'scans .mts files, flags bracket/falsy/env/ternary-object rejectUnauthorized (7/7) with 0 FP on undefined/ternary/coalesce/comparison'
+    );
+    assert(
+      extCfgInv.red_flags.filter((rf) => rf.file === 'src/app.cts' && rf.id === 'node_shell_command_injection').length === 6,
+      'scans .cts files and flags single-line exec concat (chained/template/call-return, 6/6) with 0 FP on static literal, regex.exec, or quoted shell:true in spawn env'
+    );
+    assert(
+      extCfgInv.red_flags.some((rf) => rf.file === 'src/pages/index.astro' && rf.id === 'tls_reject_unauthorized_false' && rf.line === 3) &&
+        extCfgInv.red_flags.some((rf) => rf.file === 'src/pages/index.astro' && rf.id === 'hardcoded_provider_or_literal_secret' && rf.line === 4) &&
+        extCfgInv.red_flags.some((rf) => rf.file === 'src/pages/index.astro' && rf.id === 'iframe_sandbox_scripts_same_origin' && rf.line === 8) &&
+        extCfgInv.entry_points.some((ep) => ep.file === 'src/pages/index.astro' && ep.line === 7),
+      'scans .astro files with HTML/JS comment stripping, preserves https:// URLs in markup, flags red flags, and records <script> entry points'
+    );
+    assert(
+      extCfgInv.red_flags.filter((rf) => rf.file === 'config/database.yml' && rf.id === 'hardcoded_provider_or_literal_secret').length === 2 &&
+        extCfgInv.red_flags.filter((rf) => rf.file === 'config/secrets.yml' && rf.id === 'hardcoded_provider_or_literal_secret').length === 2 &&
+        extCfgInv.red_flags.filter((rf) => rf.file === 'config/appsettings.json' && rf.id === 'hardcoded_provider_or_literal_secret').length === 2 &&
+        extCfgInv.red_flags.filter((rf) => rf.file === 'config/appsettings.Production.json' && rf.id === 'hardcoded_provider_or_literal_secret').length === 1 &&
+        extCfgInv.red_flags.filter((rf) => rf.file === 'config/application.yml' && rf.id === 'hardcoded_provider_or_literal_secret').length === 1,
+      'flags secrets in database.yml, secrets.yml (secret_key_base), appsettings.json (ADO.NET + DbPassword), minified same-line appsettings.Production.json, and application.yml JDBC with 0 FP on placeholders'
+    );
+    assert(
+      extCfgInv.entry_points.some((ep) => ep.file === 'scripts/install.bash' && ep.categories.includes('shell_installer')) &&
+        extCfgInv.coverage.complete === false &&
+        extCfgInv.coverage.unscanned_languages.some((l) => l.language === 'Shell' && l.extensions.includes('.sh') && l.extensions.includes('.bash')),
+      'surfaces .bash installer scripts and reports unscanned .sh/.bash scripts in coverage.unscanned_languages with complete=false'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
@@ -3658,14 +4088,14 @@ if (require.main === module) {
         }
         maxFiles = parsed;
       } else if (arg.startsWith('-')) {
-        console.error(`Unknown option for inventory: ${arg}`);
+        console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       } else if (!targetDirSet) {
         targetDir = arg;
         targetDirSet = true;
       } else {
-        console.error(`Unexpected extra argument for inventory: ${arg}`);
+        console.error(`Unexpected extra argument for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       }
@@ -3673,16 +4103,16 @@ if (require.main === module) {
     const resolvedTarget = path.resolve(targetDir || '.');
     try {
       if (!fs.statSync(resolvedTarget).isDirectory()) {
-        console.error(`Invalid inventory target "${targetDir}": not a directory.`);
+        console.error(`Invalid inventory target "${sanitizeOutputPath(targetDir)}": not a directory.`);
         process.exit(1);
       }
     } catch {
-      console.error(`Invalid inventory target "${targetDir}": directory does not exist or is not accessible.`);
+      console.error(`Invalid inventory target "${sanitizeOutputPath(targetDir)}": directory does not exist or is not accessible.`);
       process.exit(1);
     }
     const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
     console.log(JSON.stringify(result, null, 2));
-    if (failOnRedFlags && result.total_red_flags > 0) process.exit(2);
+    if (failOnRedFlags && result.total_red_flags > 0) process.exitCode = 2;
   } else if (command === 'validate') {
     let findingsPath = null;
     let rootDir = null;
@@ -3707,13 +4137,13 @@ if (require.main === module) {
         }
         rootDir = nextVal;
       } else if (arg.startsWith('-')) {
-        console.error(`Unknown option for validate: ${arg}`);
+        console.error(`Unknown option for validate: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       } else if (!findingsPath) {
         findingsPath = arg;
       } else {
-        console.error(`Unexpected extra argument for validate: ${arg}`);
+        console.error(`Unexpected extra argument for validate: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       }
@@ -3731,12 +4161,12 @@ if (require.main === module) {
       }
       raw = JSON.parse(fs.readFileSync(targetFile, 'utf8').replace(/^\uFEFF/, ''));
     } catch (err) {
-      console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
+      console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${sanitizeOutputPath(err.message)}`] }, null, 2));
       process.exit(1);
     }
     const result = validateFindings(raw, { rootDir, requireRoot, requireSnippet });
     console.log(JSON.stringify(result, null, 2));
-    if (!result.valid) process.exit(1);
+    if (!result.valid) process.exitCode = 1;
   } else if (command === 'self-test') {
     runSelfTest();
   } else {
@@ -3770,6 +4200,8 @@ module.exports = {
   maskMultilineBlockComments,
   maskDiagnosticMessageStrings,
   maskDiagnosticLines,
+  sanitizeOutputPath,
+  selectPrioritizedRedFlags,
   checkTraceQuality,
   SHARED_CONTRACT,
   ENTRY_POINT_PATTERNS,
