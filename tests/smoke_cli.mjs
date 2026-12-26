@@ -6,10 +6,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { SARIF_SCHEMA_URI, SARIF_VERSION, buildSarifLog, normalizeSarifUri } from "../cli/sarif.mjs";
-import { hashFileCanonical } from "../cli/integrity.mjs";
+import { SARIF_SCHEMA_URI, SARIF_VERSION, buildSarifLog, normalizeSarifUri, sanitizeSarifText } from "../cli/sarif.mjs";
+import { sanitizeDoctorText } from "../cli/doctor.mjs";
+import { compareHashMaps, hashFileCanonical } from "../cli/integrity.mjs";
 import { formatBaselineSummary } from "../scripts/check-baselines.mjs";
 import { loadTriagedAdvisories, resolveTriageStatus } from "../scripts/check-advisories.mjs";
 
@@ -75,7 +76,9 @@ try {
   const staleFile = path.join(workDir, ".agents", "skills", "sevia-web-security", "scripts", "legacy.js");
   fs.writeFileSync(staleFile, "// stale\n", "utf8");
   run(["--skill", "sevia-web-security", "--target", "agents", "--dir", workDir, "--update"]);
-  assert(!fs.existsSync(staleFile), "--update removes stale files");
+  assert(fs.existsSync(staleFile), "--update without --force preserves unexpected files inside installed skill directory");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", workDir, "--update", "--force"]);
+  assert(!fs.existsSync(staleFile), "--update --force removes stale files and restores verified state");
 
   const marker = JSON.parse(fs.readFileSync(path.join(workDir, ".agents", "skills", "sevia-web-security", ".sevia.json"), "utf8"));
   assert(marker.managed_by === "sevia" && marker.skill === "sevia-web-security", "install writes .sevia.json ownership marker");
@@ -89,17 +92,19 @@ try {
   run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
   assert(fs.existsSync(path.join(foreignDir, "SKILL.md")), "--uninstall leaves foreign skill untouched without --force");
 
-  // Pre-marker sevia install is still recognized via the sevia banner in SKILL.md.
+  // Banner-only SKILL.md without verified SHA-256 .sevia.json is refused without --force and removable with --force.
   fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: sevia-web-security\n---\n> Part of **sevia** (`v1.0.0`).\n", "utf8");
   run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
-  assert(!fs.existsSync(foreignDir), "--uninstall removes banner-only sevia install without marker");
+  assert(fs.existsSync(foreignDir), "--uninstall without --force refuses banner-only install without verified SHA-256 marker");
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall", "--force"]);
+  assert(!fs.existsSync(foreignDir), "--uninstall --force removes banner-only install");
 
   fs.mkdirSync(foreignDir, { recursive: true });
   fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "foreign vendor skill\n", "utf8");
   run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall", "--force"]);
   assert(!fs.existsSync(foreignDir), "--uninstall --force removes foreign skill");
 
-  // Legacy alias mapping (stderr deprecation warning) + .sevia.json-safe automatic migration & foreign legacy protection.
+  // Legacy alias mapping (stderr deprecation warning) + integrity-safe legacy folder preservation unless --force is passed.
   const migDir = path.join(tmp, "legacy-migration");
   const legacySeviaWeb = path.join(migDir, ".agents", "skills", "web-security");
   const legacyForeignMob = path.join(migDir, ".agents", "skills", "mobile-security");
@@ -132,7 +137,15 @@ try {
     "legacy --skill alias emits deprecation warning to stderr"
   );
   assert(fs.existsSync(path.join(migDir, ".agents", "skills", "sevia-web-security", "SKILL.md")), "alias installed sevia-web-security");
-  assert(!fs.existsSync(legacySeviaWeb), "migration cleanly removed sevia-owned legacy web-security folder");
+  assert(fs.existsSync(legacySeviaWeb), "migration without --force leaves unverified legacy web-security folder intact");
+
+  const aliasForceMigrate = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "web-security,mobile-security", "--target", "agents", "--dir", migDir, "--update", "--force"],
+    { encoding: "utf8" }
+  );
+  assert(aliasForceMigrate.status === 0, "legacy --skill alias migration with --force succeeds");
+  assert(!fs.existsSync(legacySeviaWeb), "migration with --force cleanly removes sevia-owned legacy web-security folder");
   assert(
     fs.existsSync(path.join(legacyForeignMob, "SKILL.md")) &&
       fs.readFileSync(path.join(legacyForeignMob, "SKILL.md"), "utf8").includes("foreign third-party"),
@@ -1823,6 +1836,697 @@ try {
   assert(strictUpdate.status === 0, "--update restores tampered skill cleanly");
   const docRestored = runStrictDoctor();
   assert(docRestored.status === 0 && docRestored.stdout.includes("verified"), "--doctor --strict passes again after --update");
+
+  // Destructive CLI integrity guard: --uninstall and --update without --force refuse forged markers, extra files, modified files, and version_mismatch
+  const forgedRoot = path.join(tmp, "forged-uninstall-guard");
+  const forgedSkillDir = path.join(forgedRoot, ".claude", "skills", "sevia-web-security");
+  const forgedNotesDir = path.join(forgedSkillDir, "notes");
+  const forgedKeepFile = path.join(forgedNotesDir, "keep.txt");
+  const forgedSkillMd = path.join(forgedSkillDir, "SKILL.md");
+  const forgedMarkerPath = path.join(forgedSkillDir, ".sevia.json");
+  fs.mkdirSync(forgedNotesDir, { recursive: true });
+  fs.writeFileSync(forgedSkillMd, "# custom in-house skill\n", "utf8");
+  fs.writeFileSync(forgedKeepFile, "important\n", "utf8");
+  fs.writeFileSync(
+    forgedMarkerPath,
+    JSON.stringify({ managed_by: "sevia", skill: "sevia-web-security", version: "2.0.1" }),
+    "utf8"
+  );
+  const forgedUninstall = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "claude", "--dir", forgedRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    forgedUninstall.status === 0 &&
+      fs.existsSync(forgedKeepFile) &&
+      fs.readFileSync(forgedKeepFile, "utf8") === "important\n" &&
+      forgedUninstall.stdout.includes("failed integrity verification"),
+    "--uninstall without --force refuses hashless forged .sevia.json and preserves foreign notes/keep.txt"
+  );
+  const forgedUpdate = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "claude", "--dir", forgedRoot, "--update"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    forgedUpdate.status === 0 &&
+      fs.existsSync(forgedKeepFile) &&
+      fs.readFileSync(forgedSkillMd, "utf8").includes("custom in-house skill"),
+    "--update without --force refuses hashless forged .sevia.json and preserves custom files"
+  );
+
+  // Self-signed forged .sevia.json WITH matching SHA-256 hashes (both current version and older version_mismatch) must also be refused
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+  const selfSignedHashes = {
+    "SKILL.md": hashFileCanonical(forgedSkillMd),
+    "notes/keep.txt": hashFileCanonical(forgedKeepFile),
+  };
+  for (const spoofedVer of [pkgVersion, "2.0.1"]) {
+    fs.writeFileSync(
+      forgedMarkerPath,
+      JSON.stringify({ managed_by: "sevia", skill: "sevia-web-security", version: spoofedVer, files: selfSignedHashes }, null, 2),
+      "utf8"
+    );
+    const resUn = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "claude", "--dir", forgedRoot, "--uninstall"],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resUn.status === 0 && fs.existsSync(forgedKeepFile),
+      `--uninstall without --force refuses self-signed forged marker (version=${spoofedVer}) and preserves notes/keep.txt`
+    );
+    const resUp = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "claude", "--dir", forgedRoot, "--update"],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resUp.status === 0 && fs.existsSync(forgedKeepFile),
+      `--update without --force refuses self-signed forged marker (version=${spoofedVer}) and preserves notes/keep.txt`
+    );
+  }
+
+  // Genuine install: extra file, modified SKILL.md, and version_mismatch each block --uninstall/--update without --force and preserve pointer block
+  const genuineRoot = path.join(tmp, "genuine-integrity-lifecycle");
+  fs.mkdirSync(genuineRoot, { recursive: true });
+  const genuineAgentsDoc = path.join(genuineRoot, "AGENTS.md");
+  fs.writeFileSync(
+    genuineAgentsDoc,
+    "# Rules\n\n<!-- sevia:start -->\n## Security Skills (sevia)\n\n1. Apply the installed security skill(s): `sevia-web-security`.\n<!-- sevia:end -->\n",
+    "utf8"
+  );
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot], strictEnv);
+  const genuineSkillDir = path.join(genuineRoot, ".agents", "skills", "sevia-web-security");
+  const genuineExtra = path.join(genuineSkillDir, "notes", "keep.txt");
+  fs.mkdirSync(path.dirname(genuineExtra), { recursive: true });
+  fs.writeFileSync(genuineExtra, "user note\n", "utf8");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
+  assert(
+    fs.existsSync(genuineExtra) && fs.readFileSync(genuineAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
+    "--uninstall without --force refuses when extra notes/keep.txt exists and preserves AGENTS.md pointer"
+  );
+  fs.rmSync(path.dirname(genuineExtra), { recursive: true, force: true });
+
+  const genuineSkillMd = path.join(genuineSkillDir, "SKILL.md");
+  fs.appendFileSync(genuineSkillMd, "\n<!-- local edit -->\n", "utf8");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
+  assert(
+    fs.existsSync(genuineSkillMd) && fs.readFileSync(genuineSkillMd, "utf8").includes("local edit"),
+    "--uninstall without --force refuses when SKILL.md was modified"
+  );
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update"], strictEnv);
+  assert(
+    fs.readFileSync(genuineSkillMd, "utf8").includes("local edit"),
+    "--update without --force refuses to overwrite modified SKILL.md"
+  );
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update", "--force"], strictEnv);
+  assert(
+    !fs.readFileSync(genuineSkillMd, "utf8").includes("local edit"),
+    "--update --force restores pristine SKILL.md"
+  );
+
+  const genuineMarkerPath = path.join(genuineSkillDir, ".sevia.json");
+  const genuineMarker = JSON.parse(fs.readFileSync(genuineMarkerPath, "utf8"));
+  genuineMarker.version = "2.0.1";
+  fs.writeFileSync(genuineMarkerPath, `${JSON.stringify(genuineMarker, null, 2)}\n`, "utf8");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
+  assert(fs.existsSync(genuineSkillDir), "--uninstall without --force refuses version_mismatch install");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update"], strictEnv);
+  assert(
+    JSON.parse(fs.readFileSync(genuineMarkerPath, "utf8")).version === "2.0.1",
+    "--update without --force refuses version_mismatch install"
+  );
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update", "--force"], strictEnv);
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
+  assert(
+    !fs.existsSync(genuineSkillDir) && !fs.readFileSync(genuineAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
+    "verified install uninstalls cleanly without --force and removes managed pointer block"
+  );
+
+  // SARIF truncation accuracy: >200 entry points with 1 red flag must report sarif_results_truncated=false
+  const sarifEntryTruncUnit = buildSarifLog(
+    {
+      platform: "web",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_entry_points: 250,
+      truncated: true,
+      total_red_flags: 1,
+      red_flags_truncated: false,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", file: "a.js", line: 1, message: "TLS disabled" },
+      ],
+    },
+    { toolVersion: pkgVersion }
+  );
+  assert(
+    sarifEntryTruncUnit.runs[0].results.length === 1 &&
+      sarifEntryTruncUnit.runs[0].invocations[0].properties.sarif_results_truncated === false,
+    "buildSarifLog reports sarif_results_truncated=false when only entry_points truncated=true and red_flags_truncated=false"
+  );
+  const sarifDirectRedFlagsTruncUnit = buildSarifLog(
+    {
+      platform: "web",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 101,
+      truncated: true,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "tls_reject_unauthorized_false", rule: "SEC-08", file: "a.js", line: 1, message: "TLS disabled" },
+      ],
+    },
+    { toolVersion: pkgVersion }
+  );
+  assert(
+    sarifDirectRedFlagsTruncUnit.runs[0].invocations[0].properties.sarif_results_truncated === true,
+    "buildSarifLog preserves fallback truncated=true handling when red_flags_truncated is omitted"
+  );
+
+  const manyEntriesDir = path.join(tmp, "many-entries-one-flag");
+  fs.mkdirSync(path.join(manyEntriesDir, "src"), { recursive: true });
+  const entryLines = [];
+  for (let i = 0; i < 215; i++) {
+    entryLines.push(`app.get("/r${i}", h);`);
+  }
+  entryLines.push("const tlsAgent = { rejectUnauthorized: false };");
+  fs.writeFileSync(path.join(manyEntriesDir, "src", "routes.js"), `${entryLines.join("\n")}\n`, "utf8");
+  const manyEntriesJsonRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", manyEntriesDir, "--platform", "web"],
+    { encoding: "utf8" }
+  );
+  const manyEntriesJson = JSON.parse(manyEntriesJsonRes.stdout);
+  assert(
+    manyEntriesJsonRes.status === 0 &&
+      manyEntriesJson.truncated === true &&
+      manyEntriesJson.red_flags_truncated === false &&
+      manyEntriesJson.total_red_flags === 1,
+    "fixture with >200 entry points and 1 red flag has entry_points truncated=true and red_flags_truncated=false"
+  );
+  const manyEntriesSarifRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", manyEntriesDir, "--platform", "web", "--format", "sarif"],
+    { encoding: "utf8" }
+  );
+  const manyEntriesSarif = JSON.parse(manyEntriesSarifRes.stdout);
+  assert(
+    manyEntriesSarifRes.status === 0 &&
+      manyEntriesSarif.runs[0].results.length === 1 &&
+      manyEntriesSarif.runs[0].invocations[0].properties.sarif_results_truncated === false,
+    "CLI --format sarif reports sarif_results_truncated=false with >200 entry points and 1 red flag"
+  );
+
+  // Invisible Unicode format & C1 control sanitization across SARIF, doctor, and CLI display paths
+  const dirtyUnicode =
+    "src/\u200bzwsp-\u200elrm-\u200frlm-\u2028ls-\u2029ps-\u00adshy-\u{E0041}\u{E0042}tag-\x7f\x85\x9bcafé.js";
+  const cleanedSarifText = sanitizeSarifText(dirtyUnicode);
+  const cleanedDoctorText = sanitizeDoctorText(dirtyUnicode);
+  const cleanedSarifUri = normalizeSarifUri(dirtyUnicode);
+  assert(
+    cleanedSarifText === "src/zwsp-lrm-rlm-ls-ps-shy-tag-café.js" &&
+      cleanedDoctorText === "src/zwsp-lrm-rlm-ls-ps-shy-tag-café.js" &&
+      cleanedSarifUri === "src/zwsp-lrm-rlm-ls-ps-shy-tag-caf%C3%A9.js",
+    `SARIF and doctor text sanitizers strip ZWSP/LRM/RLM/LS/PS/SHY/TAG/C1 while preserving printable Unicode (got ${JSON.stringify({
+      cleanedSarifText,
+      cleanedDoctorText,
+      cleanedSarifUri,
+    })})`
+  );
+  const dirtyOutErr = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", envOnlyDir, "--format", "sarif", "--output", path.join(fpFile, "out\u200b\u200e\u202e\u2028\u00ad\u{E0041}\x9b.sarif")],
+    { encoding: "utf8" }
+  );
+  assert(
+    dirtyOutErr.status !== 0 &&
+      !/[\u200b\u200e\u200f\u2028\u2029\u202e\u00ad\u{E0041}\x7f-\x9f]/u.test(dirtyOutErr.stderr + dirtyOutErr.stdout),
+    "CLI display path and error sanitization strips invisible Unicode format and C1 control characters on failing --output"
+  );
+
+  // Programmatic buildSarifLog() metadata sanitization (platform, unscanned_languages, recommended_resources)
+  const dirtySarifMeta = buildSarifLog(
+    {
+      platform: "web\u200b\u202e\x9b",
+      total_files_walked: 1,
+      total_files_scanned: 0,
+      total_red_flags: 0,
+      recommended_resources: ["resources/01\u200b\x9b.md"],
+      coverage: {
+        complete: false,
+        files_walked: 1,
+        files_pattern_scanned: 0,
+        unscanned_languages: [{ language: "Ruby\u200b\u202e\x9b", extensions: [".rb"], files: 1, directories: ["src\u200b"] }],
+      },
+      red_flags: [],
+    },
+    { toolVersion: pkgVersion }
+  );
+  assert(
+    !/[\u200b\u200e\u200f\u2028\u2029\u202e\u00ad\u{E0041}\x7f-\x9f]/u.test(JSON.stringify(dirtySarifMeta)),
+    "buildSarifLog sanitizes platform, unscanned_languages, and recommended_resources against invisible Unicode and C1 controls"
+  );
+
+  // Prototype-property filenames (toString, constructor) never bypass integrity checks across compareHashMaps, doctor, uninstall, or update
+  const protoHash = "a".repeat(64);
+  const protoDiff = compareHashMaps({ "SKILL.md": protoHash }, { "SKILL.md": protoHash, toString: protoHash, constructor: protoHash });
+  assert(
+    protoDiff.ok === false &&
+      protoDiff.unexpected.includes("toString") &&
+      protoDiff.unexpected.includes("constructor"),
+    "compareHashMaps uses Object.hasOwn and catches prototype-property filenames (toString, constructor)"
+  );
+  const protoRoot = path.join(tmp, "proto-filename-guard");
+  fs.mkdirSync(protoRoot, { recursive: true });
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot], strictEnv);
+  const protoSkillDir = path.join(protoRoot, ".agents", "skills", "sevia-web-security");
+  const protoFile = path.join(protoSkillDir, "toString");
+  fs.writeFileSync(protoFile, "injected payload\n", "utf8");
+  const protoDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--strict", "--dir", protoRoot],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    protoDoc.status === 1 &&
+      protoDoc.stdout.includes("toString") &&
+      protoDoc.stdout.includes("--update --force"),
+    "--doctor --strict detects prototype-property file 'toString' and recommends --update --force"
+  );
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--uninstall"], strictEnv);
+  assert(fs.existsSync(protoFile), "--uninstall without --force refuses when prototype-property file 'toString' is present");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--update"], strictEnv);
+  assert(fs.existsSync(protoFile), "--update without --force refuses when prototype-property file 'toString' is present");
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--update", "--force"], strictEnv);
+  assert(!fs.existsSync(protoFile), "--update --force clears injected 'toString' file and restores clean state");
+
+  // Shared AGENTS.md pointer survives uninstall when another sharing target remains installed or skipped
+  const sharedPtrRoot = path.join(tmp, "shared-pointer-root");
+  fs.mkdirSync(sharedPtrRoot, { recursive: true });
+  const sharedAgentsDoc = path.join(sharedPtrRoot, "AGENTS.md");
+  fs.writeFileSync(
+    sharedAgentsDoc,
+    "# Project Rules\n\n<!-- sevia:start -->\n## Security Skills (sevia)\n\n1. Apply the installed security skill(s) in `.agents/skills`: `sevia-web-security`.\n<!-- sevia:end -->\n",
+    "utf8"
+  );
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", sharedPtrRoot], strictEnv);
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", sharedPtrRoot], strictEnv);
+  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", sharedPtrRoot, "--uninstall"], strictEnv);
+  const agentsAfterFirstUn = fs.readFileSync(sharedAgentsDoc, "utf8");
+  assert(
+    agentsAfterFirstUn.includes("<!-- sevia:start -->") &&
+      agentsAfterFirstUn.includes(".cursor/skills") &&
+      !agentsAfterFirstUn.includes(".agents/skills"),
+    "uninstalling agents preserves shared AGENTS.md pointer for remaining cursor install and updates skill path to .cursor/skills"
+  );
+  fs.writeFileSync(path.join(sharedPtrRoot, ".cursor", "skills", "sevia-web-security", "local-extra.txt"), "keep\n", "utf8");
+  run(["--skill", "sevia-web-security", "--target", "all", "--dir", sharedPtrRoot, "--uninstall"], strictEnv);
+  assert(
+    fs.existsSync(path.join(sharedPtrRoot, ".cursor", "skills", "sevia-web-security", "local-extra.txt")) &&
+      fs.readFileSync(sharedAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
+    "--target all --uninstall skips tampered cursor install and preserves shared AGENTS.md pointer"
+  );
+  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", sharedPtrRoot, "--uninstall", "--force"], strictEnv);
+  assert(
+    !fs.readFileSync(sharedAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
+    "uninstalling final sharing target removes managed AGENTS.md pointer block"
+  );
+
+  // --custom-dir rejects symlinked ancestors, non-TTY --update --force --custom-dir requires --yes, and non-directory dest never crashes with ENOTDIR
+  const symCustomBase = path.join(tmp, "sym-custom-base");
+  const symCustomOutside = path.join(tmp, "sym-custom-outside");
+  fs.mkdirSync(symCustomBase, { recursive: true });
+  fs.mkdirSync(symCustomOutside, { recursive: true });
+  const symCustomParent = path.join(symCustomBase, "linked-parent");
+  fs.symlinkSync(symCustomOutside, symCustomParent, process.platform === "win32" ? "junction" : "dir");
+  const symCustomPath = path.join(symCustomParent, "skills");
+  for (const extra of [[], ["--update"], ["--uninstall"]]) {
+    const res = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--custom-dir", symCustomPath, ...extra],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      res.status !== 0 && !fs.existsSync(path.join(symCustomOutside, "skills")),
+      `--custom-dir rejects symlinked ancestor directory (flags: ${extra.join(" ") || "install"})`
+    );
+  }
+
+  const updateForceCustomRoot = path.join(tmp, "update-force-custom");
+  const updateForceSkillDir = path.join(updateForceCustomRoot, "sevia-web-security");
+  fs.mkdirSync(updateForceSkillDir, { recursive: true });
+  fs.writeFileSync(path.join(updateForceSkillDir, "SKILL.md"), "# foreign custom skill\n", "utf8");
+  const updateForceNoYes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--custom-dir", updateForceCustomRoot, "--update", "--force"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    updateForceNoYes.status !== 0 && fs.readFileSync(path.join(updateForceSkillDir, "SKILL.md"), "utf8").includes("foreign custom skill"),
+    "non-TTY --update --force --custom-dir fails closed without --yes and preserves foreign skill"
+  );
+  const updateForceWithYes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--custom-dir", updateForceCustomRoot, "--update", "--force", "--yes"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    updateForceWithYes.status === 0 && fs.existsSync(path.join(updateForceSkillDir, ".sevia.json")),
+    "non-TTY --update --force --custom-dir succeeds when explicit --yes is passed"
+  );
+
+  const nonDirRoot = path.join(tmp, "nondir-dest-root");
+  fs.mkdirSync(path.join(nonDirRoot, ".agents", "skills"), { recursive: true });
+  const regularFileDest = path.join(nonDirRoot, ".agents", "skills", "sevia-web-security");
+  fs.writeFileSync(regularFileDest, "regular file blocking skill path\n", "utf8");
+  const nonDirInstall = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", nonDirRoot],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    nonDirInstall.status === 0 && fs.lstatSync(regularFileDest).isFile(),
+    "install skips regular file at skill destination without crashing with ENOTDIR"
+  );
+  const nonDirUninstall = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", nonDirRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    nonDirUninstall.status === 0 && fs.lstatSync(regularFileDest).isFile(),
+    "--uninstall without --force skips regular file at skill destination without ENOTDIR"
+  );
+  const nonDirUninstallForce = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", nonDirRoot, "--uninstall", "--force"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    nonDirUninstallForce.status === 0 && !fs.existsSync(regularFileDest),
+    "--uninstall --force removes regular file at skill destination cleanly"
+  );
+
+  // --doctor --strict flags symlinked target parent (.agents) and stripped skill directory missing both SKILL.md and .sevia.json
+  const docParentSymRoot = path.join(tmp, "doc-parent-sym");
+  const docParentOutside = path.join(tmp, "doc-parent-outside");
+  fs.mkdirSync(docParentSymRoot, { recursive: true });
+  fs.mkdirSync(path.join(docParentOutside, "skills", "sevia-web-security"), { recursive: true });
+  fs.symlinkSync(docParentOutside, path.join(docParentSymRoot, ".agents"), process.platform === "win32" ? "junction" : "dir");
+  const docParentSymRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--strict", "--dir", docParentSymRoot],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    docParentSymRes.status === 1 && docParentSymRes.stdout.includes("symlink"),
+    "--doctor --strict exits 1 when target parent directory (.agents) is a symlink/junction"
+  );
+
+  const docStrippedEmptyRoot = path.join(tmp, "doc-stripped-empty");
+  fs.mkdirSync(path.join(docStrippedEmptyRoot, ".agents", "skills", "sevia-web-security"), { recursive: true });
+  const docStrippedEmptyRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--strict", "--dir", docStrippedEmptyRoot],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    docStrippedEmptyRes.status === 1,
+    "--doctor --strict exits 1 when installed skill directory is stripped of both SKILL.md and .sevia.json"
+  );
+
+  // capacitor.config.mts and drizzle.config.mts trigger mobile/data auto-detection
+  const mtsCfgRoot = path.join(tmp, "mts-config-autodetect");
+  fs.mkdirSync(mtsCfgRoot, { recursive: true });
+  fs.writeFileSync(path.join(mtsCfgRoot, "capacitor.config.mts"), "export default { appId: 'com.example.app' };\n", "utf8");
+  fs.writeFileSync(path.join(mtsCfgRoot, "drizzle.config.mts"), "export default { dialect: 'postgresql' };\n", "utf8");
+  const mtsCfgInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", mtsCfgRoot],
+    { encoding: "utf8", env: strictEnv }
+  );
+  const mtsCfgJson = JSON.parse(mtsCfgInv.stdout);
+  assert(
+    mtsCfgInv.status === 0 &&
+      Array.isArray(mtsCfgJson.platforms) &&
+      mtsCfgJson.platforms.includes("mobile") &&
+      mtsCfgJson.platforms.includes("data"),
+    "capacitor.config.mts and drizzle.config.mts auto-route inventory to mobile and data guards"
+  );
+
+  // Backpressured >64 KiB pipe output must arrive complete without truncation across CLI and all five guards
+  const runPipedBackpressured = (scriptArgs, delayMs = 35) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, scriptArgs, {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: strictEnv,
+      });
+      child.stdout.pause();
+      const outChunks = [];
+      const errChunks = [];
+      child.stdout.on("data", (chunk) => outChunks.push(chunk));
+      child.stderr.on("data", (chunk) => errChunks.push(chunk));
+      child.on("error", reject);
+      const timer = setTimeout(() => {
+        child.stdout.resume();
+      }, delayMs);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({
+          status: code,
+          stdout: Buffer.concat(outChunks).toString("utf8"),
+          stderr: Buffer.concat(errChunks).toString("utf8"),
+        });
+      });
+    });
+
+  const bigPipeDir = path.join(tmp, "big-pipe-fixture");
+  fs.mkdirSync(path.join(bigPipeDir, "src"), { recursive: true });
+  fs.mkdirSync(path.join(bigPipeDir, "mobile"), { recursive: true });
+  fs.mkdirSync(path.join(bigPipeDir, "desktop"), { recursive: true });
+  fs.mkdirSync(path.join(bigPipeDir, "infra"), { recursive: true });
+  fs.mkdirSync(path.join(bigPipeDir, "db"), { recursive: true });
+  fs.writeFileSync(path.join(bigPipeDir, "package.json"), '{"name":"big-pipe"}\n', "utf8");
+  for (let i = 0; i < 320; i++) {
+    fs.writeFileSync(
+      path.join(bigPipeDir, "src", `r${i}.js`),
+      `app.get("/a${i}", h);\nconst secret${i} = process.env.JWT_SECRET || "hardcoded-pipe-secret-${i}";\n`,
+      "utf8"
+    );
+    const mobSubDir = path.join(bigPipeDir, "mobile", `m_${i}`);
+    fs.mkdirSync(mobSubDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(mobSubDir, "AndroidManifest.xml"),
+      `<manifest><application android:debuggable="true" /></manifest>\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(bigPipeDir, "desktop", `main_${i}.js`),
+      `new BrowserWindow({ webPreferences: { nodeIntegration: true, contextIsolation: false } });\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(bigPipeDir, "infra", `net_${i}.tf`),
+      `resource "aws_launch_template" "t${i}" { metadata_options { http_tokens = "optional" } }\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(bigPipeDir, "db", `m${i}.sql`),
+      `ALTER TABLE app.t_${i} DISABLE ROW LEVEL SECURITY;\n`,
+      "utf8"
+    );
+  }
+
+  const cliPipeJson = await runPipedBackpressured([
+    path.join(ROOT, "cli", "index.mjs"),
+    "inventory",
+    bigPipeDir,
+    "--platform",
+    "all",
+    "--format",
+    "json",
+  ]);
+  assert(
+    cliPipeJson.status === 0 && Buffer.byteLength(cliPipeJson.stdout, "utf8") > 65536 && JSON.parse(cliPipeJson.stdout).platforms.length === 5,
+    `CLI piped JSON >64 KiB arrives complete with exit 0 (bytes=${Buffer.byteLength(cliPipeJson.stdout, "utf8")}, status=${cliPipeJson.status})`
+  );
+
+  const cliPipeJsonFail = await runPipedBackpressured([
+    path.join(ROOT, "cli", "index.mjs"),
+    "inventory",
+    bigPipeDir,
+    "--platform",
+    "all",
+    "--format",
+    "json",
+    "--fail-on-red-flags",
+  ]);
+  assert(
+    cliPipeJsonFail.status === 2 &&
+      Buffer.byteLength(cliPipeJsonFail.stdout, "utf8") > 65536 &&
+      JSON.parse(cliPipeJsonFail.stdout).total_red_flags > 0,
+    `CLI piped JSON --fail-on-red-flags >64 KiB arrives complete with exit 2 (bytes=${Buffer.byteLength(cliPipeJsonFail.stdout, "utf8")}, status=${cliPipeJsonFail.status})`
+  );
+
+  const cliPipeSarifFail = await runPipedBackpressured([
+    path.join(ROOT, "cli", "index.mjs"),
+    "inventory",
+    bigPipeDir,
+    "--platform",
+    "all",
+    "--format",
+    "sarif",
+    "--fail-on-red-flags",
+  ]);
+  assert(
+    cliPipeSarifFail.status === 2 &&
+      Buffer.byteLength(cliPipeSarifFail.stdout, "utf8") > 65536 &&
+      JSON.parse(cliPipeSarifFail.stdout).version === SARIF_VERSION,
+    `CLI piped SARIF --fail-on-red-flags >64 KiB arrives complete with exit 2 (bytes=${Buffer.byteLength(cliPipeSarifFail.stdout, "utf8")}, status=${cliPipeSarifFail.status})`
+  );
+
+  const guardPipeSpecs = [
+    ["web", path.join(ROOT, "skills", "sevia-web-security", "scripts", "audit-guard.cjs"), path.join(bigPipeDir, "src")],
+    ["mobile", path.join(ROOT, "skills", "sevia-mobile-security", "scripts", "mobile-guard.cjs"), path.join(bigPipeDir, "mobile")],
+    ["desktop", path.join(ROOT, "skills", "sevia-desktop-security", "scripts", "desktop-guard.cjs"), path.join(bigPipeDir, "desktop")],
+    ["cloud", path.join(ROOT, "skills", "sevia-cloud-security", "scripts", "cloud-guard.cjs"), path.join(bigPipeDir, "infra")],
+    ["data", path.join(ROOT, "skills", "sevia-data-security", "scripts", "data-guard.cjs"), path.join(bigPipeDir, "db")],
+  ];
+  for (const [label, scriptPath, subDir] of guardPipeSpecs) {
+    const res = await runPipedBackpressured([
+      scriptPath,
+      "inventory",
+      subDir,
+      "--max-entries",
+      "0",
+      "--max-red-flags",
+      "0",
+      "--fail-on-red-flags",
+    ]);
+    const byteLen = Buffer.byteLength(res.stdout, "utf8");
+    let parsed = null;
+    try {
+      parsed = JSON.parse(res.stdout);
+    } catch {
+      parsed = null;
+    }
+    assert(
+      res.status === 2 && byteLen > 65536 && parsed && parsed.total_red_flags >= 300,
+      `${label} guard piped inventory --fail-on-red-flags >64 KiB arrives complete with exit 2 (bytes=${byteLen}, status=${res.status})`
+    );
+  }
+
+  // Guard validate piped output >64 KiB with invalid findings also drains completely with exit 1
+  const bigInvalidFindingsPath = path.join(tmp, "big-invalid-findings.json");
+  const badFindings = [];
+  for (let i = 0; i < 450; i++) {
+    badFindings.push({
+      id: `BAD-${i}`,
+      rule: "SEC-99",
+      status: "EXPLOITABLE",
+      severity: "HIGH",
+      location: `missing/file_${i}.js:999`,
+    });
+  }
+  fs.writeFileSync(bigInvalidFindingsPath, JSON.stringify({ findings: badFindings }), "utf8");
+  const bigValPipe = await runPipedBackpressured([
+    path.join(ROOT, "skills", "sevia-web-security", "scripts", "audit-guard.cjs"),
+    "validate",
+    bigInvalidFindingsPath,
+    "--root",
+    bigPipeDir,
+  ]);
+  const bigValBytes = Buffer.byteLength(bigValPipe.stdout, "utf8");
+  assert(
+    bigValPipe.status === 1 && bigValBytes > 65536 && JSON.parse(bigValPipe.stdout).valid === false,
+    `guard piped validate >64 KiB arrives complete with exit 1 (bytes=${bigValBytes}, status=${bigValPipe.status})`
+  );
+
+  // Extension coverage (.mts/.cts/.astro/.sh) + Astro auto-detect + app-config YAML/JSON secrets across CLI --platform all
+  const extAndCfgDir = path.join(tmp, "ext-and-cfg-cli");
+  fs.mkdirSync(path.join(extAndCfgDir, "src", "pages"), { recursive: true });
+  fs.mkdirSync(path.join(extAndCfgDir, "config"), { recursive: true });
+  fs.mkdirSync(path.join(extAndCfgDir, "scripts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(extAndCfgDir, "src", "app.mts"),
+    "const agent = new https.Agent({ ['rejectUnauthorized']: !true });\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(extAndCfgDir, "src", "app.cts"),
+    "execSync('curl ' + userUrl);\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(extAndCfgDir, "src", "pages", "index.astro"),
+    `---\nconst agent = new https.Agent({ rejectUnauthorized: false });\n---\n<script>eval(location.hash.slice(1));</script>\n`,
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(extAndCfgDir, "scripts", "seed-db.sh"),
+    "#!/bin/sh\necho seed\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(extAndCfgDir, "config", "database.yml"),
+    "production:\n  adapter: postgresql\n  password: S3cr3tP4ssw0rd\n  url: postgres://app_admin:S3cr3tP4ssw0rd@db.internal.example.com:5432/app\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(extAndCfgDir, "config", "appsettings.json"),
+    JSON.stringify({ ConnectionStrings: { Default: "Server=db.internal.example.com;User Id=app_admin;Password=S3cr3tP4ssw0rd;" } }, null, 2) + "\n",
+    "utf8"
+  );
+  const extAndCfgAll = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", extAndCfgDir, "--platform", "all", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const extAndCfgJson = JSON.parse(extAndCfgAll.stdout);
+  assert(
+    extAndCfgAll.status === 2 &&
+      extAndCfgJson.results.web.red_flags.some((rf) => rf.file === "src/app.mts" && rf.id === "tls_reject_unauthorized_false") &&
+      extAndCfgJson.results.web.red_flags.some((rf) => rf.file === "src/app.cts" && rf.id === "node_shell_command_injection") &&
+      extAndCfgJson.results.web.red_flags.some((rf) => rf.file === "src/pages/index.astro" && rf.id === "tls_reject_unauthorized_false") &&
+      extAndCfgJson.results.web.red_flags.some((rf) => rf.file === "config/database.yml" && rf.id === "hardcoded_provider_or_literal_secret") &&
+      extAndCfgJson.results.web.red_flags.some((rf) => rf.file === "config/appsettings.json" && rf.id === "hardcoded_provider_or_literal_secret") &&
+      extAndCfgJson.results.web.coverage.complete === false &&
+      extAndCfgJson.results.web.coverage.unscanned_languages.some((l) => l.language === "Shell") &&
+      extAndCfgJson.results.cloud.coverage.complete === false &&
+      extAndCfgJson.results.cloud.coverage.unscanned_languages.some((l) => l.language === "Astro"),
+    "CLI inventory --platform all flags .mts/.cts/.astro/database.yml/appsettings.json and reports unscanned .sh/.astro honestly"
+  );
+
+  // Manifest-less monorepo with mobile package.json + Astro page auto-routes to both web & mobile
+  const astroMonoDir = path.join(tmp, "astro-mono-autodetect");
+  fs.mkdirSync(path.join(astroMonoDir, "mobile"), { recursive: true });
+  fs.mkdirSync(path.join(astroMonoDir, "web", "src", "pages"), { recursive: true });
+  fs.writeFileSync(
+    path.join(astroMonoDir, "mobile", "package.json"),
+    JSON.stringify({ dependencies: { expo: "54.0.0", "react-native": "0.81.0" } }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(astroMonoDir, "web", "src", "pages", "index.astro"),
+    "---\nconst agent = new https.Agent({ rejectUnauthorized: false });\n---\n<p>hi</p>\n",
+    "utf8"
+  );
+  const astroMonoRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", astroMonoDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const astroMonoJson = JSON.parse(astroMonoRes.stdout);
+  assert(
+    astroMonoRes.status === 2 &&
+      Array.isArray(astroMonoJson.platforms) &&
+      astroMonoJson.platforms.includes("web") &&
+      astroMonoJson.platforms.includes("mobile"),
+    "manifest-less Astro page alongside Expo package.json auto-routes to both web and mobile guards and exits 2"
+  );
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {

@@ -54,7 +54,7 @@ export function sanitizeSarifText(text) {
   return String(text ?? "")
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "");
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, "");
 }
 
 function safeEncodeUriSegment(seg) {
@@ -147,7 +147,7 @@ function normalizeInventoryInput(inventoryPayload, fallbackPlatform = "web") {
   if (inventoryPayload && inventoryPayload.results && Array.isArray(inventoryPayload.platforms)) {
     return {
       target: inventoryPayload.target || ".",
-      platforms: inventoryPayload.platforms,
+      platforms: inventoryPayload.platforms.map((p) => sanitizeSarifText(p)),
       totalFilesWalked: Number(inventoryPayload.total_files_walked || 0),
       totalFilesScanned: Number(inventoryPayload.total_files_scanned || 0),
       filesScannedByPlatform: inventoryPayload.files_scanned_by_platform || {},
@@ -157,7 +157,7 @@ function normalizeInventoryInput(inventoryPayload, fallbackPlatform = "web") {
     };
   }
 
-  const platform = String(inventoryPayload?.platform || fallbackPlatform || "web");
+  const platform = sanitizeSarifText(inventoryPayload?.platform || fallbackPlatform || "web") || "web";
   const walked = Number(inventoryPayload?.total_files_walked ?? inventoryPayload?.coverage?.files_walked ?? 0);
   const scanned = Number(
     inventoryPayload?.total_files_scanned ?? inventoryPayload?.coverage?.files_pattern_scanned ?? 0
@@ -202,7 +202,10 @@ export function buildSarifLog(
 
   for (const plat of norm.platforms) {
     const platRes = norm.resultsByPlatform[plat] || {};
-    if (platRes.red_flags_truncated || platRes.truncated) {
+    if (
+      platRes.red_flags_truncated === true ||
+      (platRes.red_flags_truncated === undefined && platRes.truncated === true)
+    ) {
       anyChildRedFlagsTruncated = true;
     }
     const cov = platRes.coverage || null;
@@ -217,7 +220,7 @@ export function buildSarifLog(
         skipped_dirs_total: Number(cov.skipped_dirs_total || 0),
         skipped_files_total: Number(cov.skipped_files_total || 0),
         unscanned_languages: Array.isArray(cov.unscanned_languages)
-          ? cov.unscanned_languages.map((l) => `${l.language}(${l.files})`)
+          ? cov.unscanned_languages.map((l) => `${sanitizeSarifText(l.language)}(${Number(l.files || 0)})`)
           : [],
       };
     } else {
@@ -225,9 +228,9 @@ export function buildSarifLog(
     }
 
     if (Array.isArray(platRes.recommended_resources)) {
-      const skillName = SKILL_NAME_BY_PLATFORM[plat] || `sevia-${plat}-security`;
+      const skillName = SKILL_NAME_BY_PLATFORM[plat] || `sevia-${sanitizeSarifText(plat)}-security`;
       for (const relRes of platRes.recommended_resources) {
-        recommendedSet.add(`${skillName}/${relRes}`);
+        recommendedSet.add(`${skillName}/${sanitizeSarifText(relRes)}`);
       }
     }
 

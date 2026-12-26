@@ -12,13 +12,14 @@ import {
   getSymbols,
 } from "./ui.mjs";
 import { collectDoctorInfo, formatDoctorLines } from "./doctor.mjs";
+import { DEFAULT_PKG_ROOT, verifyInstalledSkillIntegrity } from "./integrity.mjs";
 
 function centerBlock(text, cols) {
   const pad = Math.max(0, Math.floor((cols - visualLength(text)) / 2));
   return " ".repeat(pad) + text;
 }
 
-export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false, onExecuteInstall }) {
+export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false, initialForce = false, onExecuteInstall }) {
   return new Promise((resolve) => {
     const skillKeysAll = Object.keys(SKILLS);
     const targetOptions = [
@@ -151,8 +152,9 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         body.push({ text: "", active: false });
 
         const pickedOpt = targetOptions[state.targetCursor];
-        const existingSevia = new Set();
-        const existingForeign = new Set();
+        const existingVerified = new Set();
+        const existingProtected = new Set();
+        const existingLegacy = new Set();
         if (pickedOpt && pickedOpt.key !== "__custom__") {
           const checkKeys = pickedOpt.key === "all" ? Object.keys(TARGETS) : [pickedOpt.key];
           for (const tk of checkKeys) {
@@ -161,15 +163,22 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
             for (const sk of state.selectedSkills) {
               const skillPath = path.join(root, sk);
               if (fs.existsSync(skillPath)) {
-                if (isSeviaOwned(skillPath)) existingSevia.add(sk);
-                else existingForeign.add(sk);
+                const check = verifyInstalledSkillIntegrity(skillPath, sk, {
+                  pkgRoot: DEFAULT_PKG_ROOT,
+                  pkgVersion: pkg?.version || null,
+                });
+                if (initialForce || check.status === "verified") existingVerified.add(sk);
+                else existingProtected.add(sk);
               }
               const legacy = LEGACY_NAME_FOR_SKILL[sk];
-              if (legacy && isSeviaOwned(path.join(root, legacy))) existingSevia.add(`${legacy} -> ${sk}`);
+              if (legacy && isSeviaOwned(path.join(root, legacy))) existingLegacy.add(`${legacy} -> ${sk}`);
             }
           }
         }
-        const warnExtra = (existingSevia.size > 0 ? 2 : 0) + (existingForeign.size > 0 ? 2 : 0);
+        const warnExtra =
+          (existingVerified.size > 0 ? 2 : 0) +
+          (existingProtected.size > 0 ? 2 : 0) +
+          (existingLegacy.size > 0 ? 2 : 0);
         const maxVisible = Math.max(3, Math.min(targetOptions.length, rows - (isMinimal ? 11 : 18) - warnExtra));
         let start = Math.max(0, state.targetCursor - Math.floor(maxVisible / 2));
         if (start + maxVisible > targetOptions.length) {
@@ -193,17 +202,28 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         if (end < targetOptions.length) {
           body.push({ text: `  ${palette.dim(`↓ ${targetOptions.length - end} more`)}`, active: false });
         }
-        if (existingSevia.size > 0) {
+        if (existingVerified.size > 0) {
           body.push({ text: "", active: false });
           body.push({
-            text: `${sym.warn} ${palette.amber(`Existing sevia install (${[...existingSevia].join(", ")}) will be cleanly replaced.`)}`,
+            text: `${sym.warn} ${palette.amber(`Existing install (${[...existingVerified].join(", ")}) will be cleanly replaced.`)}`,
             active: false,
           });
         }
-        if (existingForeign.size > 0) {
+        if (existingProtected.size > 0) {
           body.push({ text: "", active: false });
           body.push({
-            text: `${sym.warn} ${palette.amber(`Non-sevia folder (${[...existingForeign].join(", ")}) will be skipped; use CLI --update --force to overwrite.`)}`,
+            text: `${sym.warn} ${palette.amber(`Modified/unverified folder (${[...existingProtected].join(", ")}) will be skipped; pass --force to overwrite.`)}`,
+            active: false,
+          });
+        }
+        if (existingLegacy.size > 0) {
+          body.push({ text: "", active: false });
+          body.push({
+            text: `${sym.warn} ${palette.amber(
+              initialForce
+                ? `Legacy folder (${[...existingLegacy].join(", ")}) will be removed during migration.`
+                : `Legacy folder (${[...existingLegacy].join(", ")}) will be left intact; pass --force to remove.`
+            )}`,
             active: false,
           });
         }
@@ -239,7 +259,7 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         body.push({ text: "", active: false });
         body.push({ text: metaLine, active: false });
       } else if (state.screen === "doctor") {
-        const docLines = formatDoctorLines(collectDoctorInfo(dir), palette);
+        const docLines = formatDoctorLines(collectDoctorInfo(dir, { pkgVersion: pkg?.version || null }), palette);
         const cap = Math.max(5, rows - 13);
         for (const l of docLines.slice(0, cap)) {
           body.push({ text: l, active: false });

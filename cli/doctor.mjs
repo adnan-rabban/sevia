@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LEGACY_SKILL_ALIASES, SKILLS, TARGETS, isSeviaOwned } from "./targets.mjs";
@@ -272,7 +273,7 @@ function detectStacks(dir) {
   const readText = (rel) => readSmallRegularFile(path.join(realRoot, rel), MAX_DOCTOR_FILE_BYTES, realRoot);
 
   if (exists("package.json")) stacks.push("Node.js");
-  if (exists("next.config.js") || exists("next.config.mjs") || exists("next.config.ts")) stacks.push("Next.js");
+  if (exists("next.config.js") || exists("next.config.mjs") || exists("next.config.ts") || exists("next.config.mts")) stacks.push("Next.js");
   if (exists("supabase")) stacks.push("Supabase");
   if (exists("firebase.json") || exists("firestore.rules")) stacks.push("Firebase");
   if (exists("pyproject.toml") || exists("requirements.txt")) stacks.push("Python");
@@ -316,7 +317,7 @@ function detectStacks(dir) {
     }
   }
   let hasExpoAppConfig = false;
-  for (const cfg of ["app.config.js", "app.config.ts", "app.config.mjs", "app.config.cjs"]) {
+  for (const cfg of ["app.config.js", "app.config.ts", "app.config.mjs", "app.config.cjs", "app.config.mts", "app.config.cts"]) {
     if (!exists(cfg)) continue;
     const rawCfg = readText(cfg);
     if (rawCfg && /\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
@@ -365,6 +366,8 @@ function detectStacks(dir) {
     exists("capacitor.config.js") ||
     exists("capacitor.config.mjs") ||
     exists("capacitor.config.cjs") ||
+    exists("capacitor.config.mts") ||
+    exists("capacitor.config.cts") ||
     exists("capacitor.config.json");
   let hasKmpMobile =
     exists("shared/src/commonMain") ||
@@ -420,7 +423,7 @@ function detectStacks(dir) {
           /^(?:redis|valkey)[^/]*\.conf$/i.test(e.name) ||
           /^mongod[^/]*\.(?:conf|ya?ml)$/i.test(e.name) ||
           /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i.test(e.name) ||
-          /^drizzle\.config\.(?:ts|js|mjs|cjs)$/i.test(e.name))
+          /^drizzle\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(e.name))
     );
     hasRootXcodeProj = rootEntries.some(
       (e) => e.isDirectory() && !e.isSymbolicLink() && (e.name.endsWith(".xcodeproj") || e.name.endsWith(".xcworkspace"))
@@ -613,19 +616,63 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
 
   const hasSkillPresence = (baseDir, skillKey) => {
     const skillDir = path.join(baseDir, skillKey);
-    let st;
     try {
-      st = fs.lstatSync(skillDir);
+      fs.lstatSync(skillDir);
+      return true;
     } catch {
       return false;
     }
-    if (st.isSymbolicLink() || !st.isDirectory()) return true;
-    return pathExistsNoFollow(path.join(skillDir, "SKILL.md")) || pathExistsNoFollow(path.join(skillDir, ".sevia.json"));
   };
 
-  const inspectIntegrity = (baseDir, skillList, scope, targetKey, locationLabel) => {
+  const hasSymlinkParent = (boundaryRoot, targetDir) => {
+    const absBound = path.resolve(boundaryRoot);
+    const absTarget = path.resolve(targetDir);
+    const normBound = process.platform === "win32" || process.platform === "darwin" ? absBound.toLowerCase() : absBound;
+    const normTarget = process.platform === "win32" || process.platform === "darwin" ? absTarget.toLowerCase() : absTarget;
+    const prefix = normBound.endsWith(path.sep) ? normBound : normBound + path.sep;
+    if (normTarget !== normBound && !normTarget.startsWith(prefix)) return false;
+    const rel = path.relative(absBound, absTarget);
+    const segs = rel ? rel.split(path.sep).filter(Boolean) : [];
+    let cur = absBound;
+    for (const seg of segs) {
+      cur = path.join(cur, seg);
+      if (process.platform === "darwin" && /^\/(?:var|tmp|etc)$/.test(cur)) continue;
+      try {
+        if (fs.lstatSync(cur).isSymbolicLink()) return true;
+      } catch {
+        break;
+      }
+    }
+    return false;
+  };
+
+  const inspectIntegrity = (baseDir, skillList, scope, targetKey, locationLabel, parentSymlinked = false) => {
     const integrity = {};
     for (const s of skillList) {
+      if (parentSymlinked) {
+        const res = {
+          status: "tampered",
+          installed_version: null,
+          bundled_checked: false,
+          reason: "symlink_parent_target_dir",
+          modified: [],
+          missing: [],
+          unexpected: [],
+          file_count: 0,
+        };
+        integrity[s] = res;
+        tamperedSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          modified: [],
+          missing: [],
+          unexpected: [],
+          reason: res.reason,
+        });
+        continue;
+      }
       const skillDir = path.join(baseDir, s);
       let dirStat = null;
       try {
@@ -711,9 +758,10 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
 
   for (const [key, info] of Object.entries(TARGETS)) {
     const projectBase = path.join(dir, info.rel);
+    const projectParentSym = hasSymlinkParent(dir, projectBase);
     const pFound = Object.keys(SKILLS).filter((s) => hasSkillPresence(projectBase, s));
     if (pFound.length > 0) {
-      const integrity = inspectIntegrity(projectBase, pFound, "project", key, `${info.rel}/`);
+      const integrity = inspectIntegrity(projectBase, pFound, "project", key, `${info.rel}/`, projectParentSym);
       projectInstalled.push({ key, skills: pFound, location: `${info.rel}/`, integrity });
     }
     const pLegacy = legacyKeys.filter((s) => {
@@ -724,9 +772,14 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
       legacyProjectInstalled.push({ key, skills: pLegacy, location: `${info.rel}/` });
     }
     const gDir = info.globalDir();
+    const globalBoundary =
+      process.platform === "win32" && process.env.APPDATA && path.resolve(gDir).toLowerCase().startsWith(path.resolve(process.env.APPDATA).toLowerCase())
+        ? process.env.APPDATA
+        : os.homedir();
+    const globalParentSym = hasSymlinkParent(globalBoundary, gDir);
     const gFound = Object.keys(SKILLS).filter((s) => hasSkillPresence(gDir, s));
     if (gFound.length > 0) {
-      const integrity = inspectIntegrity(gDir, gFound, "global", key, gDir);
+      const integrity = inspectIntegrity(gDir, gFound, "global", key, gDir, globalParentSym);
       globalInstalled.push({ key, skills: gFound, location: gDir, integrity });
     }
     const gLegacy = legacyKeys.filter((s) => {
@@ -762,11 +815,11 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
   };
 }
 
-function sanitizeDoctorText(text) {
+export function sanitizeDoctorText(text) {
   return String(text ?? "")
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "");
+    .replace(/[\x00-\x1f\x7f-\x9f\u00ad\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, "");
 }
 
 function summarizeDrift(item) {
@@ -816,14 +869,14 @@ export function formatDoctorLines(info, palette) {
       );
     } else if ((intSum.version_mismatch || 0) > 0) {
       lines.push(
-        `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${intSum.version_mismatch} version mismatch (run --update to verify against current CLI)`)}`
+        `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${intSum.version_mismatch} version mismatch (run --update --force to re-verify against current CLI)`)}`
       );
     } else if (intSum.untracked > 0 || (intSum.foreign || 0) > 0) {
       const detailParts = [];
       if (intSum.untracked > 0) detailParts.push(`${intSum.untracked} untracked`);
       if (intSum.foreign > 0) detailParts.push(`${intSum.foreign} unowned`);
       lines.push(
-        `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${detailParts.join(", ")} (run --update to record SHA-256 hashes)`)}`
+        `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${detailParts.join(", ")} (run --update --force to record SHA-256 hashes)`)}`
       );
     } else {
       lines.push(
@@ -837,7 +890,7 @@ export function formatDoctorLines(info, palette) {
   if (info.projectInstalled.length > 0) {
     for (const item of info.projectInstalled) {
       lines.push(
-        `${sym.ok}  ${item.key.padEnd(10)} ${palette.fg(item.skills.join(", "))} ${palette.muted(`(${item.location})`)}`
+        `${sym.ok}  ${item.key.padEnd(10)} ${palette.fg(item.skills.join(", "))} ${palette.muted(`(${sanitizeDoctorText(item.location)})`)}`
       );
     }
   } else {
@@ -849,7 +902,7 @@ export function formatDoctorLines(info, palette) {
   if (info.globalInstalled.length > 0) {
     for (const item of info.globalInstalled) {
       lines.push(
-        `${sym.ok}  ${item.key.padEnd(10)} ${palette.fg(item.skills.join(", "))} ${palette.muted(`(${item.location})`)}`
+        `${sym.ok}  ${item.key.padEnd(10)} ${palette.fg(item.skills.join(", "))} ${palette.muted(`(${sanitizeDoctorText(item.location)})`)}`
       );
     }
   } else {
@@ -907,12 +960,12 @@ export function formatDoctorLines(info, palette) {
     lines.push(palette.boldFg("Legacy installs (migrate to sevia-*)"));
     for (const item of info.legacyProjectInstalled) {
       lines.push(
-        `${sym.warn}  ${item.key.padEnd(10)} ${palette.amber(item.skills.join(", "))} ${palette.muted(`(${item.location})`)}`
+        `${sym.warn}  ${item.key.padEnd(10)} ${palette.amber(item.skills.join(", "))} ${palette.muted(`(${sanitizeDoctorText(item.location)})`)}`
       );
     }
     for (const item of info.legacyGlobalInstalled) {
       lines.push(
-        `${sym.warn}  ${item.key.padEnd(10)} ${palette.amber(item.skills.join(", "))} ${palette.muted(`(global: ${item.location})`)}`
+        `${sym.warn}  ${item.key.padEnd(10)} ${palette.amber(item.skills.join(", "))} ${palette.muted(`(global: ${sanitizeDoctorText(item.location)})`)}`
       );
     }
   }
@@ -936,7 +989,7 @@ export function runDoctor(dir, pkg, themeMode = "dark", { strict = false } = {})
     const first = info.tamperedSkills[0];
     const scopeFlag = first.scope === "global" ? " --global" : "";
     renderOutro(
-      `Integrity drift detected${strict ? " (--strict failing)" : ""}. Inspect modified files or run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update`)} to restore.`,
+      `Integrity drift detected${strict ? " (--strict failing)" : ""}. Inspect modified files or run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update --force`)} to restore.`,
       palette
     );
   } else if (strict && hasStrictFailure) {
@@ -944,21 +997,21 @@ export function runDoctor(dir, pkg, themeMode = "dark", { strict = false } = {})
       info.versionMismatchSkills[0] || info.untrackedSkills[0] || info.foreignSkills[0];
     const scopeFlag = first.scope === "global" ? " --global" : "";
     renderOutro(
-      `Strict integrity check failed (unverified, version-mismatched, or unowned skill). Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update`)} to verify.`,
+      `Strict integrity check failed (unverified, version-mismatched, or unowned skill). Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update --force`)} to verify.`,
       palette
     );
   } else if (hasVersionMismatch) {
     const first = info.versionMismatchSkills[0];
     const scopeFlag = first.scope === "global" ? " --global" : "";
     renderOutro(
-      `Installed skill version differs from running CLI. Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update`)} to align and verify.`,
+      `Installed skill version differs from running CLI. Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update --force`)} to align and verify.`,
       palette
     );
   } else if (hasLegacy) {
     const firstTarget = info.legacyProjectInstalled[0]?.key || info.legacyGlobalInstalled[0]?.key || "agents";
     const scopeFlag = info.legacyProjectInstalled.length === 0 ? " --global" : "";
     renderOutro(
-      `Legacy sevia skills found. Run ${palette.accent(`npx ${pkg.name} --skill all --target ${firstTarget}${scopeFlag} --update`)} to migrate to sevia-*.`,
+      `Legacy sevia skills found. Run ${palette.accent(`npx ${pkg.name} --skill all --target ${firstTarget}${scopeFlag} --update --force`)} to migrate to sevia-*.`,
       palette
     );
   } else if (!anyFound) {

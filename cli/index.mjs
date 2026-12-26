@@ -22,6 +22,7 @@ import {
   LINE_ENDING_NORMALIZATION,
   collectDirectoryHashes,
   compareHashMaps,
+  verifyInstalledSkillIntegrity,
 } from "./integrity.mjs";
 import { GITHUB_MAX_RESULTS_PER_RUN, buildSarifLog } from "./sarif.mjs";
 import { runTui } from "./tui.mjs";
@@ -133,7 +134,7 @@ function sanitizeDisplayPath(raw) {
   return String(raw ?? "")
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "");
+    .replace(/[\x00-\x1f\x7f-\x9f\u00ad\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, "");
 }
 
 function assertNotSymlink(targetPath) {
@@ -153,6 +154,37 @@ function isPathWithin(basePath, candidatePath) {
   const normCand = process.platform === "win32" || process.platform === "darwin" ? candidatePath.toLowerCase() : candidatePath;
   const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
   return normCand === normBase || normCand.startsWith(prefix);
+}
+
+function assertSafeRootAncestors(targetRoot, explicitBase = null) {
+  const resolved = path.resolve(targetRoot);
+  const cwd = path.resolve(process.cwd());
+  const tmpRoot = path.resolve(os.tmpdir());
+  const homeRoot = path.resolve(os.homedir());
+  let walkBase = explicitBase ? path.resolve(explicitBase) : path.parse(resolved).root;
+  if (!explicitBase || !isPathWithin(walkBase, resolved)) {
+    if (isPathWithin(cwd, resolved)) walkBase = cwd;
+    else if (isPathWithin(tmpRoot, resolved)) walkBase = tmpRoot;
+    else if (isPathWithin(homeRoot, resolved)) walkBase = homeRoot;
+    else walkBase = path.parse(resolved).root;
+  }
+  const rel = path.relative(walkBase, resolved);
+  const segs = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let cur = walkBase;
+  for (const seg of segs) {
+    cur = path.join(cur, seg);
+    if (process.platform === "darwin" && /^\/(?:var|tmp|etc)$/.test(cur)) continue;
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === "ENOENT") break;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink: ${sanitizeDisplayPath(cur)}`);
+    }
+  }
 }
 
 function assertNoSymlinkEscape(baseDir, targetPath) {
@@ -231,8 +263,8 @@ function printHelp(themeMode) {
       `${palette.accent("--theme <mode>")}       Color theme: auto | dark | light`,
       `${palette.accent("--update")}             Cleanly replace existing installed skill files`,
       `${palette.accent("--uninstall")}          Remove selected skill(s) from target directory`,
-      `${palette.accent("--force")}              Overwrite/remove skill folders not installed by sevia`,
-      `${palette.accent("--yes, -y")}            Confirm non-interactive --uninstall --force --custom-dir`,
+      `${palette.accent("--force")}              Overwrite/remove unverified or modified skill folders`,
+      `${palette.accent("--yes, -y")}            Confirm non-interactive --force --custom-dir`,
       `${palette.accent("--strict")}             Exit non-zero on --doctor if installed skills have SHA-256 drift`,
       `${palette.accent("--doctor")}             Read-only stack & installed skills diagnostics`,
       `${palette.accent("--version, -v")}        Print version`,
@@ -303,12 +335,12 @@ function parseArgs(argv) {
     else if (arg === "--theme") opts.theme = takeValue(arg, ++i);
     else if (arg === "--dir") opts.dir = path.resolve(expandHome(takeValue(arg, ++i)));
     else {
-      renderError(`Unknown option: ${arg}`);
+      renderError(`Unknown option: ${sanitizeDisplayPath(arg)}`);
       process.exit(1);
     }
   }
   if (!["auto", "dark", "light"].includes(opts.theme.toLowerCase())) {
-    renderError(`Invalid --theme "${opts.theme}". Allowed: auto, dark, light.`);
+    renderError(`Invalid --theme "${sanitizeDisplayPath(opts.theme)}". Allowed: auto, dark, light.`);
     process.exit(1);
   }
   return opts;
@@ -494,15 +526,16 @@ function cleanupPointerOnUninstall(dir, pointerFile, removedSkillKeys, relRoot, 
   const currentBlock = match[0];
   const existingSkills = extractSkillsFromPointerBlock(currentBlock);
   const remaining = existingSkills.filter((s) => !removedSkillKeys.includes(s));
-  if (remaining.length === existingSkills.length) return null;
 
   if (remaining.length > 0) {
     const updatedBlock = buildPointerBlock(remaining, relRoot);
+    if (updatedBlock === currentBlock) return null;
     const nextContent =
       existing.slice(0, match.index) + updatedBlock + existing.slice(match.index + currentBlock.length);
     fs.writeFileSync(fullPath, nextContent, "utf8");
     return `${sym.ok}  Updated sevia pointer in ${palette.fg(safePointer)}`;
   }
+  if (remaining.length === existingSkills.length) return null;
 
   const before = existing.slice(0, match.index).replace(/\r?\n+$/, "");
   const after = existing.slice(match.index + currentBlock.length).replace(/^\r?\n+/, "");
@@ -527,26 +560,53 @@ function writeOwnershipMarker(skillDir, skillKey, fileHashes = null) {
 }
 
 function formatIntegrityDiff(res) {
-  if (res.error) return res.error;
+  if (res.error) return sanitizeDisplayPath(res.error);
   const parts = [];
-  if (res.modified?.length) parts.push(`modified: ${res.modified.slice(0, 3).join(", ")}`);
-  if (res.missing?.length) parts.push(`missing: ${res.missing.slice(0, 3).join(", ")}`);
-  if (res.unexpected?.length) parts.push(`unexpected: ${res.unexpected.slice(0, 3).join(", ")}`);
+  if (res.modified?.length) parts.push(`modified: ${res.modified.slice(0, 3).map(sanitizeDisplayPath).join(", ")}`);
+  if (res.missing?.length) parts.push(`missing: ${res.missing.slice(0, 3).map(sanitizeDisplayPath).join(", ")}`);
+  if (res.unexpected?.length) parts.push(`unexpected: ${res.unexpected.slice(0, 3).map(sanitizeDisplayPath).join(", ")}`);
   return parts.join("; ") || "integrity mismatch";
+}
+
+function formatIntegrityReason(res) {
+  if (!res) return "integrity verification failed";
+  if (res.status === "version_mismatch") {
+    const inst = sanitizeDisplayPath(res.installed_version || "unknown");
+    const exp = sanitizeDisplayPath(res.expected_version || PKG.version);
+    return `installed v${inst} != CLI v${exp}`;
+  }
+  if (res.status === "untracked") {
+    if (res.reason === "legacy_marker_no_hashes") {
+      return "legacy/unverified marker without SHA-256 hashes";
+    }
+    return "missing verified .sevia.json SHA-256 manifest";
+  }
+  const diff = formatIntegrityDiff(res);
+  if (diff && diff !== "integrity mismatch") return diff;
+  if (res.reason) return sanitizeDisplayPath(res.reason);
+  return "integrity mismatch";
 }
 
 function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, force = false, yes = false, appendPointer, palette }) {
   const sym = getSymbols(palette);
-  if (uninstall && force && customDir && !yes && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+  if (force && customDir && !yes && (!process.stdin.isTTY || !process.stdout.isTTY)) {
     throw new Error(
-      "Refusing non-interactive --uninstall --force --custom-dir without explicit --yes confirmation."
+      "Refusing non-interactive --force --custom-dir without explicit --yes confirmation."
     );
   }
   const destinations = customDir
-    ? [{ label: "custom", root: path.resolve(dir, expandHome(customDir)), guardBase: path.resolve(dir, expandHome(customDir)), relRoot: null, pointer: null }]
+    ? (() => {
+        const resolvedCustom = path.resolve(dir, expandHome(customDir));
+        const customGuardBase = isPathWithin(path.resolve(dir), resolvedCustom) ? path.resolve(dir) : resolvedCustom;
+        return [{ label: "custom", root: resolvedCustom, guardBase: customGuardBase, relRoot: null, pointer: null }];
+      })()
     : resolveTargets(target).map((key) => {
         const root = isGlobal ? TARGETS[key].globalDir() : path.join(dir, TARGETS[key].rel);
-        const guardBase = isGlobal ? path.dirname(root) : dir;
+        const guardBase = isGlobal
+          ? process.platform === "win32" && process.env.APPDATA && isPathWithin(process.env.APPDATA, root)
+            ? path.resolve(process.env.APPDATA)
+            : path.resolve(os.homedir())
+          : path.resolve(dir);
         return {
           label: key,
           root,
@@ -557,7 +617,9 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
       });
 
   const summaryLines = [];
+  const removedPointers = new Set();
   for (const destInfo of destinations) {
+    assertSafeRootAncestors(destInfo.root, destInfo.guardBase);
     assertNotSymlink(destInfo.root);
     assertNoSymlinkEscape(destInfo.guardBase, destInfo.root);
     for (const skillKey of skillKeys) {
@@ -571,25 +633,68 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
       if (legacyDir) assertNoSymlinkEscape(destInfo.guardBase, legacyDir);
       if (uninstall) {
         let removedAny = false;
-        if (fs.existsSync(dest)) {
-          const skillMdPath = path.join(dest, "SKILL.md");
-          assertNoSymlinkEscape(destInfo.guardBase, skillMdPath);
-          if (!fs.existsSync(skillMdPath)) {
-            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${safeDest})`)}`);
-          } else if (!force && !isSeviaOwned(dest)) {
-            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} was not installed by sevia; pass --force to remove)`)}`);
+        let keptAny = false;
+        let destStat = null;
+        try {
+          destStat = fs.lstatSync(dest);
+        } catch (err) {
+          if (!err || err.code !== "ENOENT") throw err;
+        }
+        if (destStat) {
+          if (!destStat.isDirectory()) {
+            if (!force) {
+              summaryLines.push(
+                `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} is not a regular skill directory; pass --force to remove)`)}`
+              );
+              keptAny = true;
+            } else {
+              fs.rmSync(dest, { recursive: true, force: true });
+              summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
+              removedAny = true;
+            }
           } else {
-            fs.rmSync(dest, { recursive: true, force: true });
-            summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
-            removedAny = true;
+            const skillMdPath = path.join(dest, "SKILL.md");
+            const markerPath = path.join(dest, OWNERSHIP_MARKER);
+            assertNoSymlinkEscape(destInfo.guardBase, skillMdPath);
+            assertNoSymlinkEscape(destInfo.guardBase, markerPath);
+            if (!fs.existsSync(skillMdPath) && !fs.existsSync(markerPath)) {
+              summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${safeDest})`)}`);
+              keptAny = true;
+            } else if (!force) {
+              const integrity = verifyInstalledSkillIntegrity(dest, skillKey, { pkgRoot: PKG_ROOT, pkgVersion: PKG.version });
+              if (integrity.status !== "verified") {
+                summaryLines.push(
+                  `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} failed integrity verification: ${formatIntegrityReason(integrity)}; pass --force to remove)`)}`
+                );
+                keptAny = true;
+              } else {
+                fs.rmSync(dest, { recursive: true, force: true });
+                summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
+                removedAny = true;
+              }
+            } else {
+              fs.rmSync(dest, { recursive: true, force: true });
+              summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
+              removedAny = true;
+            }
           }
         }
         if (legacyDir && fs.existsSync(legacyDir) && fs.existsSync(path.join(legacyDir, "SKILL.md")) && isSeviaOwned(legacyDir)) {
-          fs.rmSync(legacyDir, { recursive: true, force: true });
-          summaryLines.push(`${sym.warn}  Removed legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy})`)}`);
-          removedAny = true;
+          if (force) {
+            fs.rmSync(legacyDir, { recursive: true, force: true });
+            summaryLines.push(`${sym.warn}  Removed legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy})`)}`);
+            removedAny = true;
+          } else {
+            summaryLines.push(
+              `${sym.warn}  Skipped legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy} has no verifiable SHA-256 manifest; pass --force to remove)`)}`
+            );
+            keptAny = true;
+          }
         }
-        if (!fs.existsSync(dest) && !removedAny) {
+        if (removedAny && destInfo.pointer) {
+          removedPointers.add(destInfo.pointer);
+        }
+        if (!keptAny && !removedAny) {
           summaryLines.push(`${sym.done}  Not found ${palette.muted(`${skillKey} (${safeDest})`)}`);
         }
         continue;
@@ -602,9 +707,14 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
         summaryLines.push(`${sym.done}  Exists ${palette.muted(`${skillKey} (pass --update to overwrite)`)}`);
         continue;
       }
-      if (existed && update && !force && !isSeviaOwned(dest)) {
-        summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} was not installed by sevia; pass --force to overwrite)`)}`);
-        continue;
+      if (existed && update && !force) {
+        const integrity = verifyInstalledSkillIntegrity(dest, skillKey, { pkgRoot: PKG_ROOT, pkgVersion: PKG.version });
+        if (integrity.status !== "verified") {
+          summaryLines.push(
+            `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} failed integrity verification: ${formatIntegrityReason(integrity)}; pass --force to overwrite)`)}`
+          );
+          continue;
+        }
       }
       const srcHashes = collectDirectoryHashes(src);
       const destHashes = copyDir(src, dest, existed && update, destInfo.guardBase, srcHashes);
@@ -612,20 +722,54 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
       const verb = existed ? "Updated" : "Installed";
       summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${safeDest}`)}`);
       if (legacyDir && fs.existsSync(legacyDir) && isSeviaOwned(legacyDir)) {
-        fs.rmSync(legacyDir, { recursive: true, force: true });
-        summaryLines.push(
-          `${sym.ok}  Migrated legacy ${palette.fg(legacyKey)} ${palette.muted(`-> ${skillKey} (removed ${safeLegacy})`)}`
-        );
+        if (force) {
+          fs.rmSync(legacyDir, { recursive: true, force: true });
+          summaryLines.push(
+            `${sym.ok}  Migrated legacy ${palette.fg(legacyKey)} ${palette.muted(`-> ${skillKey} (removed ${safeLegacy})`)}`
+          );
+        } else {
+          summaryLines.push(
+            `${sym.warn}  Legacy ${palette.fg(legacyKey)} ${palette.muted(`left intact at ${safeLegacy} (pass --force to remove during migration)`)}`
+          );
+        }
       }
     }
   }
 
   if (uninstall && !isGlobal) {
-    const cleanedPointers = new Set();
-    for (const destInfo of destinations) {
-      if (!destInfo.pointer || cleanedPointers.has(destInfo.pointer)) continue;
-      cleanedPointers.add(destInfo.pointer);
-      const note = cleanupPointerOnUninstall(dir, destInfo.pointer, skillKeys, destInfo.relRoot, palette);
+    const uniquePointers = [...new Set(destinations.map((d) => d.pointer).filter(Boolean))];
+    for (const pointerFile of uniquePointers) {
+      const sharingTargets = Object.keys(TARGETS).filter((tk) => resolvePointerFile(dir, tk) === pointerFile);
+      const isSkillPresentInTarget = (tk, sk) => {
+        const root = path.join(dir, TARGETS[tk].rel);
+        try {
+          fs.lstatSync(path.join(root, sk));
+          return true;
+        } catch {
+          // check legacy dir presence too
+        }
+        const leg = LEGACY_NAME_FOR_SKILL[sk];
+        if (leg) {
+          try {
+            fs.lstatSync(path.join(root, leg));
+            return true;
+          } catch {
+            // absent
+          }
+        }
+        return false;
+      };
+      const removableSkills = skillKeys.filter((sk) => !sharingTargets.some((tk) => isSkillPresentInTarget(tk, sk)));
+      if (removableSkills.length === 0 && !removedPointers.has(pointerFile)) continue;
+      const activeRelRoots = [
+        ...new Set(
+          sharingTargets
+            .filter((tk) => KNOWN_SKILL_ORDER.some((sk) => isSkillPresentInTarget(tk, sk)))
+            .map((tk) => TARGETS[tk].rel)
+        ),
+      ];
+      const relRoot = activeRelRoots.length === 1 ? activeRelRoots[0] : null;
+      const note = cleanupPointerOnUninstall(dir, pointerFile, removableSkills, relRoot, palette);
       if (note) summaryLines.push(note);
     }
   }
@@ -692,11 +836,11 @@ function parseGuardInvocation(rawArgs) {
     }
   }
   if (!VALID_PLATFORMS.has(platform)) {
-    console.error(`Invalid --platform "${platform}". Allowed: auto, web, mobile, desktop, cloud, data, all.`);
+    console.error(`Invalid --platform "${sanitizeDisplayPath(platform)}". Allowed: auto, web, mobile, desktop, cloud, data, all.`);
     process.exit(1);
   }
   if (!VALID_FORMATS.has(format)) {
-    console.error(`Invalid --format "${format}". Allowed: json, sarif.`);
+    console.error(`Invalid --format "${sanitizeDisplayPath(format)}". Allowed: json, sarif.`);
     process.exit(1);
   }
   if (subcommand !== "inventory" && (format !== "json" || outputPath !== null)) {
@@ -828,7 +972,7 @@ function detectTargetPlatforms(targetDir) {
         name === "network_security_config.xml" ||
         name === "pubspec.yaml" ||
         name === "eas.json" ||
-        /^capacitor\.config\.(?:ts|js|mjs|cjs|json)$/i.test(name)
+        /^capacitor\.config\.(?:ts|js|mjs|cjs|mts|cts|json)$/i.test(name)
       ) {
         found.mobile = true;
       }
@@ -865,7 +1009,7 @@ function detectTargetPlatforms(targetDir) {
           }
         }
       }
-      if (/^app\.config\.(?:js|ts|mjs|cjs)$/i.test(name)) {
+      if (/^app\.config\.(?:js|ts|mjs|cjs|mts|cts)$/i.test(name)) {
         const rawCfg = readSmallRegularFile(full);
         if (rawCfg && /\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
           found.mobile = true;
@@ -948,7 +1092,7 @@ function detectTargetPlatforms(targetDir) {
         /^(?:redis|valkey)[^/]*\.conf$/i.test(name) ||
         /^mongod[^/]*\.(?:conf|ya?ml)$/i.test(name) ||
         /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i.test(name) ||
-        /^drizzle\.config\.(?:ts|js|mjs|cjs)$/i.test(name) ||
+        /^drizzle\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(name) ||
         name === "schema.prisma" ||
         name === "alembic.ini" ||
         name === "flyway.conf" ||
@@ -969,6 +1113,7 @@ function detectTargetPlatforms(targetDir) {
         name === "go.mod" ||
         name === "composer.json" ||
         name === "pom.xml" ||
+        (name.endsWith(".astro") && !DETECT_TEST_DIR_RE.test(rel)) ||
         (DETECT_BACKEND_SOURCE_EXTS.has(path.extname(name).toLowerCase()) && !DETECT_TEST_DIR_RE.test(rel))
       ) {
         found.web = true;
@@ -1169,13 +1314,15 @@ function runGuardSubcommand(rawArgs) {
   const { subcommand, platform, format, outputPath, rest } = parseGuardInvocation(rawArgs);
   if (rest.includes("--help") || rest.includes("-h")) {
     printGuardHelp();
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 
   if (subcommand === "self-test") {
     if (platform !== "auto" && platform !== "all") {
       const res = spawnSync(process.execPath, [GUARD_SCRIPTS[platform], "self-test", ...rest], { stdio: "inherit" });
-      process.exit(res.status ?? 1);
+      process.exitCode = res.status ?? 1;
+      return;
     }
     const platforms = {};
     let totalPassed = 0;
@@ -1186,29 +1333,34 @@ function runGuardSubcommand(rawArgs) {
       });
       if (res.error) {
         console.error(`Failed to run ${p} guard self-test: ${res.error.message}`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
       if (res.status !== 0) {
         if (res.stdout) process.stdout.write(res.stdout);
         if (res.stderr) process.stderr.write(res.stderr);
-        process.exit(res.status ?? 1);
+        process.exitCode = res.status ?? 1;
+        return;
       }
       const parsed = JSON.parse(res.stdout);
       platforms[p] = parsed;
       totalPassed += Number(parsed.tests_passed || 0);
     }
     console.log(JSON.stringify({ status: "ok", platforms, total_tests_passed: totalPassed }, null, 2));
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 
   if (subcommand === "validate") {
     if (platform === "all") {
       console.error('Invalid --platform "all" for validate. Allowed: auto, web, mobile, desktop, cloud, data.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     const targetPlatform = platform === "auto" ? detectValidatePlatform(rest) : platform;
     const res = spawnSync(process.execPath, [GUARD_SCRIPTS[targetPlatform], "validate", ...rest], { stdio: "inherit" });
-    process.exit(res.status ?? 1);
+    process.exitCode = res.status ?? 1;
+    return;
   }
 
   // inventory
@@ -1220,7 +1372,8 @@ function runGuardSubcommand(rawArgs) {
     const res = spawnSync(process.execPath, [GUARD_SCRIPTS[activePlatforms[0]], "inventory", ...rest], {
       stdio: "inherit",
     });
-    process.exit(res.status ?? 1);
+    process.exitCode = res.status ?? 1;
+    return;
   }
 
   const failOnRedFlags = rest.includes("--fail-on-red-flags");
@@ -1233,7 +1386,8 @@ function runGuardSubcommand(rawArgs) {
       const rawVal = arg === "--max-red-flags" ? rest[++i] : arg.slice("--max-red-flags=".length);
       if (rawVal === undefined || !/^\d+$/.test(rawVal)) {
         console.error('Invalid value for --max-red-flags (expected non-negative integer).');
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
       explicitSarifMaxRedFlags = Number.parseInt(rawVal, 10);
       continue;
@@ -1270,14 +1424,14 @@ function runGuardSubcommand(rawArgs) {
           `Wrote ${format.toUpperCase()} report to ${sanitizeDisplayPath(writtenPath)} (${activeRedFlagCount} active red flag(s)).`
         );
       } catch (err) {
-        console.error(err.message || String(err));
-        process.exit(1);
+        console.error(sanitizeDisplayPath(err.message || String(err)));
+        process.exitCode = 1;
+        return;
       }
     } else {
       console.log(serialized);
     }
-    if (failOnRedFlags && activeRedFlagCount > 0) process.exit(2);
-    process.exit(0);
+    process.exitCode = failOnRedFlags && activeRedFlagCount > 0 ? 2 : 0;
   };
 
   if (activePlatforms.length === 1) {
@@ -1288,12 +1442,14 @@ function runGuardSubcommand(rawArgs) {
     });
     if (res.error) {
       console.error(`Failed to run ${p} guard inventory: ${res.error.message}`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     if (res.status !== 0) {
       if (res.stderr) process.stderr.write(res.stderr);
       if (res.stdout) process.stdout.write(res.stdout);
-      process.exit(res.status ?? 1);
+      process.exitCode = res.status ?? 1;
+      return;
     }
     const parsed = JSON.parse(res.stdout);
     emitInventoryPayload(parsed, Number(parsed.total_red_flags || 0), p);
@@ -1314,12 +1470,14 @@ function runGuardSubcommand(rawArgs) {
     });
     if (res.error) {
       console.error(`Failed to run ${p} guard inventory: ${res.error.message}`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     if (res.status !== 0) {
       if (res.stderr) process.stderr.write(res.stderr);
       if (res.stdout) process.stdout.write(res.stdout);
-      process.exit(res.status ?? 1);
+      process.exitCode = res.status ?? 1;
+      return;
     }
     const parsed = JSON.parse(res.stdout);
     results[p] = parsed;
@@ -1336,7 +1494,7 @@ function runGuardSubcommand(rawArgs) {
   const totalRedFlags = Math.max(0, rawTotalRedFlags - supersededTotal);
 
   const aggregated = {
-    target: path.resolve(targetDir || "."),
+    target: sanitizeDisplayPath(path.resolve(targetDir || ".")),
     platforms: activePlatforms,
     total_files_walked: totalFilesWalked,
     total_files_scanned: totalFilesScanned,
@@ -1386,7 +1544,7 @@ async function main() {
   if (opts.doctor) {
     const doctorRes = runDoctor(opts.dir, PKG, themeMode, { strict: opts.strict });
     if (opts.strict && doctorRes?.hasStrictFailure) {
-      process.exit(1);
+      process.exitCode = 1;
     }
     return;
   }
@@ -1394,13 +1552,15 @@ async function main() {
   if (needsInteractive) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       renderError("Non-interactive shell detected. Pass --skill <list|all> and --target <preset|all> (or --custom-dir <path>).");
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     const tuiResult = await runTui({
       pkg: PKG,
       dir: opts.dir,
       initialTheme: themeMode,
       initialGlobal: opts.global,
+      initialForce: opts.force,
       onExecuteInstall: ({ skillKeys, target, customDir, isGlobal, appendPointer, palette }) =>
         executeAction({
           dir: opts.dir,
@@ -1410,13 +1570,14 @@ async function main() {
           isGlobal,
           update: true,
           uninstall: false,
+          force: opts.force,
           appendPointer,
           palette,
         }),
     });
     if (tuiResult && tuiResult.error) {
-      renderError(tuiResult.error.message || String(tuiResult.error));
-      process.exit(1);
+      renderError(sanitizeDisplayPath(tuiResult.error.message || String(tuiResult.error)));
+      process.exitCode = 1;
     }
     return;
   }
@@ -1452,8 +1613,8 @@ async function main() {
       palette
     );
   } catch (err) {
-    renderError(err.message || String(err));
-    process.exit(1);
+    renderError(sanitizeDisplayPath(err.message || String(err)));
+    process.exitCode = 1;
   }
 }
 

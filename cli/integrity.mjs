@@ -71,7 +71,11 @@ export function collectDirectoryHashes(rootDir, { relPrefix = "", ignoreNames = 
 
   walk(resolvedRoot, "");
   entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return Object.fromEntries(entries);
+  const out = Object.create(null);
+  for (const [key, digest] of entries) {
+    out[key] = digest;
+  }
+  return out;
 }
 
 export function compareHashMaps(expectedMap, actualMap) {
@@ -80,14 +84,14 @@ export function compareHashMaps(expectedMap, actualMap) {
   const unexpected = [];
 
   for (const [rel, expectedHash] of Object.entries(expectedMap)) {
-    if (!(rel in actualMap)) {
+    if (!Object.hasOwn(actualMap, rel)) {
       missing.push(rel);
     } else if (actualMap[rel] !== expectedHash) {
       modified.push(rel);
     }
   }
   for (const rel of Object.keys(actualMap)) {
-    if (!(rel in expectedMap)) {
+    if (!Object.hasOwn(expectedMap, rel)) {
       unexpected.push(rel);
     }
   }
