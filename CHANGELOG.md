@@ -2,6 +2,33 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.1.1] - 2026-12-26
+
+### Security
+- **Parent-judged RPC worker & OS-level Docker container sandbox for `tests/eval-llm/`:**
+  - Moved test vectors, randomized per-run IDs/hosts, mock database/store state, and functional/exploit verdict scoring into the trusted parent verifier process; untrusted candidate fixes execute inside a minimal RPC worker (`tests/eval-llm/lib/sandbox-worker.mjs`, `tests/eval-llm/lib/sandbox-client.mjs`) that communicates solely through parent-hosted proxies, closing `console.log` verdict forgery, prototype tampering, mock-store mutation, and premature exit spoofing.
+  - Defaulted `--run-ab`, `--score`, and `.github/workflows/eval-llm.yml` to container isolation (`--sandbox docker` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--memory=128m`, `--cpus=0.5`, `--user=65534:65534`, read-only bind mount), requiring explicit `--unsafe-no-container` opt-in for disposable local environments.
+  - Expanded `--self-test` (`21/21` assertions) verifying forged verdicts, mock-store mutation, computed `globalThis["fet"+"ch"]`, `process.getBuiltinModule("node:http")` against a separate-process loopback listener, and non-container `--run-ab` refusal all fail closed.
+- **Destructive CLI `--uninstall` / `--update` integrity guard & hardened installer safety (`cli/index.mjs`, `cli/integrity.mjs`, `cli/doctor.mjs`, `cli/tui.mjs`):**
+  - Required verified canonical SHA-256 integrity (`verifyInstalledSkillIntegrity().status === "verified"`) before `--uninstall`, `--update`, legacy skill migration, or pointer cleanup without `--force`, refusing forged/hashless markers, self-signed markers, unexpected extra files, modified skill files, and `version_mismatch` installs.
+  - Switched `collectDirectoryHashes()` to null-prototype maps and `compareHashMaps()` to `Object.hasOwn()`, blocking prototype-property filename bypasses (`toString`, `constructor`, `__proto__`).
+  - Enforced symlinked ancestor checks on `--custom-dir` and `--global`, broadened the non-TTY `--yes` confirmation gate to all `--force --custom-dir` operations, guarded non-directory skill destination paths against `ENOTDIR`, preserved and refreshed shared `AGENTS.md` pointers across multi-target installs, detected symlinked target parents and stripped empty skill directories in `--doctor --strict`, and aligned TUI Doctor/install previews with live integrity and version checks.
+
+### Fixed
+- **Piped stdout flush reliability & SARIF truncation flag accuracy (`cli/index.mjs`, `cli/sarif.mjs`, all 5 guards):**
+  - Replaced post-stdout `process.exit()` calls with `process.exitCode` across `cli/index.mjs` and all 5 standalone guards (`inventory --fail-on-red-flags` and `validate`) so piped JSON/SARIF payloads larger than 64 KiB flush completely before process exit.
+  - Fixed `sarif_results_truncated` in `cli/sarif.mjs` so truncating `entry_points` (`> 200`) no longer emits a false `sarif_results_truncated: true` when `red_flags_truncated` is `false`.
+- **5-guard parser linearization, red-flag prioritization fairness & Unicode/C1 sanitization (all 5 guards, `cli/`):**
+  - Added JS regex-literal awareness (`skipJsRegexLiteral`), template `${...}` quote/regex tracking, JSX/Astro tag guards, `Exception(...)` matching, and pre-call regex/C# verbatim string handling in `maskDiagnosticLines()` across all 5 guards.
+  - Bounded `readJsRegexLiteralEnd()` with a per-line character budget and added JSX `</` and SFC URL-scheme guards in comment strippers across all 5 guards, eliminating quadratic comment-stripper stalls and `/https:\/\//` truncation while adding `.sh`/`.bash`/`.ps1` (`#`) and `.bat`/`.cmd` (`REM`/`::`) comment support.
+  - Upgraded red-flag capping across all 5 guards to two-phase severity-tiered round-robin `selectPrioritizedRedFlags()` so high-severity findings are never evicted by early lower-tier alerts.
+  - Stripped invisible Unicode format characters (`\p{Default_Ignorable_Code_Point}`, `\u2028`, `\u2029`, `\u00ad`) and C1 controls (`\x7f-\x9f`) across guard paths, CLI output/errors, `--doctor` locations, and SARIF metadata.
+- **Extension coverage honesty, config secrets & high-signal web detection (`audit-guard.cjs`, `data-guard.cjs`, `cli/doctor.mjs`, `cli/index.mjs`):**
+  - Added `.mts`/`.cts` scanning (`web`/`mobile`/`desktop`/`data`), `.astro` full web scanning & CLI auto-detection, `.bash` installer surfacing, `capacitor.config.{mts,cts}` & `drizzle.config.{mts,cts}` detection, and synced `UNSCANNED_LANGUAGE_EXTS` across all 5 guards so unscanned scripts and frontend extensions never silently report `coverage.complete: true`.
+  - Extended `audit-guard.cjs` config secret detection to `database*.ya?ml`, `secrets*.ya?ml` (`secret_key_base`, `*_password`), global multi-/same-line ADO.NET/JDBC `Password=` strings, and embedded DB/broker URIs (exempting `$(...)`, `#{...}#`, `@...@`, YAML `*alias`, and `<...>` placeholders).
+  - Hardened `tls_reject_unauthorized_false` (`SEC-08`) to detect quoted/bracket keys, `NODE_TLS_REJECT_UNAUTHORIZED: '0'`, and explicit falsy constants (`false`, `0`, `!true`, `!1`, `!!false`, `!!0`, `Boolean(0|false|''|"")`, `null`, `''`) while maintaining `0%` FP on `undefined`, ternary expressions, nullish/OR fallbacks, comparisons, and dynamic variables (surfaced in `ENTRY_POINT_PATTERNS`).
+  - Expanded `node_shell_command_injection` (`SEC-01`) to catch single-line `exec`/`execSync` string concatenation (including chained literals, template mixtures, and call returns) and masked quoted string literals inside `spawn`/`execFile` option blocks to prevent false positives on `{ env: { NOTE: 'shell: true' }, shell: false }`.
+
 ## [2.1.0] - 2026-12-26
 
 ### Added
