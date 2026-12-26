@@ -10,7 +10,15 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SARIF_SCHEMA_URI, SARIF_VERSION, buildSarifLog, normalizeSarifUri, sanitizeSarifText } from "../cli/sarif.mjs";
 import { sanitizeDoctorText } from "../cli/doctor.mjs";
-import { compareHashMaps, hashFileCanonical } from "../cli/integrity.mjs";
+import {
+  collectDirectoryHashes,
+  compareHashMaps,
+  computeDirectoryTreeDigest,
+  hashFileCanonical,
+  loadReleaseHashes,
+  verifyInstalledSkillIntegrity,
+  verifyLegacySkillIntegrity,
+} from "../cli/integrity.mjs";
 import { formatBaselineSummary } from "../scripts/check-baselines.mjs";
 import { loadTriagedAdvisories, resolveTriageStatus } from "../scripts/check-advisories.mjs";
 
@@ -33,6 +41,9 @@ execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-lif
   stdio: "inherit",
 });
 execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "check-baseline-downgrades.mjs")], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, ["--check", path.join(ROOT, "scripts", "update-release-hashes.mjs")], {
   stdio: "inherit",
 });
 execFileSync(process.execPath, [path.join(ROOT, "scripts", "check-advisories.mjs"), "--check-watchlist"], {
@@ -75,27 +86,49 @@ try {
 
   const staleFile = path.join(workDir, ".agents", "skills", "sevia-web-security", "scripts", "legacy.js");
   fs.writeFileSync(staleFile, "// stale\n", "utf8");
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", workDir, "--update"]);
-  assert(fs.existsSync(staleFile), "--update without --force preserves unexpected files inside installed skill directory");
+  const staleUp = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", workDir, "--update"],
+    { encoding: "utf8" }
+  );
+  assert(
+    staleUp.status === 1 && fs.existsSync(staleFile) && staleUp.stdout.includes("overwrites local edits"),
+    "--update without --force exits 1, preserves unexpected files, and warns that --force overwrites local edits"
+  );
   run(["--skill", "sevia-web-security", "--target", "agents", "--dir", workDir, "--update", "--force"]);
   assert(!fs.existsSync(staleFile), "--update --force removes stale files and restores verified state");
 
   const marker = JSON.parse(fs.readFileSync(path.join(workDir, ".agents", "skills", "sevia-web-security", ".sevia.json"), "utf8"));
   assert(marker.managed_by === "sevia" && marker.skill === "sevia-web-security", "install writes .sevia.json ownership marker");
 
-  // Same-named skill from another vendor survives --update and --uninstall unless --force is passed.
+  // Same-named skill from another vendor survives --update and --uninstall (exit 1) unless --force is passed.
   const foreignDir = path.join(workDir, ".cursor", "skills", "sevia-web-security");
   fs.mkdirSync(foreignDir, { recursive: true });
   fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: sevia-web-security\n---\nforeign vendor skill\n", "utf8");
-  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--update"]);
-  assert(fs.readFileSync(path.join(foreignDir, "SKILL.md"), "utf8").includes("foreign vendor skill"), "--update leaves foreign skill untouched without --force");
-  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
-  assert(fs.existsSync(path.join(foreignDir, "SKILL.md")), "--uninstall leaves foreign skill untouched without --force");
+  const foreignUp = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--update"],
+    { encoding: "utf8" }
+  );
+  assert(
+    foreignUp.status === 1 && fs.readFileSync(path.join(foreignDir, "SKILL.md"), "utf8").includes("foreign vendor skill"),
+    "--update exits 1 and leaves foreign skill untouched without --force"
+  );
+  const foreignUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"],
+    { encoding: "utf8" }
+  );
+  assert(foreignUn.status === 1 && fs.existsSync(path.join(foreignDir, "SKILL.md")), "--uninstall exits 1 and leaves foreign skill untouched without --force");
 
-  // Banner-only SKILL.md without verified SHA-256 .sevia.json is refused without --force and removable with --force.
+  // Banner-only SKILL.md without verified SHA-256 .sevia.json is refused (exit 1) without --force and removable with --force.
   fs.writeFileSync(path.join(foreignDir, "SKILL.md"), "---\nname: sevia-web-security\n---\n> Part of **sevia** (`v1.0.0`).\n", "utf8");
-  run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"]);
-  assert(fs.existsSync(foreignDir), "--uninstall without --force refuses banner-only install without verified SHA-256 marker");
+  const bannerOnlyUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall"],
+    { encoding: "utf8" }
+  );
+  assert(bannerOnlyUn.status === 1 && fs.existsSync(foreignDir), "--uninstall without --force exits 1 and refuses banner-only install without verified SHA-256 marker");
   run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", workDir, "--uninstall", "--force"]);
   assert(!fs.existsSync(foreignDir), "--uninstall --force removes banner-only install");
 
@@ -130,7 +163,7 @@ try {
     [path.join(ROOT, "cli", "index.mjs"), "--skill", "web-security,mobile-security", "--target", "agents", "--dir", migDir, "--update"],
     { encoding: "utf8" }
   );
-  assert(aliasInstall.status === 0, "legacy --skill alias install succeeds");
+  assert(aliasInstall.status === 1, "legacy --skill alias migration exits 1 when unverified legacy folder is left intact without --force");
   assert(
     aliasInstall.stderr.includes('skill name "web-security" is deprecated') &&
       aliasInstall.stderr.includes('mapped to "sevia-web-security"'),
@@ -1858,11 +1891,11 @@ try {
     { encoding: "utf8", env: strictEnv }
   );
   assert(
-    forgedUninstall.status === 0 &&
+    forgedUninstall.status === 1 &&
       fs.existsSync(forgedKeepFile) &&
       fs.readFileSync(forgedKeepFile, "utf8") === "important\n" &&
       forgedUninstall.stdout.includes("failed integrity verification"),
-    "--uninstall without --force refuses hashless forged .sevia.json and preserves foreign notes/keep.txt"
+    "--uninstall without --force exits 1, refuses hashless forged .sevia.json, and preserves foreign notes/keep.txt"
   );
   const forgedUpdate = spawnSync(
     process.execPath,
@@ -1870,19 +1903,19 @@ try {
     { encoding: "utf8", env: strictEnv }
   );
   assert(
-    forgedUpdate.status === 0 &&
+    forgedUpdate.status === 1 &&
       fs.existsSync(forgedKeepFile) &&
       fs.readFileSync(forgedSkillMd, "utf8").includes("custom in-house skill"),
-    "--update without --force refuses hashless forged .sevia.json and preserves custom files"
+    "--update without --force exits 1, refuses hashless forged .sevia.json, and preserves custom files"
   );
 
-  // Self-signed forged .sevia.json WITH matching SHA-256 hashes (both current version and older version_mismatch) must also be refused
+  // Self-signed forged .sevia.json WITH matching SHA-256 hashes (both current version and older version_mismatch) must also be refused with exit 1
   const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
   const selfSignedHashes = {
     "SKILL.md": hashFileCanonical(forgedSkillMd),
     "notes/keep.txt": hashFileCanonical(forgedKeepFile),
   };
-  for (const spoofedVer of [pkgVersion, "2.0.1"]) {
+  for (const spoofedVer of [pkgVersion, "2.0.1", "2.1.0"]) {
     fs.writeFileSync(
       forgedMarkerPath,
       JSON.stringify({ managed_by: "sevia", skill: "sevia-web-security", version: spoofedVer, files: selfSignedHashes }, null, 2),
@@ -1894,8 +1927,8 @@ try {
       { encoding: "utf8", env: strictEnv }
     );
     assert(
-      resUn.status === 0 && fs.existsSync(forgedKeepFile),
-      `--uninstall without --force refuses self-signed forged marker (version=${spoofedVer}) and preserves notes/keep.txt`
+      resUn.status === 1 && fs.existsSync(forgedKeepFile),
+      `--uninstall without --force exits 1, refuses self-signed forged marker (version=${spoofedVer}), and preserves notes/keep.txt`
     );
     const resUp = spawnSync(
       process.execPath,
@@ -1903,12 +1936,12 @@ try {
       { encoding: "utf8", env: strictEnv }
     );
     assert(
-      resUp.status === 0 && fs.existsSync(forgedKeepFile),
-      `--update without --force refuses self-signed forged marker (version=${spoofedVer}) and preserves notes/keep.txt`
+      resUp.status === 1 && fs.existsSync(forgedKeepFile),
+      `--update without --force exits 1, refuses self-signed forged marker (version=${spoofedVer}), and preserves notes/keep.txt`
     );
   }
 
-  // Genuine install: extra file, modified SKILL.md, and version_mismatch each block --uninstall/--update without --force and preserve pointer block
+  // Genuine install: extra file, modified SKILL.md, and version_mismatch each block --uninstall/--update without --force (exit 1) and preserve pointer block
   const genuineRoot = path.join(tmp, "genuine-integrity-lifecycle");
   fs.mkdirSync(genuineRoot, { recursive: true });
   const genuineAgentsDoc = path.join(genuineRoot, "AGENTS.md");
@@ -1922,24 +1955,38 @@ try {
   const genuineExtra = path.join(genuineSkillDir, "notes", "keep.txt");
   fs.mkdirSync(path.dirname(genuineExtra), { recursive: true });
   fs.writeFileSync(genuineExtra, "user note\n", "utf8");
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
+  const genExtraUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
+  );
   assert(
-    fs.existsSync(genuineExtra) && fs.readFileSync(genuineAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
-    "--uninstall without --force refuses when extra notes/keep.txt exists and preserves AGENTS.md pointer"
+    genExtraUn.status === 1 && fs.existsSync(genuineExtra) && fs.readFileSync(genuineAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
+    "--uninstall without --force exits 1 when extra notes/keep.txt exists and preserves AGENTS.md pointer"
   );
   fs.rmSync(path.dirname(genuineExtra), { recursive: true, force: true });
 
   const genuineSkillMd = path.join(genuineSkillDir, "SKILL.md");
   fs.appendFileSync(genuineSkillMd, "\n<!-- local edit -->\n", "utf8");
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
-  assert(
-    fs.existsSync(genuineSkillMd) && fs.readFileSync(genuineSkillMd, "utf8").includes("local edit"),
-    "--uninstall without --force refuses when SKILL.md was modified"
+  const genModUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
   );
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update"], strictEnv);
   assert(
-    fs.readFileSync(genuineSkillMd, "utf8").includes("local edit"),
-    "--update without --force refuses to overwrite modified SKILL.md"
+    genModUn.status === 1 && fs.existsSync(genuineSkillMd) && fs.readFileSync(genuineSkillMd, "utf8").includes("local edit"),
+    "--uninstall without --force exits 1 when SKILL.md was modified"
+  );
+  const genModUp = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    genModUp.status === 1 &&
+      fs.readFileSync(genuineSkillMd, "utf8").includes("local edit") &&
+      genModUp.stdout.includes("modified: SKILL.md"),
+    "--update without --force exits 1, reports modified: SKILL.md, and refuses to overwrite modified SKILL.md"
   );
   run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update", "--force"], strictEnv);
   assert(
@@ -1951,12 +1998,20 @@ try {
   const genuineMarker = JSON.parse(fs.readFileSync(genuineMarkerPath, "utf8"));
   genuineMarker.version = "2.0.1";
   fs.writeFileSync(genuineMarkerPath, `${JSON.stringify(genuineMarker, null, 2)}\n`, "utf8");
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
-  assert(fs.existsSync(genuineSkillDir), "--uninstall without --force refuses version_mismatch install");
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update"], strictEnv);
+  const genVerUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(genVerUn.status === 1 && fs.existsSync(genuineSkillDir), "--uninstall without --force exits 1 and refuses spoofed version_mismatch install");
+  const genVerUp = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update"],
+    { encoding: "utf8", env: strictEnv }
+  );
   assert(
-    JSON.parse(fs.readFileSync(genuineMarkerPath, "utf8")).version === "2.0.1",
-    "--update without --force refuses version_mismatch install"
+    genVerUp.status === 1 && JSON.parse(fs.readFileSync(genuineMarkerPath, "utf8")).version === "2.0.1",
+    "--update without --force exits 1 and refuses spoofed version_mismatch install"
   );
   run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--update", "--force"], strictEnv);
   run(["--skill", "sevia-web-security", "--target", "agents", "--dir", genuineRoot, "--uninstall"], strictEnv);
@@ -2116,10 +2171,24 @@ try {
       protoDoc.stdout.includes("--update --force"),
     "--doctor --strict detects prototype-property file 'toString' and recommends --update --force"
   );
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--uninstall"], strictEnv);
-  assert(fs.existsSync(protoFile), "--uninstall without --force refuses when prototype-property file 'toString' is present");
-  run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--update"], strictEnv);
-  assert(fs.existsSync(protoFile), "--update without --force refuses when prototype-property file 'toString' is present");
+  const protoUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    protoUn.status === 1 && fs.existsSync(protoFile) && protoUn.stdout.includes("unexpected: toString"),
+    "--uninstall without --force exits 1 and refuses when prototype-property file 'toString' is present"
+  );
+  const protoUp = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--update"],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    protoUp.status === 1 && fs.existsSync(protoFile) && protoUp.stdout.includes("unexpected: toString"),
+    "--update without --force exits 1 and refuses when prototype-property file 'toString' is present"
+  );
   run(["--skill", "sevia-web-security", "--target", "agents", "--dir", protoRoot, "--update", "--force"], strictEnv);
   assert(!fs.existsSync(protoFile), "--update --force clears injected 'toString' file and restores clean state");
 
@@ -2143,11 +2212,16 @@ try {
     "uninstalling agents preserves shared AGENTS.md pointer for remaining cursor install and updates skill path to .cursor/skills"
   );
   fs.writeFileSync(path.join(sharedPtrRoot, ".cursor", "skills", "sevia-web-security", "local-extra.txt"), "keep\n", "utf8");
-  run(["--skill", "sevia-web-security", "--target", "all", "--dir", sharedPtrRoot, "--uninstall"], strictEnv);
+  const sharedAllUn = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--skill", "sevia-web-security", "--target", "all", "--dir", sharedPtrRoot, "--uninstall"],
+    { encoding: "utf8", env: strictEnv }
+  );
   assert(
-    fs.existsSync(path.join(sharedPtrRoot, ".cursor", "skills", "sevia-web-security", "local-extra.txt")) &&
+    sharedAllUn.status === 1 &&
+      fs.existsSync(path.join(sharedPtrRoot, ".cursor", "skills", "sevia-web-security", "local-extra.txt")) &&
       fs.readFileSync(sharedAgentsDoc, "utf8").includes("<!-- sevia:start -->"),
-    "--target all --uninstall skips tampered cursor install and preserves shared AGENTS.md pointer"
+    "--target all --uninstall exits 1, skips tampered cursor install, and preserves shared AGENTS.md pointer"
   );
   run(["--skill", "sevia-web-security", "--target", "cursor", "--dir", sharedPtrRoot, "--uninstall", "--force"], strictEnv);
   assert(
@@ -2217,8 +2291,8 @@ try {
     { encoding: "utf8", env: strictEnv }
   );
   assert(
-    nonDirUninstall.status === 0 && fs.lstatSync(regularFileDest).isFile(),
-    "--uninstall without --force skips regular file at skill destination without ENOTDIR"
+    nonDirUninstall.status === 1 && fs.lstatSync(regularFileDest).isFile(),
+    "--uninstall without --force exits 1 and skips regular file at skill destination without ENOTDIR"
   );
   const nonDirUninstallForce = spawnSync(
     process.execPath,
@@ -2527,6 +2601,241 @@ try {
       astroMonoJson.platforms.includes("mobile"),
     "manifest-less Astro page alongside Expo package.json auto-routes to both web and mobile guards and exits 2"
   );
+
+  // Historical release upgrade, v1.x legacy migration, and --uninstall without --force (verified via canonical release tree digests)
+  const releaseHashes = loadReleaseHashes(ROOT);
+  for (const requiredRel of ["1.0.0", "1.4.2", "2.0.2", "2.1.0", "2.1.1"]) {
+    assert(
+      Object.hasOwn(releaseHashes, requiredRel) && Object.keys(releaseHashes[requiredRel]).length >= 3,
+      `cli/release-hashes.json includes canonical SHA-256 tree digests for published v${requiredRel}`
+    );
+  }
+
+  // Always-on offline unit verification (works even in shallow git clones without historical tags)
+  const synthPkgRoot = path.join(tmp, "synth-release-pkg");
+  const synthV210Dir = path.join(tmp, "synth-v210-install");
+  const synthV202Dir = path.join(tmp, "synth-v202-install");
+  const synthV142Dir = path.join(tmp, "synth-v142-legacy");
+  const synthV140Dir = path.join(tmp, "synth-v140-legacy-nomarker");
+  for (const d of [synthPkgRoot, synthV210Dir, synthV202Dir, synthV142Dir, synthV140Dir]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  fs.writeFileSync(path.join(synthV210Dir, "SKILL.md"), "# sevia-web-security v2.1.0\n", "utf8");
+  fs.writeFileSync(path.join(synthV202Dir, "SKILL.md"), "# sevia-web-security v2.0.2\n", "utf8");
+  fs.writeFileSync(path.join(synthV142Dir, "SKILL.md"), "# web-security v1.4.2\n", "utf8");
+  fs.writeFileSync(path.join(synthV140Dir, "SKILL.md"), "# web-security v1.4.0\n", "utf8");
+  const h210 = collectDirectoryHashes(synthV210Dir);
+  const h202 = collectDirectoryHashes(synthV202Dir);
+  const h142 = collectDirectoryHashes(synthV142Dir);
+  const h140 = collectDirectoryHashes(synthV140Dir);
+  fs.mkdirSync(path.join(synthPkgRoot, "cli"), { recursive: true });
+  fs.writeFileSync(
+    path.join(synthPkgRoot, "cli", "release-hashes.json"),
+    JSON.stringify(
+      {
+        schema_version: 1,
+        algorithm: "sha256",
+        line_ending_normalization: "lf",
+        releases: {
+          "1.4.0": { "web-security": computeDirectoryTreeDigest(h140) },
+          "1.4.2": { "web-security": computeDirectoryTreeDigest(h142) },
+          "2.0.2": { "sevia-web-security": computeDirectoryTreeDigest(h202) },
+          "2.1.0": { "sevia-web-security": computeDirectoryTreeDigest(h210) },
+        },
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(synthV210Dir, ".sevia.json"),
+    JSON.stringify({ managed_by: "sevia", skill: "sevia-web-security", version: "2.1.0", files: h210 }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(synthV202Dir, ".sevia.json"),
+    JSON.stringify({ managed_by: "sevia", skill: "sevia-web-security", version: "2.0.2" }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(synthV142Dir, ".sevia.json"),
+    JSON.stringify({ managed_by: "sevia", skill: "web-security", version: "1.4.2" }),
+    "utf8"
+  );
+  assert(
+    verifyInstalledSkillIntegrity(synthV210Dir, "sevia-web-security", { pkgRoot: synthPkgRoot, pkgVersion }).status ===
+      "verified_previous_release",
+    "unmodified v2.1.0 install verifies as verified_previous_release against release-hashes.json"
+  );
+  assert(
+    verifyInstalledSkillIntegrity(synthV202Dir, "sevia-web-security", { pkgRoot: synthPkgRoot, pkgVersion }).status ===
+      "verified_previous_release",
+    "unmodified hashless v2.0.2 install verifies as verified_previous_release against release-hashes.json"
+  );
+  assert(
+    verifyLegacySkillIntegrity(synthV142Dir, "web-security", { pkgRoot: synthPkgRoot }).status ===
+      "verified_previous_release" &&
+      verifyLegacySkillIntegrity(synthV140Dir, "web-security", { pkgRoot: synthPkgRoot }).status ===
+        "verified_previous_release",
+    "unmodified v1.4.2 and marker-less v1.4.0 legacy folders verify as verified_previous_release"
+  );
+  fs.appendFileSync(path.join(synthV210Dir, "SKILL.md"), "\n<!-- user edit -->\n", "utf8");
+  const editedV210Res = verifyInstalledSkillIntegrity(synthV210Dir, "sevia-web-security", {
+    pkgRoot: synthPkgRoot,
+    pkgVersion,
+  });
+  assert(
+    editedV210Res.status === "tampered" && editedV210Res.modified.includes("SKILL.md"),
+    "edited v2.1.0 install fails closed as tampered and reports modified SKILL.md"
+  );
+  fs.appendFileSync(path.join(synthV142Dir, "SKILL.md"), "\n<!-- user edit -->\n", "utf8");
+  assert(
+    verifyLegacySkillIntegrity(synthV142Dir, "web-security", { pkgRoot: synthPkgRoot }).status === "untracked",
+    "edited v1.4.2 legacy folder fails closed and is never auto-deleted"
+  );
+
+  // Full end-to-end upgrade, v1.x migration, edited-release refusal, and uninstall tests using real git tags when available
+  const hasHistoricalTags = ["v1.4.2", "v2.0.2", "v2.1.0", "v2.1.1"].every(
+    (t) => spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${t}`], { cwd: ROOT, stdio: "pipe" }).status === 0
+  );
+  if (hasHistoricalTags) {
+    const materializeTagSkills = (tag, skillsRootDir, { writeMarker = "none" } = {}) => {
+      const files = execFileSync("git", ["ls-tree", "-r", "--name-only", tag, "--", "skills"], {
+        cwd: ROOT,
+        encoding: "utf8",
+      })
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean);
+      const skillDirs = new Set();
+      for (const gitPath of files) {
+        const parts = gitPath.split("/");
+        const skillName = parts[1];
+        const rel = parts.slice(2).join("/");
+        skillDirs.add(skillName);
+        const outPath = path.join(skillsRootDir, skillName, ...parts.slice(2));
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, execFileSync("git", ["show", `${tag}:${gitPath}`], { cwd: ROOT, maxBuffer: 16 * 1024 * 1024 }));
+      }
+      const ver = tag.slice(1);
+      for (const s of skillDirs) {
+        const sDir = path.join(skillsRootDir, s);
+        if (writeMarker === "hashless") {
+          fs.writeFileSync(
+            path.join(sDir, ".sevia.json"),
+            JSON.stringify({ managed_by: "sevia", skill: s, version: ver }, null, 2),
+            "utf8"
+          );
+        } else if (writeMarker === "hashed") {
+          const fileHashes = collectDirectoryHashes(sDir);
+          fs.writeFileSync(
+            path.join(sDir, ".sevia.json"),
+            JSON.stringify(
+              {
+                managed_by: "sevia",
+                skill: s,
+                version: ver,
+                integrity_algorithm: "sha256",
+                line_ending_normalization: "lf",
+                files: fileHashes,
+              },
+              null,
+              2
+            ),
+            "utf8"
+          );
+        }
+      }
+    };
+
+    // 1. Real v2.1.0 -> current --update without --force upgrades all 5 skills cleanly with exit 0
+    const up210Dir = path.join(tmp, "real-upgrade-210");
+    materializeTagSkills("v2.1.0", path.join(up210Dir, ".agents", "skills"), { writeMarker: "hashed" });
+    const doc210 = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--strict", "--dir", up210Dir],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      doc210.status === 0 && doc210.stdout.includes("verified older release"),
+      "--doctor --strict exits 0 on unmodified published v2.1.0 install and reports verified older release"
+    );
+    const resUp210 = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", up210Dir],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resUp210.status === 0 &&
+        ["sevia-web-security", "sevia-mobile-security", "sevia-desktop-security", "sevia-cloud-security", "sevia-data-security"].every(
+          (s) => JSON.parse(fs.readFileSync(path.join(up210Dir, ".agents", "skills", s, ".sevia.json"), "utf8")).version === pkgVersion
+        ),
+      "real v2.1.0 -> current --update without --force upgrades all 5 skills with exit 0"
+    );
+
+    // 2. Real v2.0.2 (hashless marker) -> current --update without --force upgrades all 5 skills with exit 0
+    const up202Dir = path.join(tmp, "real-upgrade-202");
+    materializeTagSkills("v2.0.2", path.join(up202Dir, ".agents", "skills"), { writeMarker: "hashless" });
+    const resUp202 = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", up202Dir],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resUp202.status === 0 &&
+        JSON.parse(fs.readFileSync(path.join(up202Dir, ".agents", "skills", "sevia-web-security", ".sevia.json"), "utf8")).version === pkgVersion,
+      "real v2.0.2 (hashless marker) -> current --update without --force upgrades cleanly with exit 0"
+    );
+
+    // 3. Real v1.4.2 legacy migration -> current --update without --force installs all 5 sevia-* skills AND removes all 3 old folders
+    const up142Dir = path.join(tmp, "real-upgrade-142");
+    materializeTagSkills("v1.4.2", path.join(up142Dir, ".agents", "skills"), { writeMarker: "hashless" });
+    const resUp142 = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", up142Dir],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resUp142.status === 0 &&
+        !fs.existsSync(path.join(up142Dir, ".agents", "skills", "web-security")) &&
+        !fs.existsSync(path.join(up142Dir, ".agents", "skills", "mobile-security")) &&
+        !fs.existsSync(path.join(up142Dir, ".agents", "skills", "desktop-security")) &&
+        fs.existsSync(path.join(up142Dir, ".agents", "skills", "sevia-web-security", "SKILL.md")),
+      "real v1.4.2 -> current --update without --force migrates all 5 skills and removes all 3 legacy folders with exit 0"
+    );
+
+    // 4. Real v2.1.0 with 1 edited file -> --update without --force is refused with exit 1 and reports modified file
+    const edited210Dir = path.join(tmp, "real-edited-210");
+    materializeTagSkills("v2.1.0", path.join(edited210Dir, ".agents", "skills"), { writeMarker: "hashed" });
+    const editedWebMd = path.join(edited210Dir, ".agents", "skills", "sevia-web-security", "SKILL.md");
+    fs.appendFileSync(editedWebMd, "\n<!-- local policy tweak -->\n", "utf8");
+    const resEdited210 = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "sevia-web-security", "--target", "agents", "--dir", edited210Dir],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resEdited210.status === 1 &&
+        resEdited210.stdout.includes("modified: SKILL.md") &&
+        resEdited210.stdout.includes("overwrites local edits") &&
+        fs.readFileSync(editedWebMd, "utf8").includes("local policy tweak"),
+      "real v2.1.0 install with edited SKILL.md is refused by --update without --force (exit 1, names modified file, preserves edit)"
+    );
+
+    // 5. Real v2.1.0 unmodified -> --uninstall without --force removes cleanly with exit 0
+    const un210Dir = path.join(tmp, "real-uninstall-210");
+    materializeTagSkills("v2.1.0", path.join(un210Dir, ".agents", "skills"), { writeMarker: "hashed" });
+    const resUn210 = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "--uninstall", "--skill", "all", "--target", "agents", "--dir", un210Dir],
+      { encoding: "utf8", env: strictEnv }
+    );
+    assert(
+      resUn210.status === 0 && !fs.existsSync(path.join(un210Dir, ".agents", "skills", "sevia-web-security")),
+      "real unmodified v2.1.0 install uninstalls cleanly without --force with exit 0"
+    );
+  }
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {

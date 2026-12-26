@@ -158,7 +158,7 @@ With sevia (illustrative):
 | `npx sevia validate <file>` | Validates structured findings JSON against evidence rules, `--root <dir>` file/line bounds, and quoted `code_snippet` content (`--platform auto\|web\|mobile\|desktop\|cloud\|data`, `--require-snippet`). Requires `--root <dir>` by default (pass `--allow-unverified-locations` to skip disk verification with a warning) and rejects blank lines, comment-only `EXPLOITABLE` lines, mismatched `code_snippet` quotes, and placeholder exploit traces. |
 | `npx sevia self-test` | Runs built-in unit tests across all five standalone offline guard scripts (`web`, `mobile`, `desktop`, `cloud`, `data`). |
 | `npx sevia --doctor` | Read-only stack detection, installed skills SHA-256 drift/tamper verification (pass `--strict` to exit `1` on drift), and legacy `v1.x` migration hints. |
-| `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories, verifies copied files and records SHA-256 hashes in `.sevia.json`, and automatically migrates `sevia`-owned legacy `v1.x` folders to `sevia-*`. Only folders `sevia` installed (`.sevia.json` marker or legacy `sevia` banner in `SKILL.md`) are touched; pass `--force` to overwrite or remove a same-named skill from another source (add `--yes` / `-y` for non-interactive `--uninstall --force --custom-dir`). |
+| `npx sevia --update` / `--uninstall` | Safely replaces or removes installed skill directories, verifies copied files and records SHA-256 hashes in `.sevia.json`, and verifies unmodified prior releases (`v1.x`, `v2.0.x`, `v2.1.x`) against published canonical SHA-256 release hashes (`cli/release-hashes.json`) so upgrades, legacy `v1.x` migrations, and uninstalls succeed cleanly without `--force`. Modified, forged, or unowned folders are refused with a non-zero exit code; pass `--force` to overwrite or remove them (discards local edits; add `--yes` / `-y` for any non-interactive `--force --custom-dir` operation). |
 
 ## Upgrading from v1.x to v2.0.0
 
@@ -172,9 +172,9 @@ npx sevia --update --skill all --target agents
 
 Key breaking changes in `v2.0.0`:
 
-- **Prefixed skill directories:** `web-security`, `mobile-security`, and `desktop-security` are now `sevia-web-security`, `sevia-mobile-security`, and `sevia-desktop-security`, joined by `sevia-cloud-security` and `sevia-data-security`. Legacy `--skill` CLI aliases continue to work with deprecation warnings, and `--update` migrates `sevia`-owned legacy folders automatically.
+- **Prefixed skill directories:** `web-security`, `mobile-security`, and `desktop-security` are now `sevia-web-security`, `sevia-mobile-security`, and `sevia-desktop-security`, joined by `sevia-cloud-security` and `sevia-data-security`. Legacy `--skill` CLI aliases continue to work with deprecation warnings, and `--update` migrates unmodified published `v1.x` folders automatically (pass `--force` only if you edited legacy skill files locally and want to discard those edits).
 - **`validate` requires `--root <dir>` by default:** pass `--root .` (recommended) so every `file:line` citation is verified on disk, or pass `--allow-unverified-locations` explicitly to opt out.
-- **Safer non-interactive custom-dir uninstalls:** `--uninstall --force --custom-dir <path>` now requires `--yes` / `-y` when stdin is not a TTY.
+- **Safer non-interactive custom-dir `--force` operations:** every non-TTY `--force --custom-dir <path>` invocation (install, `--update`, or `--uninstall`) requires `--yes` / `-y`.
 - **Multi-platform deduplication & standalone baselines:** multi-platform `inventory` runs deduplicate overlapping `file:line` hits via `superseded_by` (`raw_total_red_flags` preserves pre-dedup totals), and each of the 5 skills ships its own standalone `baselines.json`.
 
 ## Credits

@@ -23,6 +23,7 @@ import {
   collectDirectoryHashes,
   compareHashMaps,
   verifyInstalledSkillIntegrity,
+  verifyLegacySkillIntegrity,
 } from "./integrity.mjs";
 import { GITHUB_MAX_RESULTS_PER_RUN, buildSarifLog } from "./sarif.mjs";
 import { runTui } from "./tui.mjs";
@@ -568,16 +569,33 @@ function formatIntegrityDiff(res) {
   return parts.join("; ") || "integrity mismatch";
 }
 
+function isVerifiedForLifecycle(integrity) {
+  return Boolean(
+    integrity && (integrity.status === "verified" || integrity.status === "verified_previous_release")
+  );
+}
+
 function formatIntegrityReason(res) {
   if (!res) return "integrity verification failed";
   if (res.status === "version_mismatch") {
     const inst = sanitizeDisplayPath(res.installed_version || "unknown");
     const exp = sanitizeDisplayPath(res.expected_version || PKG.version);
-    return `installed v${inst} != CLI v${exp}`;
+    return `installed v${inst} != CLI v${exp} (does not match published v${inst} release)`;
   }
   if (res.status === "untracked") {
     if (res.reason === "legacy_marker_no_hashes") {
+      if (res.installed_version) {
+        const inst = sanitizeDisplayPath(res.installed_version);
+        return `installed v${inst} does not match published release (modified or extra files)`;
+      }
       return "legacy/unverified marker without SHA-256 hashes";
+    }
+    if (res.reason === "legacy_release_modified_or_unknown") {
+      const inst = sanitizeDisplayPath(res.installed_version || "unknown");
+      return `legacy v${inst} does not match published release (modified or extra files)`;
+    }
+    if (res.reason === "legacy_unverified_contents") {
+      return "does not match any published sevia release (modified or extra files)";
     }
     return "missing verified .sevia.json SHA-256 manifest";
   }
@@ -618,6 +636,7 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
 
   const summaryLines = [];
   const removedPointers = new Set();
+  let skippedCount = 0;
   for (const destInfo of destinations) {
     assertSafeRootAncestors(destInfo.root, destInfo.guardBase);
     assertNotSymlink(destInfo.root);
@@ -647,6 +666,7 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
                 `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} is not a regular skill directory; pass --force to remove)`)}`
               );
               keptAny = true;
+              skippedCount++;
             } else {
               fs.rmSync(dest, { recursive: true, force: true });
               summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
@@ -658,18 +678,26 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
             assertNoSymlinkEscape(destInfo.guardBase, skillMdPath);
             assertNoSymlinkEscape(destInfo.guardBase, markerPath);
             if (!fs.existsSync(skillMdPath) && !fs.existsSync(markerPath)) {
-              summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${safeDest})`)}`);
+              summaryLines.push(
+                `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${safeDest}; pass --force to remove)`)}`
+              );
               keptAny = true;
+              skippedCount++;
             } else if (!force) {
               const integrity = verifyInstalledSkillIntegrity(dest, skillKey, { pkgRoot: PKG_ROOT, pkgVersion: PKG.version });
-              if (integrity.status !== "verified") {
+              if (!isVerifiedForLifecycle(integrity)) {
                 summaryLines.push(
-                  `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} failed integrity verification: ${formatIntegrityReason(integrity)}; pass --force to remove)`)}`
+                  `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} failed integrity verification: ${formatIntegrityReason(integrity)}; pass --force to remove (deletes local edits))`)}`
                 );
                 keptAny = true;
+                skippedCount++;
               } else {
+                const verNote =
+                  integrity.status === "verified_previous_release" && integrity.matched_release
+                    ? `verified v${sanitizeDisplayPath(integrity.matched_release)}, `
+                    : "";
                 fs.rmSync(dest, { recursive: true, force: true });
-                summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${safeDest})`)}`);
+                summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${verNote}${safeDest})`)}`);
                 removedAny = true;
               }
             } else {
@@ -685,10 +713,19 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
             summaryLines.push(`${sym.warn}  Removed legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy})`)}`);
             removedAny = true;
           } else {
-            summaryLines.push(
-              `${sym.warn}  Skipped legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy} has no verifiable SHA-256 manifest; pass --force to remove)`)}`
-            );
-            keptAny = true;
+            const legInt = verifyLegacySkillIntegrity(legacyDir, legacyKey, { pkgRoot: PKG_ROOT });
+            if (isVerifiedForLifecycle(legInt)) {
+              const verNote = legInt.matched_release ? `verified v${sanitizeDisplayPath(legInt.matched_release)}, ` : "";
+              fs.rmSync(legacyDir, { recursive: true, force: true });
+              summaryLines.push(`${sym.warn}  Removed legacy ${palette.fg(legacyKey)} ${palette.muted(`(${verNote}${safeLegacy})`)}`);
+              removedAny = true;
+            } else {
+              summaryLines.push(
+                `${sym.warn}  Skipped legacy ${palette.fg(legacyKey)} ${palette.muted(`(${safeLegacy} failed integrity verification: ${formatIntegrityReason(legInt)}; pass --force to remove (deletes local edits))`)}`
+              );
+              keptAny = true;
+              skippedCount++;
+            }
           }
         }
         if (removedAny && destInfo.pointer) {
@@ -707,20 +744,26 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
         summaryLines.push(`${sym.done}  Exists ${palette.muted(`${skillKey} (pass --update to overwrite)`)}`);
         continue;
       }
+      let priorVersion = null;
       if (existed && update && !force) {
         const integrity = verifyInstalledSkillIntegrity(dest, skillKey, { pkgRoot: PKG_ROOT, pkgVersion: PKG.version });
-        if (integrity.status !== "verified") {
+        if (!isVerifiedForLifecycle(integrity)) {
           summaryLines.push(
-            `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} failed integrity verification: ${formatIntegrityReason(integrity)}; pass --force to overwrite)`)}`
+            `${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(${safeDest} failed integrity verification: ${formatIntegrityReason(integrity)}; pass --force to overwrite (overwrites local edits))`)}`
           );
+          skippedCount++;
           continue;
+        }
+        if (integrity.status === "verified_previous_release" && integrity.matched_release) {
+          priorVersion = sanitizeDisplayPath(integrity.matched_release);
         }
       }
       const srcHashes = collectDirectoryHashes(src);
       const destHashes = copyDir(src, dest, existed && update, destInfo.guardBase, srcHashes);
       writeOwnershipMarker(dest, skillKey, destHashes);
       const verb = existed ? "Updated" : "Installed";
-      summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${safeDest}`)}`);
+      const upgradeNote = priorVersion ? ` (v${priorVersion} -> v${PKG.version})` : "";
+      summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)}${palette.muted(`${upgradeNote} -> ${safeDest}`)}`);
       if (legacyDir && fs.existsSync(legacyDir) && isSeviaOwned(legacyDir)) {
         if (force) {
           fs.rmSync(legacyDir, { recursive: true, force: true });
@@ -728,9 +771,19 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
             `${sym.ok}  Migrated legacy ${palette.fg(legacyKey)} ${palette.muted(`-> ${skillKey} (removed ${safeLegacy})`)}`
           );
         } else {
-          summaryLines.push(
-            `${sym.warn}  Legacy ${palette.fg(legacyKey)} ${palette.muted(`left intact at ${safeLegacy} (pass --force to remove during migration)`)}`
-          );
+          const legInt = verifyLegacySkillIntegrity(legacyDir, legacyKey, { pkgRoot: PKG_ROOT });
+          if (isVerifiedForLifecycle(legInt)) {
+            const verNote = legInt.matched_release ? `verified v${sanitizeDisplayPath(legInt.matched_release)}, ` : "";
+            fs.rmSync(legacyDir, { recursive: true, force: true });
+            summaryLines.push(
+              `${sym.ok}  Migrated legacy ${palette.fg(legacyKey)} ${palette.muted(`-> ${skillKey} (${verNote}removed ${safeLegacy})`)}`
+            );
+          } else {
+            summaryLines.push(
+              `${sym.warn}  Legacy ${palette.fg(legacyKey)} ${palette.muted(`left intact at ${safeLegacy} (${formatIntegrityReason(legInt)}; pass --force to remove during migration (deletes local edits))`)}`
+            );
+            skippedCount++;
+          }
         }
       }
     }
@@ -778,7 +831,7 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
     summaryLines.push(appendPointerIfMissing(dir, destinations[0].pointer, skillKeys, destinations[0].relRoot, palette));
   }
 
-  return summaryLines;
+  return { summaryLines, skippedCount };
 }
 
 function printGuardHelp() {
@@ -1573,7 +1626,7 @@ async function main() {
           force: opts.force,
           appendPointer,
           palette,
-        }),
+        }).summaryLines,
     });
     if (tuiResult && tuiResult.error) {
       renderError(sanitizeDisplayPath(tuiResult.error.message || String(tuiResult.error)));
@@ -1592,7 +1645,7 @@ async function main() {
       },
     });
     renderInlineHeader(PKG.name, PKG.version, palette);
-    const summaryLines = executeAction({
+    const { summaryLines, skippedCount } = executeAction({
       dir: opts.dir,
       skillKeys,
       target: opts.target,
@@ -1606,12 +1659,22 @@ async function main() {
       palette,
     });
     renderNoteBox(opts.uninstall ? "Uninstall Summary" : "Install Summary", summaryLines, palette);
-    renderOutro(
-      opts.uninstall
-        ? palette.muted("Done.")
-        : `Ready. Start a new agent session or run ${palette.accent(`npx ${PKG.name} --doctor`)}.`,
-      palette
-    );
+    if (skippedCount > 0) {
+      process.exitCode = 1;
+      renderOutro(
+        palette.amber(
+          `${skippedCount} item(s) skipped due to integrity checks. Inspect the files above or re-run with --force (overwrites/deletes local edits).`
+        ),
+        palette
+      );
+    } else {
+      renderOutro(
+        opts.uninstall
+          ? palette.muted("Done.")
+          : `Ready. Start a new agent session or run ${palette.accent(`npx ${PKG.name} --doctor`)}.`,
+        palette
+      );
+    }
   } catch (err) {
     renderError(sanitizeDisplayPath(err.message || String(err)));
     process.exitCode = 1;

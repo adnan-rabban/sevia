@@ -599,6 +599,7 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
   const legacyProjectInstalled = [];
   const legacyGlobalInstalled = [];
   const tamperedSkills = [];
+  const outdatedSkills = [];
   const versionMismatchSkills = [];
   const untrackedSkills = [];
   const foreignSkills = [];
@@ -722,6 +723,17 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
       integrity[s] = res;
       if (res.status === "verified") {
         verifiedCount++;
+      } else if (res.status === "verified_previous_release") {
+        outdatedSkills.push({
+          scope,
+          target: targetKey,
+          skill: s,
+          location: locationLabel,
+          installed_version: res.installed_version,
+          expected_version: res.expected_version,
+          matched_release: res.matched_release,
+          reason: res.reason,
+        });
       } else if (res.status === "tampered") {
         tamperedSkills.push({
           scope,
@@ -803,12 +815,14 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
     legacyGlobalInstalled,
     integritySummary: {
       verified: verifiedCount,
+      outdated: outdatedSkills.length,
       tampered: tamperedSkills.length,
       version_mismatch: versionMismatchSkills.length,
       untracked: untrackedSkills.length,
       foreign: foreignSkills.length,
     },
     tamperedSkills,
+    outdatedSkills,
     versionMismatchSkills,
     untrackedSkills,
     foreignSkills,
@@ -855,13 +869,19 @@ export function formatDoctorLines(info, palette) {
 
   const intSum = info.integritySummary || {
     verified: 0,
+    outdated: 0,
     tampered: 0,
     version_mismatch: 0,
     untracked: 0,
     foreign: 0,
   };
   const totalTracked =
-    intSum.verified + intSum.tampered + (intSum.version_mismatch || 0) + intSum.untracked + (intSum.foreign || 0);
+    intSum.verified +
+    (intSum.outdated || 0) +
+    intSum.tampered +
+    (intSum.version_mismatch || 0) +
+    intSum.untracked +
+    (intSum.foreign || 0);
   if (totalTracked > 0) {
     if (intSum.tampered > 0) {
       lines.push(
@@ -877,6 +897,10 @@ export function formatDoctorLines(info, palette) {
       if (intSum.foreign > 0) detailParts.push(`${intSum.foreign} unowned`);
       lines.push(
         `${sym.warn}  Integrity       ${palette.amber(`${intSum.verified} verified, ${detailParts.join(", ")} (run --update --force to record SHA-256 hashes)`)}`
+      );
+    } else if ((intSum.outdated || 0) > 0) {
+      lines.push(
+        `${sym.ok}  Integrity       ${palette.amber(`${intSum.outdated}/${totalTracked} verified older release(s) (run --update to upgrade)`)}`
       );
     } else {
       lines.push(
@@ -916,6 +940,19 @@ export function formatDoctorLines(info, palette) {
       const scopeTag = item.scope === "global" ? "global:" : "";
       lines.push(
         `${sym.warn}  ${palette.amber(`${scopeTag}${item.target}/${item.skill}`)} ${palette.muted(`(${summarizeDrift(item)})`)}`
+      );
+    }
+  }
+
+  if (Array.isArray(info.outdatedSkills) && info.outdatedSkills.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Verified older installs (upgrade available)"));
+    for (const item of info.outdatedSkills) {
+      const scopeTag = item.scope === "global" ? "global:" : "";
+      const inst = sanitizeDoctorText(item.matched_release || item.installed_version || "unknown");
+      const exp = sanitizeDoctorText(item.expected_version || "unknown");
+      lines.push(
+        `${sym.ok}  ${palette.amber(`${scopeTag}${item.target}/${item.skill}`)} ${palette.muted(`(verified v${inst} -> v${exp} available)`)}`
       );
     }
   }
@@ -979,6 +1016,7 @@ export function runDoctor(dir, pkg, themeMode = "dark", { strict = false } = {})
   renderInlineHeader(pkg.name, pkg.version, palette);
   renderNoteBox("Diagnostics", formatDoctorLines(info, palette), palette);
   const hasTampered = info.tamperedSkills.length > 0;
+  const hasOutdated = (info.outdatedSkills?.length || 0) > 0;
   const hasVersionMismatch = (info.versionMismatchSkills?.length || 0) > 0;
   const hasUntracked = (info.untrackedSkills?.length || 0) > 0;
   const hasForeign = (info.foreignSkills?.length || 0) > 0;
@@ -1004,14 +1042,21 @@ export function runDoctor(dir, pkg, themeMode = "dark", { strict = false } = {})
     const first = info.versionMismatchSkills[0];
     const scopeFlag = first.scope === "global" ? " --global" : "";
     renderOutro(
-      `Installed skill version differs from running CLI. Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update --force`)} to align and verify.`,
+      `Installed skill version differs from running CLI and does not match a published release. Run ${palette.accent(`npx ${pkg.name} --skill ${first.skill} --target ${first.target}${scopeFlag} --update --force`)} to restore (overwrites local edits).`,
+      palette
+    );
+  } else if (hasOutdated) {
+    const first = info.outdatedSkills[0];
+    const scopeFlag = first.scope === "global" ? " --global" : "";
+    renderOutro(
+      `Verified older release installed. Run ${palette.accent(`npx ${pkg.name} --skill all --target ${first.target}${scopeFlag} --update`)} to upgrade cleanly.`,
       palette
     );
   } else if (hasLegacy) {
     const firstTarget = info.legacyProjectInstalled[0]?.key || info.legacyGlobalInstalled[0]?.key || "agents";
     const scopeFlag = info.legacyProjectInstalled.length === 0 ? " --global" : "";
     renderOutro(
-      `Legacy sevia skills found. Run ${palette.accent(`npx ${pkg.name} --skill all --target ${firstTarget}${scopeFlag} --update --force`)} to migrate to sevia-*.`,
+      `Legacy sevia skills found. Run ${palette.accent(`npx ${pkg.name} --skill all --target ${firstTarget}${scopeFlag} --update`)} to migrate unmodified installs to sevia-*.`,
       palette
     );
   } else if (!anyFound) {
