@@ -1,5 +1,5 @@
 /**
- * mobile-guard.cjs (sevia v2.1.0)
+ * mobile-guard.cjs (sevia v2.1.1)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency mobile attack-surface inventory and evidence-based findings validator.
  *
@@ -74,6 +74,8 @@ const CODE_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.rs',
   '.c',
   '.cpp',
@@ -84,10 +86,10 @@ const CODE_EXTS = new Set([
   '.entitlements',
 ]);
 
-const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
+const JS_TS_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
 const APPLE_MOBILE_EXTS = new Set(['.plist', '.entitlements', '.swift', '.m', '.mm']);
 const XML_COMMENT_EXTS = new Set(['.xml', '.plist', '.entitlements']);
-const BACKTICK_MULTILINE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
+const BACKTICK_MULTILINE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
 const C_STYLE_COMMENT_EXTS = new Set([
   '.kt',
   '.kts',
@@ -103,6 +105,8 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.rs',
   '.c',
   '.cpp',
@@ -110,8 +114,8 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.hpp',
 ]);
 const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
-const APP_CONFIG_RE = /^app\.config\.(?:js|ts|mjs|cjs)$/i;
-const CAPACITOR_CONFIG_RE = /^capacitor\.config\.(?:ts|js|mjs|cjs|json)$/i;
+const APP_CONFIG_RE = /^app\.config\.(?:js|ts|mjs|cjs|mts|cts)$/i;
+const CAPACITOR_CONFIG_RE = /^capacitor\.config\.(?:ts|js|mjs|cjs|mts|cts|json)$/i;
 const GRADLE_FILE_RE = /^build\.gradle(?:\.kts)?$/i;
 const KMP_GRADLE_RE = /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library/;
 const INFO_PLIST_RE = /(?:^|-)Info\.plist$/i;
@@ -712,8 +716,53 @@ function stripDelimitedComment(text, openToken, closeToken) {
   return out;
 }
 
+const JS_REGEX_PREV_KEYWORDS = new Set([
+  'return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'instanceof', 'new', 'of', 'yield', 'await', 'else', 'do',
+]);
+
+function readJsRegexLiteralEnd(src, startIdx, budgetRef = null) {
+  if (startIdx + 1 >= src.length || src[startIdx + 1] === '/' || src[startIdx + 1] === '*') return -1;
+  let j = startIdx + 1;
+  let inClass = false;
+  let escaped = false;
+  while (j < src.length) {
+    if (budgetRef) {
+      if (budgetRef.remaining <= 0) return -1;
+      budgetRef.remaining--;
+    }
+    const c = src[j];
+    if (escaped) {
+      escaped = false;
+    } else if (c === '\\') {
+      escaped = true;
+    } else if (c === '[' && !inClass) {
+      inClass = true;
+    } else if (c === ']' && inClass) {
+      inClass = false;
+    } else if (c === '/' && !inClass) {
+      let end = j + 1;
+      while (end < src.length && /[a-z]/i.test(src[end])) end++;
+      return end;
+    }
+    j++;
+  }
+  return -1;
+}
+
 function stripInlineComment(lineText, ext, base = '') {
-  if (base.startsWith('.env') || base === 'pubspec.yaml' || base === 'shorebird.yaml' || base === 'CMakeLists.txt') {
+  if (ext === '.bat' || ext === '.cmd') {
+    const trimmed = lineText.trim();
+    return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed) ? '' : lineText;
+  }
+  if (
+    ext === '.sh' ||
+    ext === '.bash' ||
+    ext === '.ps1' ||
+    base.startsWith('.env') ||
+    base === 'pubspec.yaml' ||
+    base === 'shorebird.yaml' ||
+    base === 'CMakeLists.txt'
+  ) {
     if (!lineText.includes('#')) return lineText;
     let quote = null;
     let escaped = false;
@@ -744,13 +793,20 @@ function stripInlineComment(lineText, ext, base = '') {
   const out = [];
   let quote = null;
   let escaped = false;
+  const supportsJsRegex = JS_TS_EXTS.has(ext);
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  let prevTokenType = 'op';
+  const regexBudget = { remaining: lineText.length };
   for (let i = 0; i < lineText.length; i++) {
     const ch = lineText[i];
     if (quote) {
       out.push(ch);
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
-      else if (ch === quote) quote = null;
+      else if (ch === quote) {
+        quote = null;
+        prevTokenType = 'value';
+      }
       continue;
     }
     if (ch === '"' || ch === '`') {
@@ -772,6 +828,27 @@ function stripInlineComment(lineText, ext, base = '') {
       out.push(' ');
       i = end + 1;
       continue;
+    }
+    if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+      const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
+      if (reEnd > i) {
+        out.push(lineText.slice(i, reEnd));
+        i = reEnd - 1;
+        prevTokenType = 'value';
+        continue;
+      }
+    }
+    if (supportsJsRegex && /[A-Za-z0-9_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < lineText.length && /[A-Za-z0-9_$]/.test(lineText[end])) end++;
+      const word = lineText.slice(i, end);
+      out.push(word);
+      prevTokenType = JS_REGEX_PREV_KEYWORDS.has(word) ? 'op' : 'value';
+      i = end - 1;
+      continue;
+    }
+    if (supportsJsRegex && !/\s/.test(ch)) {
+      prevTokenType = ch === ')' || ch === ']' || ch === '}' ? 'value' : 'op';
     }
     out.push(ch);
   }
@@ -905,7 +982,16 @@ function maskFileComments(rawLines, ext) {
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
-  if (base.startsWith('.env') || base === 'pubspec.yaml' || base === 'shorebird.yaml' || base === 'CMakeLists.txt') {
+  if (ext === '.bat' || ext === '.cmd') return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed);
+  if (
+    ext === '.sh' ||
+    ext === '.bash' ||
+    ext === '.ps1' ||
+    base.startsWith('.env') ||
+    base === 'pubspec.yaml' ||
+    base === 'shorebird.yaml' ||
+    base === 'CMakeLists.txt'
+  ) {
     return trimmed.startsWith('#');
   }
   if (XML_COMMENT_EXTS.has(ext)) {
@@ -1021,7 +1107,7 @@ function sanitizeOutputPath(p) {
   return String(p ?? '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '');
+    .replace(/[\x00-\x1f\x7f-\x9f\u00ad\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, '');
 }
 
 function isNonEmptyString(value) {
@@ -1054,7 +1140,21 @@ const UNSCANNED_LANGUAGE_EXTS = {
   '.py': 'Python',
   '.rs': 'Rust',
   '.ts': 'TypeScript',
+  '.tsx': 'TypeScript',
+  '.mts': 'TypeScript',
+  '.cts': 'TypeScript',
   '.js': 'JavaScript',
+  '.jsx': 'JavaScript',
+  '.mjs': 'JavaScript',
+  '.cjs': 'JavaScript',
+  '.vue': 'Vue',
+  '.svelte': 'Svelte',
+  '.astro': 'Astro',
+  '.sh': 'Shell',
+  '.bash': 'Shell',
+  '.ps1': 'PowerShell',
+  '.bat': 'Batch',
+  '.cmd': 'Batch',
   '.c': 'C',
   '.cpp': 'C++',
 };
@@ -1388,27 +1488,62 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
   return selected;
 }
 
-function selectStratifiedRedFlags(redFlags, maxRedFlags) {
-  const byRule = new Map();
+const HIGH_PRIORITY_RED_FLAG_RULES = new Set(['MOB-01', 'MOB-05']);
+const HIGH_PRIORITY_RED_FLAG_IDS = new Set([
+  'android_debuggable_true',
+  'android_webview_ssl_proceed',
+  'rust_ffi_rkyv_unchecked',
+  'rust_ffi_unbounded_bincode',
+]);
+const LOW_PRIORITY_RED_FLAG_IDS = new Set([
+  'rust_ffi_rustls_ring',
+  'android_encrypted_prefs_deprecated',
+  'flutter_deprecated_encrypted_prefs',
+]);
+
+function getRedFlagPriority(rf) {
+  if (LOW_PRIORITY_RED_FLAG_IDS.has(rf.id)) return 2;
+  if (HIGH_PRIORITY_RED_FLAG_RULES.has(rf.rule) || HIGH_PRIORITY_RED_FLAG_IDS.has(rf.id)) return 0;
+  return 1;
+}
+
+function selectPrioritizedRedFlags(redFlags, maxRedFlags) {
+  const tiers = [new Map(), new Map(), new Map()];
   for (const rf of redFlags) {
-    const key = rf.id || rf.rule;
-    if (!byRule.has(key)) byRule.set(key, []);
-    byRule.get(key).push(rf);
+    const tierIdx = getRedFlagPriority(rf);
+    const key = `${rf.rule || ''}/${rf.id || ''}`;
+    const bucket = tiers[tierIdx];
+    if (!bucket.has(key)) bucket.set(key, []);
+    bucket.get(key).push(rf);
   }
-  const queues = [...byRule.values()];
+  const tierQueues = tiers.map((bucket) =>
+    [...bucket.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([, items]) => items)
+  );
   const selected = [];
-  let cursor = 0;
-  let progressed = true;
-  while (selected.length < maxRedFlags && progressed) {
-    progressed = false;
-    for (const q of queues) {
-      if (cursor < q.length) {
-        selected.push(q[cursor]);
-        progressed = true;
-        if (selected.length >= maxRedFlags) break;
+  const cursors = tierQueues.map((qs) => qs.map(() => 0));
+  for (let t = 0; t <= 1 && selected.length < maxRedFlags; t++) {
+    for (let qi = 0; qi < tierQueues[t].length && selected.length < maxRedFlags; qi++) {
+      const q = tierQueues[t][qi];
+      if (cursors[t][qi] < q.length) {
+        selected.push(q[cursors[t][qi]++]);
       }
     }
-    cursor++;
+  }
+  for (let t = 0; t < tierQueues.length && selected.length < maxRedFlags; t++) {
+    const qs = tierQueues[t];
+    let progressed = true;
+    while (selected.length < maxRedFlags && progressed) {
+      progressed = false;
+      for (let qi = 0; qi < qs.length; qi++) {
+        if (cursors[t][qi] < qs[qi].length) {
+          selected.push(qs[qi][cursors[t][qi]++]);
+          progressed = true;
+          if (selected.length >= maxRedFlags) break;
+        }
+      }
+    }
   }
   return selected;
 }
@@ -1435,8 +1570,11 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.vue',
   '.svelte',
+  '.astro',
   '.py',
   '.go',
   '.rs',
@@ -1457,7 +1595,72 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
 ]);
 
 const DIAGNOSTIC_CALL_RE =
-  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+
+const JS_REGEX_PREFIX_CHARS = new Set([
+  '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '~', '^', '+', '-', '*', '%', '<', '>',
+]);
+const JS_REGEX_PREFIX_KEYWORDS = new Set([
+  'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete', 'await', 'yield', 'else', 'do', 'new',
+]);
+
+function canStartJsRegexLiteral(lineText, slashIdx, ext) {
+  if (slashIdx + 1 >= lineText.length) return false;
+  const next = lineText[slashIdx + 1];
+  if (next === '/' || next === '*') return false;
+  const isJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  let prev = slashIdx - 1;
+  while (prev >= 0 && (lineText[prev] === ' ' || lineText[prev] === '\t')) prev--;
+  if (prev < 0) return true;
+  const prevCh = lineText[prev];
+  if (isJsx && prevCh === '<' && prev === slashIdx - 1) return false;
+  if (isJsx && next === '>' && prevCh === '}') return false;
+  if (prevCh === '+' && prev > 0 && lineText[prev - 1] === '+') return false;
+  if (prevCh === '-' && prev > 0 && lineText[prev - 1] === '-') return false;
+  if (JS_REGEX_PREFIX_CHARS.has(prevCh)) return true;
+  if (/[A-Za-z0-9_$]/.test(prevCh)) {
+    let start = prev;
+    while (start > 0 && prev - start < 12 && /[A-Za-z0-9_$]/.test(lineText[start - 1])) start--;
+    const word = lineText.slice(start, prev + 1);
+    if (!JS_REGEX_PREFIX_KEYWORDS.has(word)) return false;
+    let beforeWord = start - 1;
+    while (beforeWord >= 0 && (lineText[beforeWord] === ' ' || lineText[beforeWord] === '\t')) beforeWord--;
+    if (beforeWord >= 0 && lineText[beforeWord] === '.') return false;
+    return true;
+  }
+  return false;
+}
+
+function skipJsRegexLiteral(lineText, pos, ext, budgetRef) {
+  if (budgetRef.remaining <= 0 || !canStartJsRegexLiteral(lineText, pos, ext)) return -1;
+  let j = pos + 1;
+  let inClass = false;
+  while (j < lineText.length && budgetRef.remaining > 0) {
+    budgetRef.remaining--;
+    const c = lineText[j];
+    if (c === '\\' && j + 1 < lineText.length) {
+      j += 2;
+      continue;
+    }
+    if (c === '[' && !inClass) {
+      inClass = true;
+      j++;
+      continue;
+    }
+    if (c === ']' && inClass) {
+      inClass = false;
+      j++;
+      continue;
+    }
+    if (c === '/' && !inClass) {
+      j++;
+      while (j < lineText.length && /[A-Za-z]/.test(lineText[j])) j++;
+      return j;
+    }
+    j++;
+  }
+  return -1;
+}
 
 function maskDiagnosticLines(codeLines, ext = '.js') {
   if (!Array.isArray(codeLines) || codeLines.length === 0) return codeLines;
@@ -1479,8 +1682,11 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
     ext === '.jsx' ||
     ext === '.mjs' ||
     ext === '.cjs' ||
+    ext === '.mts' ||
+    ext === '.cts' ||
     ext === '.vue' ||
-    ext === '.svelte';
+    ext === '.svelte' ||
+    ext === '.astro';
   const isRust = ext === '.rs';
   const isGo = ext === '.go';
   const isPy = ext === '.py';
@@ -1491,6 +1697,8 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
   let spanRemaining = 0;
   let inBacktick = false;
   let interpDepth = 0;
+  let interpQuote = null;
+  let interpEsc = false;
 
   return codeLines.map((lineText) => {
     if (!lineText || lineText.length > MAX_LINE_LENGTH) {
@@ -1498,6 +1706,8 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
         diagDepth = 0;
         inBacktick = false;
         interpDepth = 0;
+        interpQuote = null;
+        interpEsc = false;
       }
       return lineText;
     }
@@ -1508,6 +1718,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
 
     const chars = lineText.split('');
     let i = 0;
+    const regexBudget = { remaining: lineText.length };
 
     const scanDiagRange = (startIdx) => {
       let pos = startIdx;
@@ -1515,8 +1726,33 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
         const ch = lineText[pos];
         if (inBacktick) {
           if (interpDepth > 0) {
+            if (interpQuote) {
+              if (interpEsc) interpEsc = false;
+              else if (ch === '\\') interpEsc = true;
+              else if (ch === interpQuote) interpQuote = null;
+              pos++;
+              continue;
+            }
+            if (ch === "'" || ch === '"') {
+              interpQuote = ch;
+              pos++;
+              continue;
+            }
+            if (isJs && ch === '/') {
+              const rxEnd = skipJsRegexLiteral(lineText, pos, ext, regexBudget);
+              if (rxEnd > pos) {
+                pos = rxEnd;
+                continue;
+              }
+            }
             if (ch === '{') interpDepth++;
-            else if (ch === '}') interpDepth--;
+            else if (ch === '}') {
+              interpDepth--;
+              if (interpDepth === 0) {
+                interpQuote = null;
+                interpEsc = false;
+              }
+            }
             pos++;
             continue;
           }
@@ -1583,6 +1819,13 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           pos = j < lineText.length ? j + 1 : lineText.length;
           continue;
         }
+        if (isJs && ch === '/') {
+          const rxEnd = skipJsRegexLiteral(lineText, pos, ext, regexBudget);
+          if (rxEnd > pos) {
+            pos = rxEnd;
+            continue;
+          }
+        }
         if (ch === '"' || (ch === "'" && !isRust)) {
           const quote = ch;
           const isPyFString =
@@ -1638,6 +1881,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
 
     let scanPos = 0;
     let preQuote = null;
+    let preVerbatim = false;
     let preEsc = false;
 
     if (diagDepth > 0) {
@@ -1652,11 +1896,32 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       for (let k = scanPos; k < m.index; k++) {
         const c = lineText[k];
         if (preQuote) {
-          if (preEsc) preEsc = false;
-          else if (c === '\\' && !(isGo && preQuote === '`')) preEsc = true;
-          else if (c === preQuote) preQuote = null;
+          if (preVerbatim) {
+            if (c === '"' && lineText[k + 1] === '"') {
+              k++;
+            } else if (c === '"') {
+              preQuote = null;
+              preVerbatim = false;
+            }
+          } else if (preEsc) {
+            preEsc = false;
+          } else if (c === '\\' && !(isGo && preQuote === '`')) {
+            preEsc = true;
+          } else if (c === preQuote) {
+            preQuote = null;
+          }
+        } else if (isJs && c === '/') {
+          const rxEnd = skipJsRegexLiteral(lineText, k, ext, regexBudget);
+          if (rxEnd > k) {
+            k = rxEnd - 1;
+          }
+        } else if (ext === '.cs' && c === '@' && lineText[k + 1] === '"') {
+          preQuote = '"';
+          preVerbatim = true;
+          k++;
         } else if (c === '"' || (c === "'" && !isRust) || (c === '`' && (isJs || isGo))) {
           preQuote = c;
+          preVerbatim = false;
         }
       }
       scanPos = m.index;
@@ -1669,6 +1934,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       i = scanDiagRange(m.index + m[0].length);
       scanPos = i;
       preQuote = null;
+      preVerbatim = false;
       preEsc = false;
     }
 
@@ -1676,6 +1942,8 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       diagDepth = 0;
       inBacktick = false;
       interpDepth = 0;
+      interpQuote = null;
+      interpEsc = false;
     }
 
     return chars.join('');
@@ -1833,7 +2101,7 @@ function buildInventory(targetDir = '.', options = {}) {
   const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
   const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
-  const returnedRedFlags = redFlagsTruncated ? selectStratifiedRedFlags(redFlags, maxRedFlags) : redFlags;
+  const returnedRedFlags = redFlagsTruncated ? selectPrioritizedRedFlags(redFlags, maxRedFlags) : redFlags;
 
   return {
     platform: 'mobile',
@@ -2827,14 +3095,14 @@ if (require.main === module) {
         }
         maxFiles = parsed;
       } else if (arg.startsWith('-')) {
-        console.error(`Unknown option for inventory: ${arg}`);
+        console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       } else if (!targetDirSet) {
         targetDir = arg;
         targetDirSet = true;
       } else {
-        console.error(`Unexpected extra argument for inventory: ${arg}`);
+        console.error(`Unexpected extra argument for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       }
@@ -2842,16 +3110,16 @@ if (require.main === module) {
     const resolvedTarget = path.resolve(targetDir || '.');
     try {
       if (!fs.statSync(resolvedTarget).isDirectory()) {
-        console.error(`Invalid inventory target "${targetDir}": not a directory.`);
+        console.error(`Invalid inventory target "${sanitizeOutputPath(targetDir)}": not a directory.`);
         process.exit(1);
       }
     } catch {
-      console.error(`Invalid inventory target "${targetDir}": directory does not exist or is not accessible.`);
+      console.error(`Invalid inventory target "${sanitizeOutputPath(targetDir)}": directory does not exist or is not accessible.`);
       process.exit(1);
     }
     const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
     console.log(JSON.stringify(result, null, 2));
-    if (failOnRedFlags && result.total_red_flags > 0) process.exit(2);
+    if (failOnRedFlags && result.total_red_flags > 0) process.exitCode = 2;
   } else if (command === 'validate') {
     let findingsPath = null;
     let rootDir = null;
@@ -2876,13 +3144,13 @@ if (require.main === module) {
         }
         rootDir = nextVal;
       } else if (arg.startsWith('-')) {
-        console.error(`Unknown option for validate: ${arg}`);
+        console.error(`Unknown option for validate: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       } else if (!findingsPath) {
         findingsPath = arg;
       } else {
-        console.error(`Unexpected extra argument for validate: ${arg}`);
+        console.error(`Unexpected extra argument for validate: ${sanitizeOutputPath(arg)}`);
         printUsage();
         process.exit(1);
       }
@@ -2900,12 +3168,12 @@ if (require.main === module) {
       }
       raw = JSON.parse(fs.readFileSync(targetFile, 'utf8').replace(/^\uFEFF/, ''));
     } catch (err) {
-      console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${err.message}`] }, null, 2));
+      console.error(JSON.stringify({ valid: false, errors: [`Failed to read/parse JSON: ${sanitizeOutputPath(err.message)}`] }, null, 2));
       process.exit(1);
     }
     const result = validateFindings(raw, { rootDir, requireRoot, requireSnippet });
     console.log(JSON.stringify(result, null, 2));
-    if (!result.valid) process.exit(1);
+    if (!result.valid) process.exitCode = 1;
   } else if (command === 'self-test') {
     runSelfTest();
   } else {
@@ -2939,6 +3207,8 @@ module.exports = {
   maskMultilineBlockComments,
   maskDiagnosticMessageStrings,
   maskDiagnosticLines,
+  sanitizeOutputPath,
+  selectPrioritizedRedFlags,
   checkTraceQuality,
   SHARED_CONTRACT,
   ENTRY_POINT_PATTERNS,

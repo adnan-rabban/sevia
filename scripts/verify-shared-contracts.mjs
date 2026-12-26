@@ -460,6 +460,8 @@ function checkGuardContracts(skills) {
       "maskMultilineBlockComments",
       "maskDiagnosticMessageStrings",
       "maskDiagnosticLines",
+      "sanitizeOutputPath",
+      "selectPrioritizedRedFlags",
       "checkTraceQuality",
     ]) {
       check(typeof entry.mod[fnName] === "function", `${entry.name}: missing exported function ${fnName}`);
@@ -514,11 +516,29 @@ function checkGuardContracts(skills) {
       check(m.isTestOrFixturePath("app/api/spec/route.ts", "route.ts") === false, `${entry.name}: must not skip app/api/spec/`);
       check(m.isTestOrFixturePath("src/mocks/client.ts", "client.ts") === false, `${entry.name}: must not skip src/mocks/`);
 
-      // 2. Rust lifetime + inline comment parity
+      // 2. Rust lifetime, JS regex URL literal, JSX closing tag, and shell/batch inline comment parity
       const rustStripped = m.stripInlineComment("fn f<'a>(b: &'a [u8]) // danger_accept_invalid_certs(true)", ".rs");
       check(
         rustStripped.includes("&'a [u8]") && !rustStripped.includes("danger_accept_invalid_certs"),
         `${entry.name}: stripInlineComment must preserve Rust lifetimes while stripping trailing comments`
+      );
+      const jsUrlRxStripped = m.stripInlineComment("const r = /https:\\/\\/example\\.com/; // trailing note", ".js");
+      check(
+        jsUrlRxStripped.includes("/https:\\/\\/example\\.com/") && !jsUrlRxStripped.includes("trailing note"),
+        `${entry.name}: stripInlineComment must preserve // inside JS regex literals while stripping trailing comments`
+      );
+      const jsxCloseStripped = m.stripInlineComment("const el = <div>ok</div>; // trailing note", ".tsx");
+      check(
+        jsxCloseStripped.includes("<div>ok</div>") && !jsxCloseStripped.includes("trailing note"),
+        `${entry.name}: stripInlineComment must not treat JSX </div> closing tag as a JS regex literal`
+      );
+      check(
+        !m.stripInlineComment("echo ok # secret note", ".sh").includes("secret note") &&
+          !m.stripInlineComment("echo ok # secret note", ".bash").includes("secret note") &&
+          !m.stripInlineComment("Write-Host ok # secret note", ".ps1").includes("secret note") &&
+          m.stripInlineComment("REM secret note", ".bat").trim() === "" &&
+          m.stripInlineComment(":: secret note", ".cmd").trim() === "",
+        `${entry.name}: stripInlineComment must handle shell (#) and batch (REM/::) comments`
       );
 
       // 3. Multi-line block comment & template-literal masking parity
@@ -585,6 +605,233 @@ function checkGuardContracts(skills) {
         !m.maskDiagnosticMessageStrings('  error_message = "http_tokens = optional is forbidden"', ".tf").includes("http_tokens"),
         `${entry.name}: maskDiagnosticMessageStrings must mask Terraform validation error_message strings`
       );
+
+      // 3a-ii. JS regex-literal awareness in diagnostic call masking (no diagDepth desync, division/JSX preserved)
+      const regexParenLines = m.maskDiagnosticLines(
+        [`${CONSOLE_LOG}(/\\(/.test(s));`, `const keep = "${SSL_DISABLE}";`],
+        ".js"
+      );
+      check(
+        regexParenLines[1].includes(SSL_DISABLE),
+        `${entry.name}: JS regex literal /\\(/ inside diagnostic call must not blind subsequent lines`
+      );
+      const regexClassLines = m.maskDiagnosticLines(
+        [`${CONSOLE_LOG}(/[(]/.test(s), /[/]/.test(s), /\\)/gi.test(s));`, `const keep = "${SSL_DISABLE}";`],
+        ".ts"
+      );
+      check(
+        regexClassLines[1].includes(SSL_DISABLE),
+        `${entry.name}: JS regex char classes /[(]/ and /[/]/ inside diagnostic call must not desync diagDepth`
+      );
+      const regexMultiLines = m.maskDiagnosticLines(
+        [`${CONSOLE_LOG}(`, "  /\\(/.test(s)", ");", `const keep = "${SSL_DISABLE}";`],
+        ".js"
+      );
+      check(
+        regexMultiLines[3].includes(SSL_DISABLE),
+        `${entry.name}: multi-line diagnostic call containing JS regex literal /\\(/ must close cleanly`
+      );
+      const regexKeywordLines = m.maskDiagnosticLines(
+        [`${CONSOLE_LOG}(typeof /\\(/ === "object");`, `const keep = "${SSL_DISABLE}";`],
+        ".js"
+      );
+      check(
+        regexKeywordLines[1].includes(SSL_DISABLE),
+        `${entry.name}: JS regex literal after prefix keyword (typeof /\\(/) must not desync diagDepth`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(a / b, "${SSL_DISABLE} is forbidden");`, ".js").includes(SSL_DISABLE) &&
+          !m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(a++ / 2, "${SSL_DISABLE}");`, ".js").includes(SSL_DISABLE) &&
+          !m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(obj.return / 2, "${SSL_DISABLE}");`, ".js").includes(SSL_DISABLE),
+        `${entry.name}: JS division operators inside diagnostic calls must not suppress message string masking`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(<div>(a)</div>, "${SSL_DISABLE}");`, ".tsx").includes(SSL_DISABLE) &&
+          !m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(<Box />, "${SSL_DISABLE}");`, ".tsx").includes(SSL_DISABLE) &&
+          !m.maskDiagnosticMessageStrings(`${CONSOLE_LOG}(<div>(a)</div>, "${SSL_DISABLE}");`, ".astro").includes(SSL_DISABLE),
+        `${entry.name}: JSX/Astro closing and self-closing tags inside diagnostic calls must not be misread as regex literals`
+      );
+      const tplBraceLines = m.maskDiagnosticLines(
+        [`${CONSOLE_LOG}(\`err \${s.includes('{')} \${/\\{/.test(s)}\`);`, `const keep = "${SSL_DISABLE}";`],
+        ".ts"
+      );
+      check(
+        tplBraceLines[1].includes(SSL_DISABLE),
+        `${entry.name}: template interpolation containing '{' string or /\\{/ regex inside diagnostic call must not blind subsequent lines`
+      );
+      const tsxRegexGtLines = m.maskDiagnosticLines(
+        [`${CONSOLE_LOG}(/>\\s*\\(/.test(s));`, `const keep = "${SSL_DISABLE}";`],
+        ".tsx"
+      );
+      check(
+        tsxRegexGtLines[1].includes(SSL_DISABLE),
+        `${entry.name}: JS regex />\\s*\\(/ inside .tsx diagnostic call must not be confused with JSX self-closing />`
+      );
+      check(
+        !m.maskDiagnosticMessageStrings(`if (/"/.test(x)) throw new Error("${SSL_DISABLE}");`, ".js").includes(SSL_DISABLE) &&
+          !m.maskDiagnosticMessageStrings(`var p = @"C:\\dir\\"; throw new Exception("${SSL_DISABLE}");`, ".cs").includes(SSL_DISABLE),
+        `${entry.name}: pre-call JS regex with quote and C# verbatim string ending in backslash must not disable diagnostic masking`
+      );
+      if (entry.name === "sevia-web-security") {
+        const rxDir = path.join(tmpDir, "web-regex-diag");
+        fs.mkdirSync(rxDir, { recursive: true });
+        const algNone = "no" + "ne";
+        fs.writeFileSync(
+          path.join(rxDir, "auth.js"),
+          `${CONSOLE_LOG}(/\\(/.test(s));\njwt.verify(tok, secret, { algorithms: ['${algNone}'] });\n`,
+          "utf8"
+        );
+        const rxInv = m.buildInventory(rxDir);
+        check(
+          rxInv.red_flags.some((rf) => rf.id === "jwt_alg_none" && rf.line === 2),
+          `${entry.name}: buildInventory must still flag jwt_alg_none on the line after console.log(/\\(/.test(s))`
+        );
+      }
+
+      // 3a-iii. Severity-tiered round-robin red_flags truncation fairness parity
+      const decoyFlags = [];
+      for (let d = 0; d < 100; d++) {
+        decoyFlags.push({
+          id: "decoy_low_rule",
+          rule: "ZZZ-99",
+          file: `a${String(d).padStart(3, "0")}_decoy.js`,
+          line: 1,
+        });
+      }
+      const critRuleBySkill = {
+        "sevia-web-security": "SEC-02",
+        "sevia-mobile-security": "MOB-01",
+        "sevia-desktop-security": "DSK-01",
+        "sevia-cloud-security": "CLD-01",
+        "sevia-data-security": "DAT-01",
+      };
+      const critFlag = {
+        id: "real_critical_finding",
+        rule: critRuleBySkill[entry.name] || "SEC-02",
+        file: "zzz_real.js",
+        line: 1,
+      };
+      const prioritized = m.selectPrioritizedRedFlags([...decoyFlags, critFlag], 100);
+      check(
+        prioritized.length === 100 &&
+          prioritized[0].file === "zzz_real.js" &&
+          prioritized.some((rf) => rf.id === "decoy_low_rule"),
+        `${entry.name}: selectPrioritizedRedFlags must retain late critical finding at front ahead of 100 early decoys`
+      );
+      const sameTierFair = m.selectPrioritizedRedFlags(
+        [
+          ...decoyFlags,
+          { id: "second_same_tier", rule: "ZZZ-98", file: "zzz_peer.js", line: 1 },
+        ],
+        2
+      );
+      check(
+        sameTierFair.length === 2 &&
+          sameTierFair.some((rf) => rf.id === "decoy_low_rule") &&
+          sameTierFair.some((rf) => rf.id === "second_same_tier"),
+        `${entry.name}: selectPrioritizedRedFlags must interleave distinct rules round-robin so no single rule starves peers`
+      );
+      const critBurst = [];
+      for (let d = 0; d < 60; d++) {
+        critBurst.push({
+          id: "real_critical_finding",
+          rule: critRuleBySkill[entry.name] || "SEC-02",
+          file: `zzz_crit_${String(d).padStart(2, "0")}.js`,
+          line: 1,
+        });
+      }
+      const lowBurst = [];
+      for (let d = 0; d < 120; d++) {
+        lowBurst.push({
+          id: "decoy_low_rule",
+          rule: "ZZZ-99",
+          file: `a${String(d).padStart(3, "0")}_low.js`,
+          line: 1,
+        });
+      }
+      const twoPhasePriority = m.selectPrioritizedRedFlags([...lowBurst, ...critBurst], 100);
+      check(
+        twoPhasePriority.length === 100 &&
+          twoPhasePriority.filter((rf) => rf.id === "real_critical_finding").length === 60,
+        `${entry.name}: selectPrioritizedRedFlags must keep all 60 Tier-0 critical findings ahead of 120 lower-tier decoys`
+      );
+      if (entry.name === "sevia-web-security") {
+        const fairDir = path.join(tmpDir, "web-fair-truncation");
+        fs.mkdirSync(fairDir, { recursive: true });
+        const postMsgCall = "post" + "Message";
+        for (let d = 0; d < 100; d++) {
+          fs.writeFileSync(
+            path.join(fairDir, `a${String(d).padStart(3, "0")}_decoy.js`),
+            `export function d${d}(w, m) { w.${postMsgCall}(m, "*"); }\n`,
+            "utf8"
+          );
+        }
+        fs.writeFileSync(
+          path.join(fairDir, "zzz_real.js"),
+          `const agent = new https.Agent({ ${REJECT_UNAUTH} });\n`,
+          "utf8"
+        );
+        const fairInv = m.buildInventory(fairDir, { maxRedFlags: 100 });
+        check(
+          fairInv.total_red_flags === 101 &&
+            fairInv.returned_red_flags === 100 &&
+            fairInv.red_flags_truncated === true &&
+            fairInv.red_flags[0]?.file === "zzz_real.js" &&
+            fairInv.red_flags[0]?.rule === "SEC-08",
+          `${entry.name}: 100 early WEB-05 decoys must not push late SEC-08 finding out of truncated red_flags`
+        );
+      }
+
+      // 3a-iv. Unicode invisible/format & C1 control sanitization parity
+      const dirtyPath =
+        "src/\u200bzwsp-\u200elrm-\u200frlm-\u202erlo-\u2028ls-\u2029ps-\u00adshy-\u{E0041}\u{E0042}tag-\x7f\x85\x9bcafé.js";
+      check(
+        m.sanitizeOutputPath(dirtyPath) === "src/zwsp-lrm-rlm-rlo-ls-ps-shy-tag-café.js",
+        `${entry.name}: sanitizeOutputPath must strip ZWSP/LRM/RLM/RLO/LS/PS/SHY/TAG/C1 while preserving printable Unicode`
+      );
+      const uniDir = path.join(tmpDir, `uni-path-${entry.name}`);
+      fs.mkdirSync(uniDir, { recursive: true });
+      const uniFileName = "zwsp-\u200b-lrm-\u200e-shy-\u00ad-test.rb";
+      fs.writeFileSync(path.join(uniDir, uniFileName), "puts 'ok'\n", "utf8");
+      const uniSubDir = path.join(uniDir, "dir-\u200b-lrm-\u200e");
+      fs.mkdirSync(uniSubDir, { recursive: true });
+      fs.writeFileSync(path.join(uniSubDir, "worker.rb"), "puts 'ok'\n", "utf8");
+      const uniInv = m.buildInventory(uniDir);
+      const serializedUni = JSON.stringify(uniInv);
+      check(
+        !/[\u200b\u200e\u200f\u2028\u2029\u00ad\u{E0041}\x7f-\x9f]/u.test(serializedUni),
+        `${entry.name}: buildInventory output must never emit invisible Unicode format or C1 control characters in paths`
+      );
+
+      // 3a-v. Extension coverage honesty parity (.mts, .cts, .astro, .sh, .ps1 never silently drop with complete=true)
+      const extHonestySpecs = [
+        { ext: ".mts", name: "mod.mts", body: "export const ok = 1;\n", scannedBy: new Set(["sevia-web-security", "sevia-mobile-security", "sevia-desktop-security", "sevia-data-security"]) },
+        { ext: ".cts", name: "mod.cts", body: "export const ok = 1;\n", scannedBy: new Set(["sevia-web-security", "sevia-mobile-security", "sevia-desktop-security", "sevia-data-security"]) },
+        { ext: ".astro", name: "page.astro", body: "---\nconst ok = 1;\n---\n<p>ok</p>\n", scannedBy: new Set(["sevia-web-security"]) },
+        { ext: ".tsx", name: "App.tsx", body: "export const App = () => null;\n", scannedBy: new Set(["sevia-web-security", "sevia-mobile-security", "sevia-desktop-security", "sevia-data-security"]) },
+        { ext: ".vue", name: "App.vue", body: "<template><p>ok</p></template>\n", scannedBy: new Set(["sevia-web-security"]) },
+        { ext: ".svelte", name: "App.svelte", body: "<p>ok</p>\n", scannedBy: new Set(["sevia-web-security"]) },
+        { ext: ".sh", name: "helper.sh", body: "#!/bin/sh\necho ok\n", scannedBy: new Set(["sevia-data-security"]) },
+        { ext: ".ps1", name: "helper.ps1", body: "Write-Output 'ok'\n", scannedBy: new Set() },
+      ];
+      for (const spec of extHonestySpecs) {
+        const extDir = path.join(tmpDir, `ext-honesty-${entry.name}-${spec.ext.slice(1)}`);
+        fs.mkdirSync(extDir, { recursive: true });
+        fs.writeFileSync(path.join(extDir, spec.name), spec.body, "utf8");
+        const extInv = m.buildInventory(extDir);
+        if (spec.scannedBy.has(entry.name)) {
+          check(
+            extInv.total_files_scanned === 1,
+            `${entry.name}: ${spec.ext} must be pattern-scanned (got scanned=${extInv.total_files_scanned})`
+          );
+        } else {
+          check(
+            extInv.coverage?.complete === false &&
+              extInv.coverage.unscanned_languages.some((l) => l.extensions.includes(spec.ext)),
+            `${entry.name}: unscanned ${spec.ext} must set coverage.complete=false and appear in coverage.unscanned_languages`
+          );
+        }
+      }
 
       // 3b. Missing/unreadable inventory target & unscanned_languages directories coverage parity
       const missingDir = path.join(tmpDir, "missing-target-dir");

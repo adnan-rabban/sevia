@@ -38,6 +38,9 @@ function buildRegexProbes() {
     { name: "redirect_chain", text: "res.redirect(" + "req.query.".repeat(350) + "x" },
     { name: "fs_join_chain", text: "fs.readFileSync(path.join(" + "'a', ".repeat(750) + "x" },
     { name: "exec_chain", text: "child_process.exec(`" + "a".repeat(3850) + "x" },
+    { name: "exec_concat_chain", text: "child_process.exec('" + "a".repeat(300) + "' + " + "x.".repeat(1500) + "y)" },
+    { name: "tls_falsy_chain", text: "['rejectUnauthorized'] " + "=".repeat(50) + " Boolean( " + " ".repeat(3500) + "false)" },
+    { name: "conn_str_chain", text: "Server=db.internal;" + "a=b;".repeat(900) + "Password=" + "x".repeat(200) },
     { name: "spawn_chain", text: "spawn('sh', [" + "'a', ".repeat(750) + "x" },
     { name: "spawn_brace_storm", text: "spawn(".repeat(300) + "{".repeat(2200) + "x" },
     { name: "iframe_unclosed_quote", text: 'sandbox="' + "allow-scripts ".repeat(280) + "x" },
@@ -102,6 +105,16 @@ function writeAdversarialWorkspace(tmpDir) {
   fs.writeFileSync(
     path.join(webDir, "diag-storm.js"),
     Array(60).fill("Error()".repeat(580)).join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(webDir, "diag-regex-storm.js"),
+    [
+      ...Array(30).fill("console.log(" + "/[".repeat(1800) + ");"),
+      ...Array(30).fill("console.log(" + "/(".repeat(1800) + ");"),
+      ...Array(30).fill("console.log(" + "/ ".repeat(1800) + ");"),
+      ...Array(30).fill("console.log(" + "a / ".repeat(900) + "b);"),
+    ].join("\n") + "\n",
     "utf8"
   );
   fs.writeFileSync(
@@ -294,6 +307,43 @@ function main() {
           );
         }
       }
+    }
+  }
+
+  // 1b. Linear-time diagnostic & comment parser fuzz across all 5 guards (JS regex/slash/bracket storms)
+  const diagProbes = [
+    { name: "diag_regex_unclosed_class", lines: Array(25).fill("console.log(" + "/[".repeat(1800) + ");") },
+    { name: "diag_regex_paren_storm", lines: Array(25).fill("console.log(" + "/(".repeat(1800) + ");") },
+    { name: "diag_slash_space_storm", lines: Array(25).fill("console.log(" + "/ ".repeat(1800) + ");") },
+    { name: "diag_division_chain", lines: Array(25).fill("console.log(" + "a / ".repeat(900) + "b);") },
+  ];
+  const commentRegexStormLine = "/[".repeat(1800) + " // /*";
+  for (const g of loadedGuards) {
+    for (const dp of diagProbes) {
+      const t0 = performance.now();
+      g.mod.maskDiagnosticLines(dp.lines, ".js");
+      const dt = performance.now() - t0;
+      if (dt > SINGLE_REGEX_BUDGET_MS) {
+        failures.push(
+          `Diagnostic parser budget exceeded (${dt.toFixed(1)}ms > ${SINGLE_REGEX_BUDGET_MS}ms): ${g.name} on ${dp.name}`
+        );
+      }
+    }
+    const tStrip0 = performance.now();
+    for (let i = 0; i < 10; i++) g.mod.stripInlineComment(commentRegexStormLine, ".js");
+    const dtStrip = performance.now() - tStrip0;
+    if (dtStrip > SINGLE_REGEX_BUDGET_MS) {
+      failures.push(
+        `stripInlineComment regex budget exceeded (${dtStrip.toFixed(1)}ms > ${SINGLE_REGEX_BUDGET_MS}ms): ${g.name}`
+      );
+    }
+    const tMask0 = performance.now();
+    g.mod.maskMultilineBlockComments(Array(10).fill(commentRegexStormLine), ".js");
+    const dtMask = performance.now() - tMask0;
+    if (dtMask > SINGLE_REGEX_BUDGET_MS) {
+      failures.push(
+        `maskMultilineBlockComments regex budget exceeded (${dtMask.toFixed(1)}ms > ${SINGLE_REGEX_BUDGET_MS}ms): ${g.name}`
+      );
     }
   }
 
