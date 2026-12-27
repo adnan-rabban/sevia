@@ -1,5 +1,5 @@
 /**
- * desktop-guard.cjs (sevia v2.1.2)
+ * desktop-guard.cjs (sevia v2.2.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency desktop attack-surface inventory and evidence-based findings validator.
  *
@@ -73,9 +73,12 @@ const CODE_EXTS = new Set([
   '.rs',
   '.cs',
   '.c',
+  '.cc',
   '.cpp',
+  '.cxx',
   '.h',
   '.hpp',
+  '.hxx',
   '.swift',
   '.m',
   '.mm',
@@ -107,9 +110,12 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.rs',
   '.cs',
   '.c',
+  '.cc',
   '.cpp',
+  '.cxx',
   '.h',
   '.hpp',
+  '.hxx',
   '.swift',
   '.m',
   '.mm',
@@ -140,6 +146,18 @@ const QT_PY_DEP_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5)\b/i;
 const PY_DESKTOP_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5|tkinter|customtkinter|PyInstaller|_MEIPASS|wxPython|kivy|flet)\b/i;
 const JVM_DESKTOP_RE = /\b(?:javafx|javax\.swing|org\.jetbrains\.compose|compose\.desktop|org\.cef\.|jcef|jpackage|JSObject)\b/;
 const MCP_DESKTOP_CONFIG_RE = /^(?:\.?mcp\.json|claude_desktop_config\.json)$/i;
+const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
+function isOllamaConfigFile(ext, base) {
+  if (ENV_TEMPLATE_FILE_RE.test(base)) return false;
+  return (
+    MCP_DESKTOP_CONFIG_RE.test(base) ||
+    base.startsWith('.env') ||
+    COMPOSE_FILE_RE.test(base) ||
+    ext === '.service' ||
+    ext === '.sh' ||
+    ext === '.bash'
+  );
+}
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
 const ELECTRON_CONTEXT_RE =
@@ -526,6 +544,33 @@ const RED_FLAG_RULES = [
     matchFile: (ext) => ext === '.rs',
     regex: /\b(?:astral_)?tokio_tar::Archive\b/,
     message: 'Abandoned/unmaintained tokio-tar / astral-tokio-tar archive extractor (RUSTSEC-2025-0111 / RUSTSEC-2026-0440; use patched sync tar inside spawn_blocking)',
+  },
+  {
+    id: 'desktop_ollama_unauthenticated_exposure',
+    rule: 'DSK-06',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext, base) => CODE_EXTS.has(ext) || isOllamaConfigFile(ext, base),
+    regex:
+      /(?:(?:['"]OLLAMA_HOST['"](?:\s*\])?|\bOLLAMA_HOST)\s*[:=]\s*|\b(?:env|Setenv|setenv|setdefault)\s*\(\s*['"]OLLAMA_HOST['"]\s*,\s*)['"]?(?:https?:\/\/)?(?:(?:0\.0\.0\.0|\[::\]|::)(?::\d+)?|:\d+)\/?['"]?(?=$|[\s,;}\)\]])|(?:(?:['"]OLLAMA_ORIGINS['"](?:\s*\])?|\bOLLAMA_ORIGINS)\s*[:=]\s*|\b(?:env|Setenv|setenv|setdefault)\s*\(\s*['"]OLLAMA_ORIGINS['"]\s*,\s*)(?:['"](?:[^'"\n]{0,1024},)?\s*\*(?=\s*(?:,|['"]))|(?:[^\s'"\n;]{0,512},)?\*(?=$|[\s,;}\)\]]))/,
+    message: 'Local AI Ollama daemon exposed on 0.0.0.0/:: (OLLAMA_HOST) or wildcard CORS (OLLAMA_ORIGINS=*) without authentication',
+  },
+  {
+    id: 'qt_webengine_insecure_setting',
+    rule: 'DSK-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) =>
+      ext === '.cpp' ||
+      ext === '.cc' ||
+      ext === '.cxx' ||
+      ext === '.c' ||
+      ext === '.h' ||
+      ext === '.hpp' ||
+      ext === '.hxx' ||
+      ext === '.py' ||
+      ext === '.qml',
+    regex:
+      /(?:['"]QTWEBENGINE_DISABLE_SANDBOX['"](?:\s*\])?|\bQTWEBENGINE_DISABLE_SANDBOX)\s*[:=]\s*['"]?1['"]?(?=\s*(?:[,;}\)\]]|$))|\b(?:qputenv|setenv|setdefault|insert|setValue)\s*\(\s*['"]QTWEBENGINE_DISABLE_SANDBOX['"]\s*,\s*(?:(?:QByteArray|QStringLiteral)\s*\(\s*)?['"]1['"]\s*\)?\s*(?:,|\))|\bLocalContentCanAccess(?:Remote|File)Urls\s*,\s*(?:true|True)\b|\blocalContentCanAccess(?:Remote|File)Urls\s*:\s*true\b/,
+    message: 'QtWebEngine disables Chromium sandbox (QTWEBENGINE_DISABLE_SANDBOX=1) or enables LocalContentCanAccessRemoteUrls/FileUrls',
   },
 ];
 
@@ -940,7 +985,19 @@ function stripInlineComment(lineText, ext, base = '') {
     const trimmed = lineText.trim();
     return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed) ? '' : lineText;
   }
-  if (HASH_COMMENT_EXTS.has(ext) || ext === '.sh' || ext === '.bash' || ext === '.ps1' || base === 'snapcraft.yaml') {
+  if (ext === '.service') {
+    const trimmed = lineText.trim();
+    if (trimmed.startsWith('#') || trimmed.startsWith(';')) return '';
+  }
+  if (
+    HASH_COMMENT_EXTS.has(ext) ||
+    ext === '.sh' ||
+    ext === '.bash' ||
+    ext === '.ps1' ||
+    ext === '.service' ||
+    base === 'snapcraft.yaml' ||
+    base.startsWith('.env')
+  ) {
     if (!lineText.includes('#')) return lineText;
     let quote = null;
     let escaped = false;
@@ -1081,10 +1138,18 @@ function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
   if (ext === '.bat' || ext === '.cmd') return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed);
-  if (HASH_COMMENT_EXTS.has(ext) || ext === '.sh' || ext === '.bash' || ext === '.ps1' || base === 'snapcraft.yaml' || ext === '.desktop') {
+  if (
+    HASH_COMMENT_EXTS.has(ext) ||
+    ext === '.sh' ||
+    ext === '.bash' ||
+    ext === '.ps1' ||
+    base === 'snapcraft.yaml' ||
+    base.startsWith('.env') ||
+    ext === '.desktop'
+  ) {
     return trimmed.startsWith('#');
   }
-  if (ext === '.nsi') {
+  if (ext === '.nsi' || ext === '.service') {
     return trimmed.startsWith(';') || trimmed.startsWith('#');
   }
   if (XML_COMMENT_EXTS.has(ext)) {
@@ -1197,7 +1262,7 @@ function isRedFlagCandidateFile(ext, base, posixRel) {
     TAURI_CAP_RE.test(posixRel) ||
     FLATPAK_MANIFEST_RE.test(posixRel) ||
     REVERSE_DNS_FLATPAK_RE.test(base) ||
-    MCP_DESKTOP_CONFIG_RE.test(base) ||
+    isOllamaConfigFile(ext, base) ||
     base === 'snapcraft.yaml'
   );
 }
@@ -1619,7 +1684,15 @@ function detectStacks(files, fileCache, resolvedRoot) {
   if (hasPythonOrJvmDesktop) {
     stacks.add('python_jvm_desktop');
   }
-  if (relEntries.some((e) => MCP_DESKTOP_CONFIG_RE.test(e.base))) {
+  if (
+    relEntries.some((e) => {
+      if (MCP_DESKTOP_CONFIG_RE.test(e.base)) return true;
+      const ext = path.extname(e.base).toLowerCase();
+      if (!isOllamaConfigFile(ext, e.base)) return false;
+      const raw = getCachedText(e.full, fileCache);
+      return Boolean(raw && /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b/.test(raw));
+    })
+  ) {
     stacks.add('local_ai_mcp');
   }
   if (
@@ -2778,6 +2851,8 @@ function runSelfTest() {
         'let _ = std::env::var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS");',
         'let _ = std::net::TcpListener::bind("0.0.0.0:9876");',
       ].join('\n') + '\n',
+      '.mcp.json': '{"mcpServers":{"local":{"env":{"OLLAMA_HOST":"0.0.0.0:11434"}}}}\n',
+      'qt/webview.cpp': 'settings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, true);\n',
       'tests/window.test.ts': 'const cfg = { nodeIntegration: true };\n',
       'src/parser_test.rs': 'let _: Msg = bincode::deserialize(&buf)?;\n',
     };
@@ -2849,6 +2924,12 @@ function runSelfTest() {
         'let _ = rkyv::access::<rkyv::Archived<Msg>, rkyv::rancor::Error>(&buf)?;',
         'let _ = std::net::TcpListener::bind("127.0.0.1:0");',
       ].join('\n') + '\n',
+      '.mcp.json': '{"mcpServers":{"local":{"env":{"OLLAMA_HOST":"127.0.0.1:11434","OLLAMA_ORIGINS":"http://localhost:3000"}}}}\n',
+      'qt/webview.cpp': [
+        '// Never set LocalContentCanAccessRemoteUrls, true or QTWEBENGINE_DISABLE_SANDBOX=1',
+        'settings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);',
+      ].join('\n') + '\n',
+      'qt/app.py': 'os.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "0"\n',
     };
 
     for (const [root, map] of [[vulnDir, vulnFixtures], [safeDir, safeFixtures]]) {
@@ -3253,9 +3334,32 @@ function runSelfTest() {
       path.join(desktopStacksDir, 'dotnet', 'Loader.cs'),
       'var s1 = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All };\nvar s2 = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None };\nvar theme = XamlReader.Load(embeddedStream);\n'
     );
-    fs.writeFileSync(path.join(desktopStacksDir, 'qt', 'Main.qml'), 'import QtQuick\nWindow {}\n');
+    fs.writeFileSync(
+      path.join(desktopStacksDir, 'qt', 'Main.qml'),
+      'import QtQuick\nWebEngineView { settings.localContentCanAccessRemoteUrls: true }\n'
+    );
+    fs.writeFileSync(
+      path.join(desktopStacksDir, 'qt', 'main.cpp'),
+      'qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");\nconst char* safe = "ok";\n'
+    );
+    fs.writeFileSync(
+      path.join(desktopStacksDir, 'qt', 'safe.py'),
+      'import os\nos.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "10"\nos.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "0"\n'
+    );
     fs.writeFileSync(path.join(desktopStacksDir, 'wails.json'), '{"name":"demo"}\n');
-    fs.writeFileSync(path.join(desktopStacksDir, '.mcp.json'), '{"mcpServers":{}}\n');
+    fs.writeFileSync(
+      path.join(desktopStacksDir, '.mcp.json'),
+      JSON.stringify(
+        {
+          mcpServers: {
+            ai: { env: { OLLAMA_HOST: 'http://0.0.0.0:11434', OLLAMA_ORIGINS: 'http://localhost:3000,*' } },
+            safe: { env: { OLLAMA_HOST: '0.0.0.0.example.com' } },
+          },
+        },
+        null,
+        2
+      ) + '\n'
+    );
     fs.writeFileSync(
       path.join(desktopStacksDir, 'wry', 'nav.rs'),
       'pub fn allow(url: &str) -> bool { url.starts_with("http://app.localhost") }\npub fn plain(s: &str) -> bool { s.starts_with("http://example.com") }\n'
@@ -3302,6 +3406,16 @@ function runSelfTest() {
       'flags TypeNameHandling.All without FP on TypeNameHandling.None or XamlReader.Load'
     );
     assert(
+      desktopStacksInv.red_flags.some((rf) => rf.file === 'qt/Main.qml' && rf.id === 'qt_webengine_insecure_setting') &&
+        desktopStacksInv.red_flags.some((rf) => rf.file === 'qt/main.cpp' && rf.id === 'qt_webengine_insecure_setting') &&
+        !desktopStacksInv.red_flags.some((rf) => rf.file === 'qt/safe.py'),
+      'flags QML localContentCanAccessRemoteUrls and C++ qputenv QTWEBENGINE_DISABLE_SANDBOX without FP on value "10" or "0"'
+    );
+    assert(
+      desktopStacksInv.red_flags.filter((rf) => rf.file === '.mcp.json' && rf.id === 'desktop_ollama_unauthenticated_exposure').length === 2,
+      'flags http://0.0.0.0:11434 and comma-separated OLLAMA_ORIGINS wildcard without FP on 0.0.0.0.example.com'
+    );
+    assert(
       desktopStacksInv.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 1 && ep.categories.includes('desktop_webview_or_window')) &&
         !desktopStacksInv.entry_points.some((ep) => ep.file === 'wry/nav.rs' && ep.line === 2),
       'narrow wry .starts_with locator flags app.localhost without matching generic http:// strings'
@@ -3330,6 +3444,51 @@ function runSelfTest() {
     assert(
       !computeRecommendedResources(['electron', 'windows']).includes('resources/stacks/python-jvm-desktop.md'),
       'does not recommend python-jvm-desktop.md on Electron-only repos'
+    );
+
+    const ollamaCfgDir = path.join(tmpCov, 'ollama-cfg-and-qt-cc');
+    fs.mkdirSync(ollamaCfgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ollamaCfgDir, '.env'),
+      '# OLLAMA_HOST=0.0.0.0\nOLLAMA_HOST="http://0.0.0.0:11434/"\nOLLAMA_ORIGINS="http://localhost:3000, * "\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaCfgDir, 'docker-compose.yml'),
+      'services:\n  ollama:\n    environment:\n      - "OLLAMA_HOST=0.0.0.0:11434"\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaCfgDir, 'ollama.service'),
+      '[Service]\n; OLLAMA_HOST=0.0.0.0\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n'
+    );
+    fs.writeFileSync(path.join(ollamaCfgDir, 'launch.sh'), '#!/bin/sh\nOLLAMA_HOST=0.0.0.0 ollama serve\n');
+    fs.writeFileSync(
+      path.join(ollamaCfgDir, 'runner.rs'),
+      `fn spawn() { Command::new("ollama").env("OLLAMA_HOST", "0.0.0.0:11434"); let s = "OLLAMA_ORIGINS = \\"${',   '.repeat(16)}x\\""; }\n`
+    );
+    fs.writeFileSync(
+      path.join(ollamaCfgDir, 'view.cc'),
+      'void init() { qputenv("QTWEBENGINE_DISABLE_SANDBOX", QByteArray("1")); QProcessEnvironment::systemEnvironment().insert("QTWEBENGINE_DISABLE_SANDBOX", "1"); }\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaCfgDir, 'runner.py'),
+      'import os\nos.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")\n'
+    );
+    const t0 = Date.now();
+    const ollamaCfgInv = buildInventory(ollamaCfgDir, { maxEntries: 0, maxRedFlags: 0 });
+    const elapsedMs = Date.now() - t0;
+    assert(elapsedMs < 1500, `linear Ollama regex handles pathological comma-space input without backtracking (${elapsedMs}ms)`);
+    assert(
+      ollamaCfgInv.detected_stacks.includes('local_ai_mcp') &&
+        ollamaCfgInv.recommended_resources.includes('resources/domains/local-ai-mcp.md'),
+      'detects local_ai_mcp stack from Ollama deployment configs'
+    );
+    assert(
+      ollamaCfgInv.red_flags.filter((rf) => rf.id === 'desktop_ollama_unauthenticated_exposure').length === 6,
+      'flags Ollama exposure across .env, docker-compose.yml, .service, .sh, and Rust .env() without comment FP'
+    );
+    assert(
+      ollamaCfgInv.red_flags.filter((rf) => rf.id === 'qt_webengine_insecure_setting').length === 2,
+      'flags QtWebEngine sandbox disable in .cc (QByteArray/QProcessEnvironment.insert) and Python setdefault'
     );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });

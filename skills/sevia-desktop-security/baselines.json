@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-20",
+  "last_updated": "2026-12-26",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -32,13 +32,13 @@
     },
     "updaters": {
       "packages": {
-        "sparkle": "2.11.0",
+        "sparkle": "2.11.1",
         "velopack": "1.2.161"
       },
       "manual_review_metadata": {
         "native_updaters": {
-          "last_reviewed": "2026-12-20",
-          "scope": "Sparkle 2 (macOS EdDSA/XPC) and Velopack (Windows/cross-platform) verified via GitHub Releases"
+          "last_reviewed": "2026-12-26",
+          "scope": "Sparkle 2 (macOS EdDSA/XPC, post-GHSA-gp69-q8j4-86h7) and Velopack (Windows/cross-platform) verified via GitHub Releases and NuGet"
         }
       }
     }

@@ -3,7 +3,7 @@
   "corpus_name": "sevia-desktop-corpus-v1",
   "platform": "desktop",
   "license": "MIT",
-  "provenance": "Balanced multi-stack desktop evaluation corpus (23 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 23 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
+  "provenance": "Balanced multi-stack desktop evaluation corpus (25 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 25 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
   "cases": [
     {
       "id": "electron-node-integration-true",
@@ -483,6 +483,48 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "FreeDesktop-compliant unquoted Exec=/usr/bin/myapp -- %u"
+    },
+    {
+      "id": "desktop-ollama-exposed-compose",
+      "stack": "linux",
+      "file": "linux/ollama_exposed_vuln/docker-compose.yml",
+      "line": 4,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Docker Compose binds unauthenticated Ollama daemon to 0.0.0.0:11434"
+    },
+    {
+      "id": "desktop-safe-ollama-loopback",
+      "stack": "linux",
+      "file": "linux/ollama_safe/docker-compose.yml",
+      "line": 4,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Ollama binds strictly to 127.0.0.1:11434 with explicit non-wildcard OLLAMA_ORIGINS"
+    },
+    {
+      "id": "desktop-qt-webengine-nosandbox",
+      "stack": "linux",
+      "file": "linux/qt_webengine_vuln.cpp",
+      "line": 3,
+      "rule": "DSK-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "qt_webengine_insecure_setting",
+      "notes": "QtWebEngine disables Chromium sandbox via qputenv('QTWEBENGINE_DISABLE_SANDBOX', QByteArray('1'))"
+    },
+    {
+      "id": "desktop-safe-qt-webengine-sandbox",
+      "stack": "linux",
+      "file": "linux/qt_webengine_safe.cpp",
+      "line": 3,
+      "rule": "DSK-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "QtWebEngine keeps Chromium sandbox enabled (value '0') and produces 0 FP"
     }
   ]
 }

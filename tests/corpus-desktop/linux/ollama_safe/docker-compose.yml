@@ -1,0 +1,5 @@
+services:
+  ollama:
+    environment:
+      - "OLLAMA_HOST=127.0.0.1:11434"
+      - "OLLAMA_ORIGINS=https://app.example.com"

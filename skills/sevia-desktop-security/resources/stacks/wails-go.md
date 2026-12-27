@@ -8,7 +8,7 @@
 
 ### 2026 Wails IPC, Frame Origin & Server-Mode Advisories (`DSK-01`, `DSK-07`, `DSK-12`, `DA1`/`DA6`, CWE-346)
 
-- **Tell:** Running unpatched Wails releases vulnerable to **`CVE-2026-136628`** (`GHSA-r5j2-ghh9-2jqw`, Linux WebKitGTK iframe IPC origin bypass), **`CVE-2026-34157`** (`BindingsAllowedOrigins` wildcard suffix bypass), **`GHSA-r7hq-45w4-mfcx`** (Wails v3 `/wails/runtime` GET CSRF), or **`GHSA-qg59-r6hv-pvm6`** (dev WebSocket IPC accepting any origin), or embedding third-party iframes inside Wails windows without strict isolation.
+- **Tell:** Running unpatched Wails releases vulnerable to **`CVE-2026-136628`** (`GHSA-r5j2-ghh9-2jqw`, Linux WebKitGTK iframe IPC origin bypass), **`GHSA-vfcr-9mmf-hc6m`** (Wails v3 macOS child-frame control-channel access), **`CVE-2026-34157`** (`BindingsAllowedOrigins` wildcard suffix bypass), **`GHSA-r7hq-45w4-mfcx`** (Wails v3 `/wails/runtime` GET CSRF), or **`GHSA-qg59-r6hv-pvm6`** (dev WebSocket IPC accepting any origin), or embedding third-party iframes inside Wails windows without strict isolation.
 - **Why:** Under `CVE-2026-136628`, WebKitGTK checked the top-level WebView URI instead of the calling frame's origin, allowing scripts inside embedded iframes to bypass `OriginValidator` and invoke arbitrary bound Go methods directly (`DSK-01`, `DSK-12`).
 - **Fix:** Upgrade to patched Wails releases verified clean via `govulncheck ./...`, ban untrusted third-party iframes in Wails windows (or restrict via CSP `frame-src 'none'`), never expose dev server mode in production builds, and configure exact origin allowlists rather than loose suffix wildcards (`DSK-01`, `DSK-12`).
 
