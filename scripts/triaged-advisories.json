@@ -3,34 +3,6 @@
   "policy": "Human-triaged advisory dispositions for scripts/check-advisories.mjs so known out-of-scope NVD keyword noise and version-bump-only advisories do not keep the rolling Security Radar issue open indefinitely. CISA KEV actively exploited CVEs are NEVER suppressed regardless of this file.",
   "entries": [
     {
-      "id": "CVE-2026-19496",
-      "platforms": ["data"],
-      "disposition": "out_of_scope_third_party",
-      "triaged_on": "2026-12-25",
-      "reason": "Red Hat sources-api-go application SQLi; unrelated third-party app matched by NVD keyword 'postgresql'."
-    },
-    {
-      "id": "CVE-2026-146752",
-      "platforms": ["data"],
-      "disposition": "out_of_scope_third_party",
-      "triaged_on": "2026-12-25",
-      "reason": "Sleede Fab-manager Rails app ORDER BY SQLi; unrelated third-party app matched by NVD keyword 'postgresql'."
-    },
-    {
-      "id": "CVE-2026-145349",
-      "platforms": ["data"],
-      "disposition": "out_of_scope_third_party",
-      "triaged_on": "2026-12-25",
-      "reason": "Optional pldebugger extension (< 1.11) missing authz; third-party debug extension outside core PostgreSQL engine posture."
-    },
-    {
-      "id": "CVE-2026-136498",
-      "platforms": ["data"],
-      "disposition": "covered_by_existing_rule",
-      "triaged_on": "2026-12-25",
-      "reason": "PostgreSQL Anonymizer extension SECURITY DEFINER search_path flaw; generic vulnerability class is already enforced by DAT-03 and pg_security_definer_missing_search_path."
-    },
-    {
       "id": "CVE-2026-151726",
       "platforms": ["data"],
       "disposition": "covered_in_other_platform",
@@ -64,6 +36,55 @@
       "disposition": "version_bump_only",
       "triaged_on": "2026-12-25",
       "reason": "node-tar deep symlink linkpath OOM DoS (fixed in 8.0.0); library patch handled via npm audit rather than a code rule."
+    },
+    {
+      "id": "CVE-2026-139998",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "React Router polynomial-time ReDoS in internal matchPath/matchRoutes trailing-slash handling; framework patch handled via npm audit."
+    },
+    {
+      "id": "CVE-2026-128074",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "Nuxt payload URL generation quadratic cost on repeated slashes; framework DoS patch handled via npm audit."
+    },
+    {
+      "id": "CVE-2026-128117",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "SvelteKit adapter-node unhandled URIError crash on malformed reroute pathnames; adapter DoS patch handled via npm audit."
+    },
+    {
+      "id": "CVE-2026-82256",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "SvelteKit oversized remote form payload Node process crash; framework body-parser DoS patch handled via npm audit (body caps covered by SEC-27)."
+    },
+    {
+      "id": "CVE-2026-139995",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "React Router unbounded route-manifest path expansion DoS during SSR document rendering; framework patch handled via npm audit."
+    },
+    {
+      "id": "GHSA-h6r2-rmf2-rm62",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "@sveltejs/adapter-node redirect crash on prerendered pages; adapter stability/DoS patch handled via npm audit."
+    },
+    {
+      "id": "CVE-2026-71314",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-27",
+      "reason": "Nuxt OOM crash via unbounded v-for expansion in server island rendering; framework patch handled via npm audit."
     }
   ]
 }

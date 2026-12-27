@@ -51,9 +51,20 @@ const SKILL_DIRS = {
  */
 export const WATCHLIST = {
   web: [
-    // npm (core web frameworks, RSC, MCP, auth, parsers, HTTP/WS)
+    // npm (core web & SSR meta-frameworks, RSC, MCP, auth, parsers, HTTP/WS)
     { ecosystem: "npm", name: "next", role: "core" },
     { ecosystem: "npm", name: "react-server-dom-webpack", role: "core" },
+    { ecosystem: "npm", name: "vite", role: "core" },
+    { ecosystem: "npm", name: "astro", role: "core" },
+    { ecosystem: "npm", name: "nuxt", role: "core" },
+    { ecosystem: "npm", name: "nitropack", role: "core" },
+    { ecosystem: "npm", name: "h3", role: "core" },
+    { ecosystem: "npm", name: "@sveltejs/kit", role: "core" },
+    { ecosystem: "npm", name: "react-router", role: "core" },
+    { ecosystem: "npm", name: "@tanstack/start-server-core", role: "core" },
+    { ecosystem: "npm", name: "@builder.io/qwik", role: "core" },
+    { ecosystem: "npm", name: "@solidjs/start", role: "core" },
+    { ecosystem: "npm", name: "seroval", role: "plugin" },
     { ecosystem: "npm", name: "@modelcontextprotocol/sdk", role: "plugin" },
     { ecosystem: "npm", name: "hono", role: "core" },
     { ecosystem: "npm", name: "fastify", role: "core" },
@@ -194,10 +205,13 @@ export const WATCHLIST = {
     // IaC, Kubernetes, Container Runtime, GitOps & Policy Engines
     { ecosystem: "Go", name: "github.com/opentofu/opentofu", role: "core" },
     { ecosystem: "Go", name: "github.com/argoproj/argo-cd/v2", role: "core" },
+    { ecosystem: "Go", name: "github.com/argoproj/argo-cd/v3", role: "core" },
     { ecosystem: "Go", name: "github.com/kyverno/kyverno", role: "plugin" },
     { ecosystem: "Go", name: "github.com/containerd/containerd", role: "core" },
+    { ecosystem: "Go", name: "github.com/containerd/containerd/v2", role: "core" },
     { ecosystem: "Go", name: "github.com/opencontainers/runc", role: "core" },
     { ecosystem: "Go", name: "helm.sh/helm/v3", role: "core" },
+    { ecosystem: "Go", name: "helm.sh/helm/v4", role: "core" },
     { ecosystem: "Go", name: "github.com/external-secrets/external-secrets", role: "plugin" },
     { ecosystem: "npm", name: "aws-cdk-lib", role: "core" },
     { ecosystem: "npm", name: "@pulumi/pulumi", role: "core" },
@@ -216,8 +230,10 @@ export const WATCHLIST = {
     { ecosystem: "PyPI", name: "pymongo", role: "core" },
     { ecosystem: "PyPI", name: "psycopg", role: "core" },
     { ecosystem: "PyPI", name: "sqlalchemy", role: "core" },
+    { ecosystem: "Go", name: "github.com/jackc/pgx/v5", role: "core" },
     { ecosystem: "Go", name: "github.com/redis/go-redis/v9", role: "plugin" },
     { ecosystem: "Go", name: "go.mongodb.org/mongo-driver", role: "core" },
+    { ecosystem: "Maven", name: "org.postgresql:postgresql", role: "core" },
     { ecosystem: "crates.io", name: "sqlx", role: "core" },
   ],
 };
@@ -230,6 +246,17 @@ export const WATCHLIST = {
 export const REPO_WATCHLIST = {
   web: [
     "vercel/next.js",
+    "vitejs/vite",
+    "withastro/astro",
+    "nuxt/nuxt",
+    "nitrojs/nitro",
+    "h3js/h3",
+    "sveltejs/kit",
+    "remix-run/react-router",
+    "TanStack/router",
+    "QwikDev/qwik",
+    "solidjs/solid-start",
+    "lxsmnsyc/seroval",
     "modelcontextprotocol/typescript-sdk",
     "modelcontextprotocol/python-sdk",
     "supabase/auth",
@@ -272,8 +299,11 @@ export const REPO_WATCHLIST = {
   data: [
     "redis/redis",
     "valkey-io/valkey",
+    "valkey-io/valkey-search",
     "mongodb/mongo",
     "prisma/prisma",
+    "jackc/pgx",
+    "pgjdbc/pgjdbc",
   ],
 };
 
@@ -295,12 +325,56 @@ export const NVD_WATCHLIST = {
     { keyword: "electron-updater", pkg: "electron-updater", ecosystem: "npm" },
   ],
   cloud: [
-    { keyword: "ingress-nginx", pkg: "kubernetes/ingress-nginx", ecosystem: "Go" },
-    { keyword: "argocd", pkg: "argoproj/argo-cd", ecosystem: "Go" },
+    {
+      keyword: "ingress-nginx",
+      pkg: "kubernetes/ingress-nginx",
+      ecosystem: "Go",
+      cpePrefixes: ["cpe:2.3:a:kubernetes:ingress-nginx:", "cpe:2.3:a:kubernetes:ingress_nginx:"],
+    },
+    {
+      keyword: "argocd",
+      pkg: "argoproj/argo-cd",
+      ecosystem: "Go",
+      cpePrefixes: [
+        "cpe:2.3:a:argoproj:argo_cd:",
+        "cpe:2.3:a:argoproj:argo-cd:",
+        "cpe:2.3:a:argoproj:argo_continuous_delivery:",
+        "cpe:2.3:a:linuxfoundation:argo_cd:",
+        "cpe:2.3:a:linuxfoundation:argo-cd:",
+      ],
+      matchRe: /\bargo\s*cd\b/i,
+    },
   ],
   data: [
-    { keyword: "postgresql", pkg: "postgresql/postgresql", ecosystem: "Database" },
-    { keyword: "valkey", pkg: "valkey-io/valkey", ecosystem: "Database" },
+    {
+      keyword: "postgresql",
+      pkg: "postgresql/postgresql",
+      ecosystem: "Database",
+      cpePrefixes: ["cpe:2.3:a:postgresql:postgresql:"],
+      matchRe:
+        /(?:^(?:Use after free|Type confusion|Heap-based|Stack-based|Buffer(?:\s+over-read|\s+overflow)?|Integer|Memory\s+(?:disclosure|corruption)|Privilege\s+escalation|Missing\s+(?:authorization|validation|authentication)|Improper|SQL\s+injection|Untrusted|Uncontrolled|Exposure|Operation|External|Inconsistent|Uncaught|Out-of-bounds)\b[^\n]{0,100}\bin\s+PostgreSQL\b|^(?:In\s+)?PostgreSQL\s+(?:(?:versions?\s+)?(?:before|prior\s+to|through|up\s+to|v?(?:1[3-9]|[2-9]\d)\b)|Server\b|allows\b)|\b(?:pg_dump|pg_restore|vacuumdb|reindexdb|libpq)\b)/i,
+    },
+    {
+      keyword: "valkey",
+      pkg: "valkey-io/valkey",
+      ecosystem: "Database",
+      cpePrefixes: [
+        "cpe:2.3:a:lfprojects:valkey:",
+        "cpe:2.3:a:lfprojects:valkey-search:",
+        "cpe:2.3:a:lfprojects:valkey_search:",
+        "cpe:2.3:a:lfprojects:valkey-json:",
+        "cpe:2.3:a:lfprojects:valkey_json:",
+        "cpe:2.3:a:valkey-io:valkey:",
+        "cpe:2.3:a:valkey-io:valkey-search:",
+        "cpe:2.3:a:valkey-io:valkey_search:",
+        "cpe:2.3:a:valkey-io:valkey-json:",
+        "cpe:2.3:a:valkey:valkey:",
+        "cpe:2.3:a:valkey:valkey-search:",
+        "cpe:2.3:a:valkey:valkey-json:",
+        "cpe:2.3:a:linuxfoundation:valkey:",
+      ],
+      matchRe: /\bvalkey(?:\s+(?:server|before|prior|up to|7\.|8\.|9\.)|-server|-search|-json)\b/i,
+    },
   ],
 };
 
@@ -520,6 +594,14 @@ export function validateWatchlist() {
         if (!n || typeof n.keyword !== "string" || !n.keyword.trim() || !VALID_NVD_ECOSYSTEMS.has(n.ecosystem)) {
           errors.push(`NVD_WATCHLIST.${platform}: invalid entry ${JSON.stringify(n)}`);
         }
+        if (
+          n?.cpePrefixes !== undefined &&
+          (!Array.isArray(n.cpePrefixes) ||
+            n.cpePrefixes.length === 0 ||
+            !n.cpePrefixes.every((p) => typeof p === "string" && p.startsWith("cpe:2.3:")))
+        ) {
+          errors.push(`NVD_WATCHLIST.${platform}: invalid cpePrefixes for "${n.keyword}"`);
+        }
       }
     }
   }
@@ -575,21 +657,83 @@ async function readBoundedText(res, url, maxBytes = MAX_RESPONSE_BYTES) {
   return Buffer.concat(chunks, total).toString("utf8");
 }
 
-async function fetchJsonWithMeta(url, options = {}) {
-  const res = await fetch(url, {
-    ...options,
-    redirect: options.redirect || "error",
-    signal: AbortSignal.timeout(20000),
-    headers: {
-      "User-Agent": "sevia-advisory-radar/1.0",
-      ...(options.headers || {}),
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} from ${url}`);
+export function isTransientHttpStatus(status) {
+  return status === 408 || status === 429 || (status >= 500 && status <= 504);
+}
+
+export function parseRetryAfterMs(headerVal, fallbackMs, nowMs = Date.now()) {
+  if (!headerVal) return fallbackMs;
+  const raw = String(headerVal).trim();
+  if (!raw) return fallbackMs;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.min(Math.max(Math.round(secs * 1000), 250), 10000);
   }
-  const text = await readBoundedText(res, url);
-  return { data: JSON.parse(text), headers: res.headers };
+  const parsedMs = Date.parse(raw);
+  if (!Number.isNaN(parsedMs)) {
+    const delta = parsedMs - nowMs;
+    if (delta <= 0) return 250;
+    return Math.min(Math.max(Math.round(delta), 250), 10000);
+  }
+  return fallbackMs;
+}
+
+export function shouldRetryFetchError(err) {
+  if (!err || err.noRetry === true || err instanceof SyntaxError) return false;
+  const msg = String(err.message || "");
+  const causeMsg = String(err?.cause?.message || "");
+  if (/^HTTP \d\d\d\b/.test(msg)) return false;
+  if (msg.includes("Response too large") || msg.includes("Response exceeded")) return false;
+  if (/redirect/i.test(msg) || /redirect/i.test(causeMsg)) return false;
+  return true;
+}
+
+async function fetchJsonWithMeta(url, options = {}) {
+  const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts >= 1 ? options.maxAttempts : 3;
+  const timeoutMs = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 25000;
+  const { maxAttempts: _ma, timeoutMs: _tm, ...fetchOpts } = options;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...fetchOpts,
+        redirect: fetchOpts.redirect || "error",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          "User-Agent": "sevia-advisory-radar/1.0",
+          ...(fetchOpts.headers || {}),
+        },
+      });
+      if (!res.ok) {
+        const retryAfter = res.headers.get("retry-after");
+        const rateLimitRemaining = res.headers.get("x-ratelimit-remaining");
+        const isSecondaryRateLimit = res.status === 403 && Boolean(retryAfter);
+        const err = new Error(`HTTP ${res.status} from ${url}`);
+        err.httpStatus = res.status;
+        err.retryAfter = retryAfter;
+        err.rateLimitRemaining = rateLimitRemaining;
+        if (attempt < maxAttempts && (isTransientHttpStatus(res.status) || isSecondaryRateLimit)) {
+          const baseDelay = res.status === 429 || isSecondaryRateLimit ? 6500 : 1200 * attempt;
+          const waitMs = parseRetryAfterMs(retryAfter, baseDelay);
+          await new Promise((r) => setTimeout(r, waitMs));
+          lastErr = err;
+          continue;
+        }
+        err.noRetry = true;
+        throw err;
+      }
+      const text = await readBoundedText(res, url);
+      return { data: JSON.parse(text), headers: res.headers };
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts && shouldRetryFetchError(err)) {
+        await new Promise((r) => setTimeout(r, 1200 * attempt));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error(`Failed fetching ${url}`);
 }
 
 async function fetchJson(url, options = {}) {
@@ -765,7 +909,8 @@ async function queryGithubRepoAdvisories(repos, cutoffMs) {
   }
   const byRepo = new Map();
   const warnings = [];
-  for (const repo of repos) {
+  for (let idx = 0; idx < repos.length; idx++) {
+    const repo = repos[idx];
     try {
       const items = [];
       let nextUrl = `https://api.github.com/repos/${repo}/security-advisories?per_page=100`;
@@ -807,6 +952,19 @@ async function queryGithubRepoAdvisories(repos, cutoffMs) {
       }
       byRepo.set(repo, items);
     } catch (err) {
+      const isPrimaryRateLimit =
+        err?.httpStatus === 403 &&
+        (err?.rateLimitRemaining === "0" || (!process.env.GITHUB_TOKEN && !err?.retryAfter));
+      if (isPrimaryRateLimit) {
+        const skipped = repos.length - idx - 1;
+        const tokenHint = process.env.GITHUB_TOKEN
+          ? "GitHub API rate limit exhausted."
+          : "Set GITHUB_TOKEN to raise the GitHub API rate limit from 60/hr to 5,000/hr.";
+        warnings.push(
+          `github_repo(${repo}): ${err.message}; bailing out early (${skipped} remaining repo(s) skipped). ${tokenHint}`
+        );
+        break;
+      }
       warnings.push(`github_repo(${repo}): ${err.message}`);
     }
   }
@@ -848,7 +1006,38 @@ function buildNvdDateSlices(cutoffMs, nowMs) {
 }
 
 function nvdProbeKey(probe) {
-  return `${probe.keyword}::${probe.pkg}::${probe.matchRe ? probe.matchRe.source : ""}`;
+  const cpes = Array.isArray(probe.cpePrefixes) ? probe.cpePrefixes.join(",") : "";
+  return `${probe.keyword}::${probe.pkg}::${cpes}::${probe.matchRe ? probe.matchRe.source : ""}`;
+}
+
+export function extractCveCpeCriteria(cveObj) {
+  const criteria = [];
+  for (const cfg of cveObj?.configurations || []) {
+    for (const node of cfg?.nodes || []) {
+      for (const m of node?.cpeMatch || []) {
+        if (m?.vulnerable === false) continue;
+        if (typeof m?.criteria === "string" && m.criteria.length > 0) {
+          criteria.push(m.criteria.toLowerCase());
+        }
+      }
+    }
+  }
+  return criteria;
+}
+
+export function matchesNvdProbe(cveObj, probe) {
+  const desc = (cveObj?.descriptions || []).find((d) => d.lang === "en")?.value || "";
+  const cpePrefixes = Array.isArray(probe?.cpePrefixes) ? probe.cpePrefixes : [];
+  if (cpePrefixes.length > 0) {
+    const cpes = extractCveCpeCriteria(cveObj);
+    if (cpes.length > 0) {
+      return cpes.some((c) => cpePrefixes.some((pref) => c.startsWith(pref.toLowerCase())));
+    }
+  }
+  if (probe?.matchRe) {
+    return probe.matchRe.test(desc);
+  }
+  return desc.toLowerCase().includes(String(probe?.keyword || "").toLowerCase());
 }
 
 function escapeRegex(str) {
@@ -888,26 +1077,13 @@ async function queryNvdProbes(probes, cutoffMs) {
           `&pubStartDate=${encodeURIComponent(slice.start)}&pubEndDate=${encodeURIComponent(slice.end)}` +
           `&resultsPerPage=${resultsPerPage}&startIndex=${startIndex}`;
         try {
-          let data;
-          try {
-            data = await fetchJson(url, { headers });
-          } catch (err) {
-            if (String(err.message).includes("HTTP 429")) {
-              await new Promise((r) => setTimeout(r, 6500));
-              data = await fetchJson(url, { headers });
-            } else {
-              throw err;
-            }
-          }
+          const data = await fetchJson(url, { headers, timeoutMs: 35000, maxAttempts: 3 });
           const vulns = Array.isArray(data.vulnerabilities) ? data.vulnerabilities : [];
           for (const entry of vulns) {
             const cve = entry.cve;
             if (!cve?.id || seenCve.has(cve.id)) continue;
+            if (!matchesNvdProbe(cve, probe)) continue;
             const desc = (cve.descriptions || []).find((d) => d.lang === "en")?.value || "";
-            const matched = probe.matchRe
-              ? probe.matchRe.test(desc)
-              : desc.toLowerCase().includes(probe.keyword.toLowerCase());
-            if (!matched) continue;
             seenCve.add(cve.id);
             collected.push({
               id: cve.id,
