@@ -83,7 +83,7 @@
 
 - **Tell:** Committing base64-encoded Kubernetes `kind: Secret` manifests to Git, passing passwords/API tokens via `ARG`/`ENV` in Dockerfiles or Compose files, or hardcoding credentials inside Terraform variables/locals.
 - **Why:** Base64 is encoding, not encryption; `ENV` values persist in `docker inspect`, process `/proc/*/environ`, crash dumps, and image layers, while Git history retains committed secrets permanently (`CWE-312`, `CWE-798`).
-- **Fix:** Store secrets in **AWS Secrets Manager / SSM Parameter Store**, **GCP Secret Manager**, or **Azure Key Vault**, and project them into pods at runtime via **External Secrets Operator (ESO)** or the **Secrets Store CSI Driver** mounted on in-memory `tmpfs` volumes; keep ESO patched and restrict untrusted template functions / cross-namespace `SecretStore` `CAProvider` references (`CVE-2026-34984`, `CVE-2026-42875`) (`CLD-13`).
+- **Fix:** Store secrets in **AWS Secrets Manager / SSM Parameter Store**, **GCP Secret Manager**, or **Azure Key Vault**, and project them into pods at runtime via **External Secrets Operator (ESO)** or the **Secrets Store CSI Driver** mounted on in-memory `tmpfs` volumes; keep ESO patched and restrict untrusted template functions, webhook-generator label boundaries, and cross-namespace `SecretStore` `CAProvider` references (`CVE-2026-26287`, `CVE-2026-34984`, `CVE-2026-42875`) (`CLD-13`).
 
 ### Customer-Managed KMS Key (CMEK) Policy & Rotation Gaps (`CLD-13`)
 

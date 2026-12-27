@@ -1,5 +1,5 @@
 /**
- * cloud-guard.cjs (sevia v2.1.2)
+ * cloud-guard.cjs (sevia v2.2.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency cloud, Kubernetes, container, IaC, and CI/CD
  * attack-surface inventory and evidence-based findings validator.
@@ -119,7 +119,7 @@ const K8S_SECRET_KIND_RE = /^\s*kind\s*:\s*Secret\b/m;
 const K8S_ENCRYPTED_SECRET_RE = /^\s*(?:sops|encryptedData)\s*:/m;
 const ARGOCD_PROJECT_KIND_RE = /^\s*kind\s*:\s*AppProject\b/m;
 const K8S_WORKLOAD_OR_POLICY_KIND_RE =
-  /^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Secret|Ingress|HTTPRoute|Gateway|NetworkPolicy|ServiceAccount|Application|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
+  /^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Secret|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|PolicyException|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
 const CFN_TEMPLATE_RE = /^\s*(?:AWSTemplateFormatVersion|Resources)\s*:/m;
 const SENSITIVE_ADMIN_DB_PORT_SET = new Set([22, 3389, 5432, 3306, 6379, 27017, 9200, 2375, 2376, 6443]);
 
@@ -164,7 +164,7 @@ const ENTRY_POINT_PATTERNS = [
   {
     type: 'k8s_or_container_workload',
     regex:
-      /\b(?:securityContext|hostNetwork|hostPID|hostIPC|hostPath|allowPrivilegeEscalation|runAsNonRoot|runAsUser|automountServiceAccountToken|seccompProfile|ClusterRole|ClusterRoleBinding|RoleBinding|cluster-admin|NetworkPolicy|HTTPRoute|ValidatingAdmissionPolicy|ClusterPolicy|docker\.sock|network_mode|cap_add|privileged)\b|^\s*(?:FROM|ADD|USER)\s+/,
+      /\b(?:securityContext|hostNetwork|hostPID|hostIPC|hostPath|allowPrivilegeEscalation|runAsNonRoot|runAsUser|automountServiceAccountToken|seccompProfile|ClusterRole|ClusterRoleBinding|RoleBinding|cluster-admin|NetworkPolicy|HTTPRoute|ReferenceGrant|ValidatingAdmissionPolicy|ClusterPolicy|PolicyException|docker\.sock|network_mode|cap_add|privileged)\b|^\s*(?:FROM|ADD|USER)\s+/,
   },
   {
     type: 'iac_state_or_module',
@@ -174,7 +174,7 @@ const ENTRY_POINT_PATTERNS = [
   {
     type: 'cicd_or_gitops_pipeline',
     regex:
-      /\b(?:pull_request_target|workflow_run|github\.event\.[a-z0-9_.]+|DOCKER_TLS_CERTDIR|docker:dind|AppProject|clusterResourceWhitelist|namespaceResourceWhitelist|HelmRelease|Kustomization|id-token|runs-on|serviceAccountName)\b|^\s*(?:permissions|uses|include)\s*:/,
+      /\b(?:pull_request_target|workflow_run|github\.event\.[a-z0-9_.]+|DOCKER_TLS_CERTDIR|docker:dind|AppProject|ApplicationSet|clusterResourceWhitelist|namespaceResourceWhitelist|HelmRelease|Kustomization|id-token|runs-on|serviceAccountName)\b|^\s*(?:permissions|uses|include)\s*:/,
   },
 ];
 
@@ -2769,6 +2769,18 @@ function runSelfTest() {
         'spec:',
         '  clusterResourceWhitelist: []',
       ].join('\n'),
+      'gitops/appset.yaml': [
+        'apiVersion: argoproj.io/v1alpha1',
+        'kind: ApplicationSet',
+        'metadata:',
+        '  name: preview-envs',
+      ].join('\n'),
+      'k8s/policy-exception.yaml': [
+        'apiVersion: kyverno.io/v2',
+        'kind: PolicyException',
+        'metadata:',
+        '  name: scoped-exception',
+      ].join('\n'),
       '.github/workflows/ci.yml': [
         'on: [pull_request]',
         'permissions:',
@@ -2817,6 +2829,11 @@ function runSelfTest() {
     assert(vulnInv.recommended_resources.length === 6, 'recommended_resources covers all 6 cloud resources');
 
     assert(vulnInv.paths_are_untrusted_data === true, 'inventory marks paths_are_untrusted_data');
+    assert(
+      safeInv.entry_points.some((ep) => ep.file === 'gitops/appset.yaml' && ep.categories.includes('cicd_or_gitops_pipeline')) &&
+        safeInv.entry_points.some((ep) => ep.file === 'k8s/policy-exception.yaml' && ep.categories.includes('k8s_or_container_workload')),
+      'surfaces ArgoCD ApplicationSet and Kyverno PolicyException as Pass 2 entry points with 0 FP'
+    );
     assert(
       vulnInv.red_flags.filter((rf) => rf.id === 'tf_sg_open_admin_or_db_port').length >= 2,
       'multi-port GCP firewall list ports = ["80", "22"] is flagged alongside AWS SG'
