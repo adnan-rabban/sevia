@@ -1,0 +1,6 @@
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <certificateTransparency
+      enabled="false" />
+  </base-config>
+</network-security-config>

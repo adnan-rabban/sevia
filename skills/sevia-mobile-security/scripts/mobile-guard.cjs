@@ -1,5 +1,5 @@
 /**
- * mobile-guard.cjs (sevia v2.1.2)
+ * mobile-guard.cjs (sevia v2.2.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency mobile attack-surface inventory and evidence-based findings validator.
  *
@@ -121,7 +121,7 @@ const KMP_GRADLE_RE = /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains
 const INFO_PLIST_RE = /(?:^|-)Info\.plist$/i;
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
-const RES_XML_RE = /(?:^|\/)res\/xml\/[^/]+\.xml$/i;
+const RES_XML_RE = /(?:^|\/)res\/xml(?:-[a-z0-9-]+)?\/[^/]+\.xml$/i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
 const TEST_DIR_RE =
   /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|androidTest|androidTestDebug|testFixtures|integration_test|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
@@ -154,11 +154,11 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'mobile_network_or_tls',
-    regex: /\b(?:usesCleartextTraffic|networkSecurityConfig|NSAppTransportSecurity|NSAllowsArbitraryLoads|NSAllowsArbitraryLoadsInWebContent|NSExceptionAllowsInsecureHTTPLoads|NSPinnedDomains|badCertificateCallback|ServerTrustAuthResponseAction|X509TrustManager|onReceivedSslError|danger_accept_invalid_certs|danger_accept_invalid_hostnames|CertificatePinner|CapacitorHttp|allowNavigation|allowMixedContent)\b|ktor\.client\.engine\.cio/,
+    regex: /\b(?:usesCleartextTraffic|networkSecurityConfig|certificateTransparency|NSAppTransportSecurity|NSAllowsArbitraryLoads|NSAllowsArbitraryLoadsInWebContent|NSExceptionAllowsInsecureHTTPLoads|NSPinnedDomains|badCertificateCallback|ServerTrustAuthResponseAction|X509TrustManager|onReceivedSslError|danger_accept_invalid_certs|danger_accept_invalid_hostnames|CertificatePinner|CapacitorHttp|allowNavigation|allowMixedContent)\b|ktor\.client\.engine\.cio/,
   },
   {
     type: 'mobile_webview_or_deeplink',
-    regex: /\b(?:WebView|WKWebView|InAppWebView|originWhitelist|allowFileAccess|allowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs|setAllowUniversalAccessFromFileURLs|setWebContentsDebuggingEnabled|injectedJavaScriptObject|JavascriptInterface|addWebMessageListener|WebViewAssetLoader|onShouldStartLoadWithRequest|shouldOverrideUrlLoading|ASWebAuthenticationSession|AuthTabIntent|CustomTabsIntent|CFBundleURLTypes|intent-filter|limitsNavigationsToAppBoundDomains|convertFileSrc|CapacitorPlugin)\b|@PluginMethod\b|_capacitor_http_interceptor_/,
+    regex: /\b(?:WebView|WKWebView|InAppWebView|originWhitelist|allowFileAccess|allowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs|setAllowUniversalAccessFromFileURLs|setWebContentsDebuggingEnabled|injectedJavaScriptObject|JavascriptInterface|addWebMessageListener|WebViewAssetLoader|onShouldStartLoadWithRequest|shouldOverrideUrlLoading|ASWebAuthenticationSession|AuthTabIntent|CustomTabsIntent|CFBundleURLTypes|intent-filter|trustedOrigins|limitsNavigationsToAppBoundDomains|convertFileSrc|CapacitorPlugin)\b|@PluginMethod\b|_capacitor_http_interceptor_/,
   },
   {
     type: 'mobile_ipc_or_biometric',
@@ -169,6 +169,8 @@ const ENTRY_POINT_PATTERNS = [
     regex: /extern\s+"C"|\bJava_[A-Za-z0-9_]+|\b(?:JNI_OnLoad|bincode::deserialize(?:_from)?|flutter_rust_bridge|uniffi|DexClassLoader|PathClassLoader|System\.load(?:Library)?|rustls::crypto::ring|minifyEnabled|isMinifyEnabled|signingConfig|patch_signing_public_key)\b|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\b/,
   },
 ];
+
+const ANDROID_DEBUG_VARIANT_RES_RE = /(?:^|\/)src\/debug\/res\//i;
 
 const RED_FLAG_RULES = [
   {
@@ -183,9 +185,30 @@ const RED_FLAG_RULES = [
     id: 'android_nsc_cleartext_true',
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base, posixRel) => base === 'network_security_config.xml' || RES_XML_RE.test(posixRel),
+    matchFile: (_ext, base, posixRel) =>
+      !ANDROID_DEBUG_VARIANT_RES_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
     regex: /\bcleartextTrafficPermitted\s*=\s*["']true["']/,
     message: 'Android network_security_config permits cleartext HTTP traffic (cleartextTrafficPermitted="true")',
+  },
+  {
+    id: 'android_nsc_ct_disabled',
+    rule: 'MOB-03',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base, posixRel) =>
+      !ANDROID_DEBUG_VARIANT_RES_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
+    regex: /\benabled\s*=\s*["']false["']/i,
+    customCheck: (lines, idx, match, ext, base) => checkAndroidNscCtDisabled(lines, idx, match, ext, base),
+    message: 'Android network_security_config disables Certificate Transparency (<certificateTransparency enabled="false">; keep CT enabled in release builds)',
+  },
+  {
+    id: 'android_nsc_user_certs_release',
+    rule: 'MOB-03',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base, posixRel) =>
+      !ANDROID_DEBUG_VARIANT_RES_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
+    regex: /\bsrc\s*=\s*["']user["']/i,
+    customCheck: (lines, idx, match, ext, base) => checkAndroidNscUserCertOutsideDebug(lines, idx, match, ext, base),
+    message: 'Android network_security_config trusts user-installed CAs (<certificates src="user">) outside <debug-overrides> (enables MitM in release builds)',
   },
   {
     id: 'android_debuggable_true',
@@ -543,6 +566,34 @@ function checkAndroidAllowBackupTrue(lines, idx, match, ext, base) {
   if (!tag || tag.tagName !== 'application') return false;
   if (/\bandroid:(?:dataExtractionRules|fullBackupContent)\s*=\s*["'][^"']+["']/.test(tag.tagText)) {
     return false;
+  }
+  return true;
+}
+
+function checkAndroidNscCtDisabled(lines, idx, match, ext, base) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base);
+  return Boolean(tag && tag.tagName === 'certificateTransparency');
+}
+
+function lastRegexMatchIndex(text, re) {
+  let last = -1;
+  let m;
+  while ((m = re.exec(text)) !== null) last = m.index;
+  return last;
+}
+
+function checkAndroidNscUserCertOutsideDebug(lines, idx, match, ext, base) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base);
+  if (!tag || tag.tagName !== 'certificates') return false;
+  for (let k = idx; k >= 0; k--) {
+    if (lines[k].length > MAX_LINE_LENGTH) continue;
+    const raw = stripInlineComment(lines[k], ext, base);
+    const segment = k === idx ? raw.slice(0, match.index) : raw;
+    const lastOpen = lastRegexMatchIndex(segment, /<debug-overrides(?:\s[^>]*)?(?<!\/)>/gi);
+    const lastClose = lastRegexMatchIndex(segment, /<\/debug-overrides\s*>/gi);
+    if (lastOpen >= 0 || lastClose >= 0) {
+      return lastClose > lastOpen;
+    }
   }
   return true;
 }
@@ -2448,7 +2499,7 @@ function runSelfTest() {
       'capacitor.config.ts':
         'export default { appId: "com.example.app", server: { cleartext: true, allowNavigation: ["*"] } };\n',
       'android/app/src/main/res/xml/network_security_config.xml':
-        '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>\n',
+        '<network-security-config><base-config cleartextTrafficPermitted="true"><certificateTransparency enabled="false" /><trust-anchors><certificates src="user" /></trust-anchors></base-config></network-security-config>\n',
       'android/app/src/main/res/xml/file_paths.xml':
         '<paths><root-path name="all" path="." /><files-path name="broad" path="." /></paths>\n',
       'ios/Runner/MyApp-Info.plist': [
@@ -2576,9 +2627,9 @@ function runSelfTest() {
       'excludes macos/Runner/Info.plist from iOS ATS red flags'
     );
     assert(inv.paths_are_untrusted_data === true, 'inventory marks paths_are_untrusted_data');
-    assert(inv.total_red_flags === 34, `expected exact 34 red_flags (got ${inv.total_red_flags})`);
+    assert(inv.total_red_flags === 36, `expected exact 36 red_flags (got ${inv.total_red_flags})`);
     assert(inv.red_flags_skipped_test_files === 4, `skips all 4 mobile test files by default (got ${inv.red_flags_skipped_test_files})`);
-    assert(invWithTests.total_red_flags === 38, `scans all 4 test files when includeTests=true (got ${invWithTests.total_red_flags})`);
+    assert(invWithTests.total_red_flags === 40, `scans all 4 test files when includeTests=true (got ${invWithTests.total_red_flags})`);
     assert(
       inv.red_flags.filter((rf) => rf.id === 'android_dynamic_receiver_exported' && rf.rule === 'MOB-07').length === 1,
       'flags unguarded ContextCompat.registerReceiver(..., RECEIVER_EXPORTED) under MOB-07 without FP on RECEIVER_NOT_EXPORTED or permission-guarded overload'
@@ -2899,7 +2950,28 @@ function runSelfTest() {
       path.join(regMobDir, 'src', 'tpl.ts'),
       'const css = `\n/*\n`;\nexport const secret = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;\n'
     );
+    fs.mkdirSync(path.join(regMobDir, 'android', 'app', 'src', 'main', 'res', 'xml-v36'), { recursive: true });
+    fs.writeFileSync(
+      path.join(regMobDir, 'android', 'app', 'src', 'main', 'res', 'xml-v36', 'custom_nsc.xml'),
+      '<network-security-config>\n  <debug-overrides />\n  <base-config>\n    <certificateTransparency enabled="false" />\n    <trust-anchors><certificates src="user" /></trust-anchors>\n  </base-config>\n</network-security-config>\n'
+    );
+    fs.mkdirSync(path.join(regMobDir, 'android', 'app', 'src', 'debug', 'res', 'xml'), { recursive: true });
+    fs.writeFileSync(
+      path.join(regMobDir, 'android', 'app', 'src', 'debug', 'res', 'xml', 'network_security_config.xml'),
+      '<network-security-config>\n  <base-config cleartextTrafficPermitted="true">\n    <certificateTransparency enabled="false" />\n    <trust-anchors><certificates src="user" /></trust-anchors>\n  </base-config>\n</network-security-config>\n'
+    );
+    fs.writeFileSync(
+      path.join(regMobDir, 'android', 'app', 'src', 'main', 'res', 'xml-v36', 'long_debug_nsc.xml'),
+      `<network-security-config>\n  <debug-overrides>\n${'    <!-- padding -->\n'.repeat(95)}    <trust-anchors><certificates src="user" /></trust-anchors>\n  </debug-overrides>\n</network-security-config>\n`
+    );
     const regMobInv = buildInventory(regMobDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      regMobInv.red_flags.some((rf) => rf.file === 'android/app/src/main/res/xml-v36/custom_nsc.xml' && rf.id === 'android_nsc_ct_disabled') &&
+        regMobInv.red_flags.some((rf) => rf.file === 'android/app/src/main/res/xml-v36/custom_nsc.xml' && rf.id === 'android_nsc_user_certs_release') &&
+        !regMobInv.red_flags.some((rf) => rf.file === 'android/app/src/debug/res/xml/network_security_config.xml') &&
+        !regMobInv.red_flags.some((rf) => rf.file === 'android/app/src/main/res/xml-v36/long_debug_nsc.xml'),
+      'scans API-qualified res/xml-v36/ custom NSC files, skips src/debug/res/xml/, and handles >80-line <debug-overrides> blocks'
+    );
     assert(
       !regMobInv.red_flags.some((rf) => rf.file === 'ios/App/Info.plist' || rf.file === 'android/AndroidManifest.xml'),
       'masks multi-line XML comments in Info.plist and AndroidManifest.xml'
@@ -2927,8 +2999,8 @@ function runSelfTest() {
 
     // Android allowBackup, exported components (multi-line XML + AppWidgetProvider FP guard), Capacitor config, and KMP/Capacitor stack detection
     const mobileStacksDir = path.join(tmpCov, 'mobile-stacks');
-    fs.mkdirSync(path.join(mobileStacksDir, 'app-vuln', 'src', 'main'), { recursive: true });
-    fs.mkdirSync(path.join(mobileStacksDir, 'app-safe', 'src', 'main'), { recursive: true });
+    fs.mkdirSync(path.join(mobileStacksDir, 'app-vuln', 'src', 'main', 'res', 'xml'), { recursive: true });
+    fs.mkdirSync(path.join(mobileStacksDir, 'app-safe', 'src', 'main', 'res', 'xml'), { recursive: true });
     fs.mkdirSync(path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'commonMain', 'kotlin'), { recursive: true });
     fs.mkdirSync(path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'iosMain', 'kotlin'), { recursive: true });
     fs.writeFileSync(
@@ -2993,9 +3065,46 @@ function runSelfTest() {
       path.join(mobileStacksDir, 'kmp', 'shared', 'src', 'iosMain', 'kotlin', 'Darwin.kt'),
       'class DarwinApi\n'
     );
+    fs.writeFileSync(
+      path.join(mobileStacksDir, 'app-vuln', 'src', 'main', 'res', 'xml', 'network_security_config.xml'),
+      [
+        '<network-security-config>',
+        '  <base-config cleartextTrafficPermitted="false">',
+        '    <certificateTransparency',
+        '      enabled="false" />',
+        '    <trust-anchors><certificates src="user" /></trust-anchors>',
+        '  </base-config>',
+        '  <debug-overrides><trust-anchors><certificates src="user" /></trust-anchors></debug-overrides>',
+        '  <domain-config><domain>api.example.com</domain><trust-anchors><certificates src="user" /></trust-anchors></domain-config>',
+        '</network-security-config>',
+      ].join('\n')
+    );
+    fs.writeFileSync(
+      path.join(mobileStacksDir, 'app-safe', 'src', 'main', 'res', 'xml', 'network_security_config.xml'),
+      [
+        '<network-security-config>',
+        '  <!-- <certificateTransparency enabled="false" /> -->',
+        '  <base-config cleartextTrafficPermitted="false">',
+        '    <certificateTransparency enabled="true" />',
+        '    <trust-anchors><certificates src="system" /></trust-anchors>',
+        '  </base-config>',
+        '  <debug-overrides>',
+        '    <trust-anchors><certificates src="user" /></trust-anchors>',
+        '  </debug-overrides>',
+        '</network-security-config>',
+      ].join('\n')
+    );
     const mobileStacksVulnInv = buildInventory(path.join(mobileStacksDir, 'app-vuln'), { maxEntries: 0, maxRedFlags: 0 });
     const mobileStacksSafeInv = buildInventory(path.join(mobileStacksDir, 'app-safe'), { maxEntries: 0, maxRedFlags: 0 });
     const mobileStacksKmpInv = buildInventory(path.join(mobileStacksDir, 'kmp'), { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      mobileStacksVulnInv.red_flags.some((rf) => rf.id === 'android_nsc_ct_disabled'),
+      'flags multi-line <certificateTransparency enabled="false" /> in network_security_config.xml'
+    );
+    assert(
+      mobileStacksVulnInv.red_flags.filter((rf) => rf.id === 'android_nsc_user_certs_release').length === 2,
+      'flags <certificates src="user" /> in base-config and domain-config after </debug-overrides>, ignoring <debug-overrides>'
+    );
     assert(
       mobileStacksVulnInv.red_flags.some((rf) => rf.id === 'android_allow_backup_true'),
       'flags multi-line AndroidManifest allowBackup="true" without dataExtractionRules/fullBackupContent'

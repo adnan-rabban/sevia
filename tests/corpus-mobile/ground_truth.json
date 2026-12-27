@@ -3,7 +3,7 @@
   "corpus_name": "sevia-mobile-corpus-v1",
   "platform": "mobile",
   "license": "MIT",
-  "provenance": "Balanced multi-stack mobile evaluation corpus (26 vulnerable cases and 26 safe counterparts across 6 mobile stacks: Android, iOS, React Native/Expo, Flutter, Ionic/Capacitor, and Native FFI).",
+  "provenance": "Balanced multi-stack mobile evaluation corpus (28 vulnerable cases and 28 safe counterparts across 6 mobile stacks: Android, iOS, React Native/Expo, Flutter, Ionic/Capacitor, and Native FFI).",
   "cases": [
     {
       "id": "android-webview-ssl-proceed",
@@ -546,6 +546,48 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "iOS entitlements file disables get-task-allow = false"
+    },
+    {
+      "id": "android-nsc-ct-disabled",
+      "stack": "android",
+      "file": "android/nsc_ct_disabled_vuln/network_security_config.xml",
+      "line": 4,
+      "rule": "MOB-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_nsc_ct_disabled",
+      "notes": "Multi-line <certificateTransparency enabled='false' /> disables Android 16+/17 Certificate Transparency"
+    },
+    {
+      "id": "android-safe-nsc-ct-enabled",
+      "stack": "android",
+      "file": "android/nsc_ct_enabled_safe/network_security_config.xml",
+      "line": 3,
+      "rule": "MOB-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "network_security_config keeps certificateTransparency enabled='true' and trusts system CAs only"
+    },
+    {
+      "id": "android-nsc-user-certs-release",
+      "stack": "android",
+      "file": "android/nsc_user_certs_vuln/network_security_config.xml",
+      "line": 4,
+      "rule": "MOB-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_nsc_user_certs_release",
+      "notes": "network_security_config trusts <certificates src='user' /> inside release <base-config>"
+    },
+    {
+      "id": "android-safe-nsc-debug-overrides",
+      "stack": "android",
+      "file": "android/nsc_debug_override_safe/network_security_config.xml",
+      "line": 4,
+      "rule": "MOB-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "<certificates src='user' /> confined strictly inside <debug-overrides> produces 0 FP"
     }
   ]
 }

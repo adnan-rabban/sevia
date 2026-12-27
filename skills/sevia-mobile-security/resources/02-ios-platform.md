@@ -6,14 +6,14 @@
 
 ## Target OS Baseline
 
-**Compatibility floor:** **iOS 18+**. **Actively patched Apple OS lines** (as of Dec 2026): **iOS 18 (security updates), iOS 26, and iOS 27+**. All guidance assumes modern `UIScene` lifecycle, App Transport Security (ATS), Secure Enclave Keychain access controls, APFS Data Protection, Apple `CryptoKit` (with iOS 26+ Post-Quantum KEM support), Memory Integrity Enforcement (MIE / EMTE on A19/M5), and `PrivacyInfo.xcprivacy` enforcement.
+**Compatibility floor:** **iOS 18+**. **Actively patched Apple OS lines** (as of Dec 2026): **iOS 18 (`18.7.13+`), iOS 26 (`26.7.5+`), and iOS 27 (`27.3.1+`)** — including Apple's Dec 2026 BoringSSL certificate-validation patch (`CVE-2026-114015`). All guidance assumes modern `UIScene` lifecycle, App Transport Security (ATS), Secure Enclave Keychain access controls, APFS Data Protection, Apple `CryptoKit` (with iOS 26+ Post-Quantum KEM support), Memory Integrity Enforcement (MIE / EMTE on A19/M5), and `PrivacyInfo.xcprivacy` enforcement.
 
 ## Patterns
 
 ### ATS Weakening & `NSPinnedDomains` Caveats (`MOB-03`, `MOB-13`, MASVS-NETWORK-1/2)
 
 - **Tell:** Shipping release `Info.plist` with `NSAllowsArbitraryLoads: true`, leftover `NSExceptionAllowsInsecureHTTPLoads: true` or `NSAllowsArbitraryLoadsInWebContent: true`, pinning a single leaf certificate via `NSPinnedLeafIdentities`, or assuming `NSPinnedDomains` secures `WKWebView` or non-`URLSession` HTTP clients.
-- **Why:** ATS exceptions reopen cleartext HTTP MitM attacks and trigger App Store review scrutiny. `Info.plist` has **no `expiration` attribute**, so unrotated leaf pins brick installed apps. `NSPinnedDomains` is **not reliably enforced** inside `WKWebView` and is ignored completely by Flutter's `dart:io`, Rust `rustls`, and Ktor `CIO` (`MOB-03`, `MOB-13`).
+- **Why:** ATS exceptions reopen cleartext HTTP MitM attacks and trigger App Store review scrutiny. OS-level TLS flaws such as Apple's Dec 2026 BoringSSL certificate-validation bug (`CVE-2026-114015`, allowing a network-positioned attacker to intercept traffic until patched in iOS `18.7.13`/`26.7.5`/`27.3.1`) show why high-value apps must combine patched OS baselines with fail-closed certificate validation and SPKI pinning. `Info.plist` has **no `expiration` attribute**, so unrotated leaf pins brick installed apps. `NSPinnedDomains` is **not reliably enforced** inside `WKWebView` and is ignored completely by Flutter's `dart:io`, Rust `rustls`, and Ktor `CIO` (`MOB-03`, `MOB-13`).
 - **Fix:** Keep `NSAllowsArbitraryLoads: false` and strip debug/staging ATS exceptions in release builds; pin **primary + backup intermediate/root CAs** via `NSPinnedCAIdentities` for `URLSession`; evaluate server trust explicitly in `WKNavigationDelegate` (`didReceive challenge:`) when embedded WebViews call pinned APIs; and use native OS adapters (`cupertino_http`, `rustls-platform-verifier`, Ktor `Darwin`) for cross-platform stacks (`MOB-03`, `MOB-13`):
   ```xml
   <key>NSAppTransportSecurity</key>
@@ -110,6 +110,16 @@
 | **M8: Security Misconfiguration** | `MASVS-PLATFORM-1`, `MASVS-PLATFORM-3` (`MASWE-0031`, `MASWE-0034`, `MASWE-0035`) | `CWE-16`, `CWE-749` | `MOB-05`, `MOB-15`, `MOB-16` |
 | **M9: Insecure Data Storage** | `MASVS-STORAGE-1`, `MASVS-STORAGE-2` (`MASWE-0001`, `MASWE-0006`) | `CWE-312`, `CWE-922` | `MOB-02`, `MOB-09`, `MOB-10`, `MOB-16` |
 | **M10: Insufficient Cryptography** | `MASVS-CRYPTO-1`, `MASVS-CRYPTO-2` (`MASWE-0007`–`0016`) | `CWE-327`, `CWE-330`, `CWE-338` | `MOB-02`, `MOB-08`, `MOB-13` |
+
+### OWASP MAS Testing Profiles Alignment
+
+| MAS Profile | Scope & Assurance Level | Required `sevia` Rules & Conditional Modules |
+| :--- | :--- | :--- |
+| **`MAS-L1`** | Standard baseline mobile apps | `MOB-01`–`MOB-07`, `MOB-10`, `MOB-12`, `MOB-16` |
+| **`MAS-L2`** | Defense-in-depth (banking, healthcare, enterprise) | All `MAS-L1` + `MOB-08`, `MOB-09`, `MOB-13`, `MOB-15` + `resources/domains/mobile-fintech-kyc.md` / `mobile-offline-enterprise.md` |
+| **`MAS-R`** | Resilience against tampering, hooking & RE | `MOB-11`, `MOB-14` (Apple App Attest monotonic `signCount`, MIE/EMTE `checked-allocations`, signed OTA) |
+| **`MAS-P`** | Privacy & data minimization (`MASVS-PRIVACY`) | `MOB-09`, `MOB-10`, `MOB-12` (`PrivacyInfo.xcprivacy`, ATT/IDFA gating, in-app deletion) |
+| **`MAS-EUDIW`** | High-assurance digital identity wallets | `MAS-L2` + `MAS-R` + `MAS-P` + Secure Enclave `.biometryCurrentSet` binding, `FileProtectionType.complete` crypto-shredding, and strict attestation |
 
 ## iOS Security Checklist
 
