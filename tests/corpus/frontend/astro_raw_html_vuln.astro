@@ -1,0 +1,4 @@
+---
+const rawBio = Astro.url.searchParams.get('bio') ?? '';
+---
+<section set:html={rawBio} />

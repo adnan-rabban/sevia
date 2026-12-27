@@ -1,5 +1,5 @@
 /**
- * audit-guard.cjs (sevia v2.1.2)
+ * audit-guard.cjs (sevia v2.2.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
@@ -90,7 +90,7 @@ const ENTRY_POINT_PATTERNS = [
   { type: 'nextjs_use_cache', regex: /['"]use cache['"]/ },
   {
     type: 'http_route_handler',
-    regex: /(?:\bexport\s+(?:(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE)\b|const\s+(?:GET|POST|PUT|PATCH|DELETE)\b\s*[:=])|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"]|\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\()/,
+    regex: /(?:\bexport\s+(?:(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE|load|loader|action)\b|const\s+(?:GET|POST|PUT|PATCH|DELETE|actions|load|loader|action)\b\s*[:=])|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:createServerFn|defineEventHandler|defineAction)\s*\(|\b(?:server|routeAction|routeLoader|globalAction)\$\s*\(|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"]|\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\()/,
   },
   {
     type: 'webhook_or_payment',
@@ -122,11 +122,11 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'injection_or_deserialization_sink',
-    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open|tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract|bincode::deserialize)\b|(?:^|[^.\w$])(?:child_process\.)?(?:exec|execFile|execFileSync|spawn|spawnSync)\s*\(|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}{\n]{0,256}\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
+    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open|tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract|bincode::deserialize)\b|(?:^|[^.\w$])(?:child_process\.)?(?:exec|execFile|execFileSync|spawn|spawnSync)\s*\(|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\b(?:[iI][nN][cC][lL][uU][dD][eE]|[rR][eE][qQ][uU][iI][rR][eE])(?:_[oO][nN][cC][eE])?(?:\s*\(\s*|\s+)\$|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}{\n]{0,256}\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\bset:html\s*=|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
   },
   {
     type: 'cors_or_proxy_config',
-    regex: /(?:\bcors\s*\(|\bCORSMiddleware\b|\ballow_credentials\b|\btrustProxies\s*\(|\bALLOWED_HOSTS\b|Access-Control-Allow-Origin)/,
+    regex: /(?:\bcors\s*\(|\bCORSMiddleware\b|\ballow_credentials\b|\btrustProxies\s*\(|\bALLOWED_HOSTS\b|\bRewriteValve\b|\bcheckOrigin\s*:\s*false\b|\btrustedOrigins\s*:\s*\[\s*['"]\*['"]\s*\]|\brouteRules\b|Access-Control-Allow-Origin)/,
   },
   {
     type: 'crypto_or_rng',
@@ -1765,13 +1765,43 @@ function detectStacks(files, fileCache, rootDir = '') {
           allDeps.react ||
           allDeps.vue ||
           allDeps.svelte ||
+          allDeps['@sveltejs/kit'] ||
           allDeps['@angular/core'] ||
           allDeps.astro ||
           allDeps['solid-js'] ||
+          allDeps['@solidjs/start'] ||
           allDeps.preact ||
-          allDeps.nuxt
+          allDeps.nuxt ||
+          allDeps['react-router'] ||
+          allDeps['@remix-run/react'] ||
+          allDeps['@tanstack/react-start'] ||
+          allDeps['@builder.io/qwik'] ||
+          allDeps['@qwik.dev/core']
         ) {
           stacks.add('frontend_web');
+        }
+        if (
+          allDeps.vite ||
+          allDeps.astro ||
+          allDeps.nuxt ||
+          allDeps.nitropack ||
+          allDeps.nitro ||
+          allDeps.h3 ||
+          allDeps['@sveltejs/kit'] ||
+          allDeps['react-router'] ||
+          allDeps['@remix-run/node'] ||
+          allDeps['@remix-run/react'] ||
+          allDeps['@remix-run/cloudflare'] ||
+          allDeps['@tanstack/react-start'] ||
+          allDeps['@tanstack/solid-start'] ||
+          allDeps['@tanstack/vue-start'] ||
+          allDeps['@tanstack/start'] ||
+          allDeps['@solidjs/start'] ||
+          allDeps.vinxi ||
+          allDeps['@builder.io/qwik-city'] ||
+          allDeps['@qwik.dev/router']
+        ) {
+          stacks.add('ssr_metaframework');
         }
         if (allDeps.stripe || allDeps['midtrans-client'] || allDeps['xendit-node']) stacks.add('payments');
       } catch {
@@ -1782,6 +1812,20 @@ function detectStacks(files, fileCache, rootDir = '') {
 
   if ([...baseNames].some((n) => n.startsWith('next.config.'))) {
     stacks.add('nextjs');
+  }
+  if ([...baseNames].some((n) => /^(?:vite|astro|nuxt|svelte|nitro|react-router|vinxi|qwik)\.config\./.test(n))) {
+    stacks.add('ssr_metaframework');
+  }
+  if (
+    files.some((f) => {
+      const ext = path.extname(f).toLowerCase();
+      if (ext !== '.astro') return false;
+      const base = path.basename(f);
+      const relPosix = rootDir ? toPosixPath(path.relative(rootDir, f)) : toPosixPath(f);
+      return !isTestOrFixturePath(relPosix, base);
+    })
+  ) {
+    stacks.add('ssr_metaframework');
   }
   if (
     files.some((f) => {
@@ -1849,6 +1893,7 @@ function isManifestOrInfra(base, posixRelPath) {
     (base.startsWith('requirements') && base.endsWith('.txt')) ||
     base.startsWith('build.gradle') ||
     base.startsWith('next.config.') ||
+    /^(?:vite|astro|nuxt|svelte|nitro|react-router)\.config\./.test(base) ||
     base.startsWith('Dockerfile') ||
     base.endsWith('.Dockerfile') ||
     base.startsWith('docker-compose') ||
@@ -1983,7 +2028,7 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
     if (!rec.includes(p)) rec.push(p);
   };
   const hasBackend = stacks.some((s) =>
-    ['node', 'nextjs', 'supabase', 'firebase', 'python', 'go', 'php', 'rust', 'java'].includes(s)
+    ['node', 'nextjs', 'ssr_metaframework', 'supabase', 'firebase', 'python', 'go', 'php', 'rust', 'java'].includes(s)
   );
   if (
     hasBackend ||
@@ -2032,6 +2077,9 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
   }
   if (stacks.some((s) => ['nextjs', 'supabase', 'firebase', 'payments'].includes(s))) {
     add('resources/stacks/baas-nextjs-payments.md');
+  }
+  if (stacks.includes('ssr_metaframework')) {
+    add('resources/stacks/ssr-metaframeworks.md');
   }
   if (stacks.includes('rust')) add('resources/stacks/rust.md');
   if (stacks.includes('java')) add('resources/stacks/java.md');
@@ -3984,7 +4032,22 @@ function runSelfTest() {
     );
     fs.writeFileSync(path.join(extCfgDir, 'scripts', 'seed-db.sh'), '#!/bin/sh\necho seed\n');
     fs.writeFileSync(path.join(extCfgDir, 'scripts', 'install.bash'), '#!/usr/bin/env bash\necho install\n');
+    fs.writeFileSync(
+      path.join(extCfgDir, 'src', 'loader.php'),
+      "<?php\nrequire_once 'vendor/autoload.php';\ninclude $page;\nINCLUDE $extra;\n"
+    );
+    fs.writeFileSync(
+      path.join(extCfgDir, 'src', 'TomcatCfg.java'),
+      'public class TomcatCfg { Object v = new RewriteValve(); }\n'
+    );
     const extCfgInv = buildInventory(extCfgDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      extCfgInv.entry_points.some((ep) => ep.file === 'src/loader.php' && ep.line === 3 && ep.categories.includes('injection_or_deserialization_sink')) &&
+        extCfgInv.entry_points.some((ep) => ep.file === 'src/loader.php' && ep.line === 4 && ep.categories.includes('injection_or_deserialization_sink')) &&
+        !extCfgInv.entry_points.some((ep) => ep.file === 'src/loader.php' && ep.line === 2) &&
+        extCfgInv.entry_points.some((ep) => ep.file === 'src/TomcatCfg.java' && ep.line === 1 && ep.categories.includes('cors_or_proxy_config')),
+      'surfaces case-insensitive PHP dynamic include $var (CWE-98) without static require_once noise and surfaces Tomcat RewriteValve'
+    );
     assert(
       extCfgInv.red_flags.filter((rf) => rf.file === 'src/app.mts' && rf.id === 'tls_reject_unauthorized_false').length === 7 &&
         extCfgInv.entry_points.some((ep) => ep.file === 'src/app.mts' && ep.line === 8 && ep.categories.includes('file_upload_or_ssrf')),
@@ -4014,6 +4077,79 @@ function runSelfTest() {
         extCfgInv.coverage.complete === false &&
         extCfgInv.coverage.unscanned_languages.some((l) => l.language === 'Shell' && l.extensions.includes('.sh') && l.extensions.includes('.bash')),
       'surfaces .bash installer scripts and reports unscanned .sh/.bash scripts in coverage.unscanned_languages with complete=false'
+    );
+
+    // SSR meta-framework detection, entry points (createServerFn/server$/defineEventHandler/defineAction/actions/load/loader/set:html), and CSRF/routeRules entry points
+    const ssrMetaDir = path.join(tmpCov, 'ssr-metaframeworks');
+    fs.mkdirSync(path.join(ssrMetaDir, 'src', 'routes'), { recursive: true });
+    fs.writeFileSync(
+      path.join(ssrMetaDir, 'package.json'),
+      JSON.stringify({
+        dependencies: {
+          '@tanstack/react-start': '^1.0.0',
+          '@builder.io/qwik-city': '^1.0.0',
+          h3: '^1.15.0',
+        },
+      }) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(ssrMetaDir, 'svelte.config.js'),
+      "export default { kit: { csrf: { checkOrigin: false, trustedOrigins: ['*'] } } };\n"
+    );
+    fs.writeFileSync(
+      path.join(ssrMetaDir, 'nuxt.config.ts'),
+      "export default defineNuxtConfig({ routeRules: { '/api/**': { proxy: 'https://internal.local/**' } } });\n"
+    );
+    fs.writeFileSync(
+      path.join(ssrMetaDir, 'astro.config.mjs'),
+      '// checkOrigin: false\nexport default { security: { checkOrigin: true } };\n'
+    );
+    fs.writeFileSync(
+      path.join(ssrMetaDir, 'src', 'routes', 'rpc.ts'),
+      [
+        'export const updateRole = createServerFn({ method: "POST" });',
+        'export const qwikMutate = server$(async () => {});',
+        'export const h3Api = defineEventHandler(async (event) => {});',
+        'export const astroAct = defineAction({ handler: async () => {} });',
+        'export const actions = { default: async () => {} };',
+        'export async function loader({ request }) { return {}; }',
+        'export async function load({ locals }) { return {}; }',
+        'const localOpts = { checkOrigin: false };',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(ssrMetaDir, 'src', 'routes', 'card.astro'),
+      '<article set:html={cmsHtml} />\n'
+    );
+    const ssrMetaInv = buildInventory(ssrMetaDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      ssrMetaInv.detected_stacks.includes('ssr_metaframework') &&
+        ssrMetaInv.detected_stacks.includes('frontend_web') &&
+        ssrMetaInv.recommended_resources.includes('resources/stacks/ssr-metaframeworks.md'),
+      'detects ssr_metaframework stack and recommends resources/stacks/ssr-metaframeworks.md'
+    );
+    assert(
+      [1, 2, 3, 4, 5, 6, 7].every((ln) =>
+        ssrMetaInv.entry_points.some(
+          (ep) => ep.file === 'src/routes/rpc.ts' && ep.line === ln && ep.categories.includes('http_route_handler')
+        )
+      ) &&
+        ssrMetaInv.entry_points.some(
+          (ep) => ep.file === 'src/routes/card.astro' && ep.line === 1 && ep.categories.includes('injection_or_deserialization_sink')
+        ),
+      'surfaces SSR meta-framework RPC/action/load/loader entry points and Astro set:html sink'
+    );
+    assert(
+      ssrMetaInv.entry_points.some(
+        (ep) => ep.file === 'svelte.config.js' && ep.line === 1 && ep.categories.includes('cors_or_proxy_config')
+      ) &&
+        ssrMetaInv.entry_points.some(
+          (ep) => ep.file === 'nuxt.config.ts' && ep.line === 1 && ep.categories.includes('cors_or_proxy_config')
+        ) &&
+        !ssrMetaInv.entry_points.some(
+          (ep) => ep.file === 'astro.config.mjs' && ep.categories.includes('cors_or_proxy_config')
+        ),
+      'surfaces checkOrigin: false, trustedOrigins wildcard, and Nitro routeRules as cors_or_proxy_config while ignoring commented astro.config.mjs'
     );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });

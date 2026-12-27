@@ -6,11 +6,11 @@
 
 ## Patterns
 
-### Type Juggling, `unserialize()` & `phar://` Deserialization (`SEC-01`, `SEC-04`, `SEC-07`, `SEC-09`)
+### Type Juggling, `unserialize()`, `phar://` & Dynamic File Inclusion (`CWE-98`) (`SEC-01`, `SEC-04`, `SEC-07`, `SEC-09`)
 
-- **Tell:** Comparing secrets, hashes, or roles with loose `==` / `!=`, calling `in_array($val, $allowed)` without strict `true`, deserializing untrusted input via `unserialize($payload)`, or passing user-controlled paths into filesystem calls (`file_exists`, `fopen`, `stat`, `getimagesize`) without rejecting stream wrappers.
-- **Why:** Loose comparisons allow `"0e..."` magic-hash and type-coercion auth bypasses (`SEC-07`), while `unserialize()` and `phar://` stream wrappers trigger POP gadget chains (`__destruct`, `__wakeup`) across Laravel/Symfony vendor classes for instant RCE (`SEC-01`, `SEC-04`).
-- **Fix:** Enable `declare(strict_types=1);`, use strict `===` and `in_array($val, $allowed, true)`, compare secrets/HMACs with `hash_equals()` (`SEC-07`), interchange untrusted data as JSON (`json_decode(..., true, 512, JSON_THROW_ON_ERROR)`) instead of `unserialize()`, and reject stream-wrapper prefixes (`phar://`, `php://`, `file://`, `data://`) on file paths (`SEC-01`, `SEC-04`, `SEC-09`).
+- **Tell:** Comparing secrets, hashes, or roles with loose `==` / `!=`, calling `in_array($val, $allowed)` without strict `true`, deserializing untrusted input via `unserialize($payload)`, passing user-controlled paths into `include`/`require`/`include_once`/`require_once` (**PHP File Inclusion / `CWE-98`**), or passing untrusted paths into filesystem calls (`file_exists`, `fopen`, `stat`, `getimagesize`) without rejecting stream wrappers.
+- **Why:** Loose comparisons allow `"0e..."` magic-hash and type-coercion auth bypasses (`SEC-07`); dynamic `include`/`require` (`CWE-98`, ranked in the 2026 CWE Top 25) yields instant Local/Remote File Inclusion RCE via traversal, log poisoning, or `php://filter`/`data://` wrappers; and `unserialize()` / `phar://` stream wrappers trigger POP gadget chains (`__destruct`, `__wakeup`) across Laravel/Symfony vendor classes for instant RCE (`SEC-01`, `SEC-04`, `SEC-09`).
+- **Fix:** Enable `declare(strict_types=1);`, use strict `===` and `in_array($val, $allowed, true)`, compare secrets/HMACs with `hash_equals()` (`SEC-07`), never pass user input into `include`/`require` (map logical module/view names through a static server allowlist array to fixed PHP file paths and enforce `allow_url_include=Off`), interchange untrusted data as JSON (`json_decode(..., true, 512, JSON_THROW_ON_ERROR)`) instead of `unserialize()`, and reject stream-wrapper prefixes (`phar://`, `php://`, `file://`, `data://`) on file paths (`SEC-01`, `SEC-04`, `SEC-09`).
 
 ### Laravel Mass Assignment, Eloquent `*Raw()`, Signed URLs & Blade `{!! !!}` (`SEC-01`, `SEC-03`, `SEC-04`, `SEC-12`, `WEB-01`)
 
@@ -72,7 +72,7 @@
 ### Twig SSTI, `|raw` Filter & Sandbox Breakouts (`SEC-01`, `SEC-12`, `WEB-01`)
 
 - **Tell:** Compiling untrusted strings as template sources (`$twig->createTemplate($userInput)`), printing untrusted variables with `{{ content|raw }}`, disabling `autoescape`, or running Twig sandboxes below `baselines.json`.
-- **Why:** Compiling user strings as templates yields immediate RCE (`SEC-01`), `|raw` bypasses autoescaping (`WEB-01`), and unpatched Twig permits sandbox escapes via `SourcePolicyInterface` (`CVE-2026-24425`), `use` tag PHP code injection (`CVE-2026-46633`), `__toString()` coercion (`CVE-2026-47732`), and `column` filter allowlist bypass (`CVE-2026-46635`) (`SEC-12`).
+- **Why:** Compiling user strings as templates yields immediate RCE (`SEC-01`), `|raw` bypasses autoescaping (`WEB-01`), and unpatched Twig permits sandbox escapes via interleaved async/fiber renders (`CVE-2026-156287` in AMPHP/Revolt/ReactPHP/Swoole where exiting a `sandbox` tag or sandboxed `include()` cleared sandbox state globally for concurrent renders), `SourcePolicyInterface` (`CVE-2026-24425`), `use` tag PHP code injection (`CVE-2026-46633`), `__toString()` coercion (`CVE-2026-47732`), and `column` filter allowlist bypass (`CVE-2026-46635`) (`SEC-12`).
 - **Fix:** Load templates exclusively from static files on disk with HTML autoescaping enabled, sanitize unavoidable HTML server-side before `|raw`, and keep `twig/twig` >= `baselines.json` (`SEC-01`, `SEC-12`, `WEB-01`).
 
 ### SSRF IP Pinning (cURL / Guzzle / Laravel `Http`) & Proxy Downgrade (`SEC-08`, `SEC-12`, `SEC-33`)

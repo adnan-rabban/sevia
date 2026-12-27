@@ -2,7 +2,7 @@
   "schema_version": 1,
   "corpus_name": "sevia-multi-stack-corpus-v1",
   "license": "MIT",
-  "provenance": "Balanced multi-stack evaluation corpus (48 vulnerable cases and 48 safe counterparts across 7 stacks: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS).",
+  "provenance": "Balanced multi-stack evaluation corpus (55 vulnerable cases and 55 safe counterparts across 7 stacks: Node, Python, Go, Rust, PHP, Java, and Frontend/BaaS/SSR).",
   "cases": [
     {
       "id": "node-tls-reject-false",
@@ -1109,6 +1109,48 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "path.basename() strips directory separators before path.join() and must produce 0 FP"
+    },
+    {
+      "id": "fe-ssr-create-server-fn-no-auth",
+      "stack": "frontend",
+      "file": "frontend/ssr_server_fn_vuln.ts",
+      "line": 2,
+      "rule": "SEC-03",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "http_route_handler",
+      "notes": "Public TanStack Start createServerFn() omits inside-handler session and tenant ownership checks"
+    },
+    {
+      "id": "fe-safe-ssr-create-server-fn",
+      "stack": "frontend",
+      "file": "frontend/ssr_server_fn_safe.ts",
+      "line": 2,
+      "rule": "SEC-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "TanStack Start createServerFn() enforces verified session and tenant scoping with 0 FP"
+    },
+    {
+      "id": "fe-ssr-astro-set-html-xss",
+      "stack": "frontend",
+      "file": "frontend/astro_raw_html_vuln.astro",
+      "line": 4,
+      "rule": "WEB-01",
+      "vulnerable": true,
+      "expected_tier": "entry_point_only",
+      "expected_entry_category": "injection_or_deserialization_sink",
+      "notes": "Astro set:html binds unsanitized query parameter directly into HTML"
+    },
+    {
+      "id": "fe-safe-ssr-astro-escaped",
+      "stack": "frontend",
+      "file": "frontend/astro_raw_html_safe.astro",
+      "line": 4,
+      "rule": "WEB-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Astro auto-escaped template interpolation produces 0 FP"
     }
   ]
 }

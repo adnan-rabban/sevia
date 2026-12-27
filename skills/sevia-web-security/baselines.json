@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-26",
+  "last_updated": "2026-12-27",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -33,29 +33,34 @@
         "librsvg": "2.63.2",
         "netlify_plugin_nextjs": "5.16.6",
         "supabase_realtime": "2.146.0",
-        "supabase_auth_gotrue": "2.185.0"
+        "supabase_auth_gotrue": "2.200.0"
       },
       "manual_review_metadata": {
         "librsvg": {
-          "last_reviewed": "2026-12-01",
-          "scope": "native SVG parser bundled via sharp prebuilds or OS packages"
+          "last_reviewed": "2026-12-27",
+          "scope": "native SVG parser bundled via sharp prebuilds or OS packages (2.63.2 remains patched 2.63.x floor for CVE-2026-96889 / RUSTSEC-2026-0305)"
         },
         "supabase_realtime": {
-          "last_reviewed": "2026-12-11",
+          "last_reviewed": "2026-12-27",
           "scope": "self-hosted (managed Supabase Cloud is patched by Supabase)"
         },
         "supabase_auth_gotrue": {
-          "last_reviewed": "2026-12-01",
-          "scope": "self-hosted with Apple or Azure OIDC provider enabled (managed Supabase Cloud is patched by Supabase)"
+          "last_reviewed": "2026-12-27",
+          "scope": "self-hosted GoTrue/Auth (managed Supabase Cloud is patched by Supabase; covers OAuth 2.1 access token validation GHSA-3vm6-7667-4q5h, partial-confirmation ATO GHSA-r7g6-jjgr-mh3q, and Apple/Azure OIDC CVE-2026-31813)"
         }
       },
       "lockfile_install": "npm ci --ignore-scripts",
       "audit_command": "npm audit --json",
       "advisories": [
         {
+          "as_of": "2026-12-21",
+          "component": "supabase_auth_gotrue",
+          "summary": "Self-hosted Supabase Auth (GoTrue) 2.200.0 fixes improper OAuth 2.1 access token validation (GHSA-3vm6-7667-4q5h) and account takeover in partially-confirmed accounts affecting <= 2.198.0 (GHSA-r7g6-jjgr-mh3q)."
+        },
+        {
           "as_of": "2026-12-15",
           "component": "next",
-          "summary": "Next.js 16.5.2 (Active LTS) & 15.5.31 (Maintenance LTS) fix platform credential disclosure via Server Action redirect chains in App Router (GHSA-4f2j-f7g9-g3gf), unsafe distDir overlapping served static roots exposing build artifacts and Server Action encryption keys (GHSA-rq6j-fh97-5944), cross-origin Link segment-cache prefetch XSS, and middleware/proxy duplicate-query bypass (GHSA-v3w4-h9c5-whmh); Vercel also formally announced Proxy/Middleware is not an authorization boundary (enforce auth in DAL/Server Actions/Route Handlers)."
+          "summary": "Next.js 16.5.2 (Active LTS) & 15.5.31 (Maintenance LTS) fix platform credential disclosure via Server Action redirect chains in App Router (GHSA-4f2j-f7g9-g3gf), unsafe distDir overlapping served static roots exposing build artifacts and Server Action encryption keys (GHSA-rq6j-fh97-5944), cross-origin Link segment-cache prefetch XSS (CVE-2026-154810), middleware/proxy duplicate-query bypass (GHSA-v3w4-h9c5-whmh), automatic HEAD streaming Route Handler DoS (CVE-2026-154801), and self-hosted Image Optimization DoS (CVE-2026-154799, CVE-2026-154800); Vercel also formally announced Proxy/Middleware is not an authorization boundary (enforce auth in DAL/Server Actions/Route Handlers)."
         },
         {
           "as_of": "2026-12-11",
@@ -108,7 +113,7 @@
       },
       "manual_review_metadata": {
         "cpython_runtimes": {
-          "last_reviewed": "2026-12-11",
+          "last_reviewed": "2026-12-27",
           "scope": "CPython 3.11-3.15 active/security branches (3.10 reached EOL Oct 2026)"
         }
       },
@@ -198,15 +203,15 @@
     "php": {
       "runtime_baselines": {
         "supported_min": "8.3",
-        "8_3_min": "8.3.37",
-        "8_4_min": "8.4.28",
-        "8_5_min": "8.5.13",
-        "8_6_min": "8.6.0"
+        "8_3_min": "8.3.38",
+        "8_4_min": "8.4.29",
+        "8_5_min": "8.5.14",
+        "8_6_min": "8.6.1"
       },
       "manual_review_metadata": {
         "php_runtimes": {
-          "last_reviewed": "2026-12-07",
-          "scope": "PHP 8.3-8.6 supported branches verified against php.net/releases (8.2 reaches EOL Dec 2026)"
+          "last_reviewed": "2026-12-27",
+          "scope": "PHP 8.3-8.6 supported branches verified against php.net/releases (Dec 17, 2026 security release; 8.2 reaches EOL Dec 31, 2026)"
         }
       },
       "packages": {
@@ -228,6 +233,16 @@
       "lockfile_install": "composer install --no-dev --no-interaction --prefer-dist",
       "audit_command": "composer audit --format=json",
       "advisories": [
+        {
+          "as_of": "2026-12-27",
+          "component": "php_runtimes",
+          "summary": "PHP 8.6.1, 8.5.14, 8.4.29, and 8.3.38 (Dec 17, 2026 security release) fix 15 interpreter vulnerabilities including 5 Critical flaws in mod_php redirects/aborts (CVE-2026-151113, CVE-2026-150630), OPcache JIT (CVE-2026-150691), and multibyte shell/mysqlnd escaping (CVE-2026-128988, CVE-2026-151070)."
+        },
+        {
+          "as_of": "2026-12-21",
+          "component": "twig",
+          "summary": "Twig 3.32.1 fixes interleaved sandbox bypass (CVE-2026-156287) where concurrent async/fiber renders sharing a Twig environment cleared sandbox state prematurely, plus CVE-2026-156285."
+        },
         {
           "as_of": "2026-12-17",
           "component": "symfony_and_guzzle",
@@ -261,8 +276,8 @@
       },
       "manual_review_metadata": {
         "rustc_toolchain": {
-          "last_reviewed": "2026-12-10",
-          "scope": "Rust editions, stable rustc & Cargo toolchain (latest stable 1.100.1; 1.100.0 adds Cargo min-publish-age cooldown; crates verified via crates.io OSV)"
+          "last_reviewed": "2026-12-27",
+          "scope": "Rust editions, stable rustc & Cargo toolchain (latest stable 1.101.0; 1.100.0 adds Cargo min-publish-age cooldown; crates verified via crates.io OSV)"
         }
       },
       "packages": {
@@ -328,13 +343,13 @@
     "java": {
       "runtime_baselines": {
         "supported_min_lts": "21",
-        "21_lts_min": "21.0.13",
-        "25_lts_min": "25.0.5"
+        "21_lts_min": "21.0.13.1",
+        "25_lts_min": "25.0.5.1"
       },
       "manual_review_metadata": {
         "openjdk_lts": {
-          "last_reviewed": "2026-12-07",
-          "scope": "OpenJDK/Temurin Java 21 LTS and 25 LTS CPU security releases (Maven packages verified via OSV)"
+          "last_reviewed": "2026-12-27",
+          "scope": "OpenJDK/Temurin Java 21 LTS (21.0.13.1) and 25 LTS (25.0.5.1) security releases verified via Adoptium API (covers Java4Shell CVE-2026-114938 and CA truststore update CVE-2026-91403; Maven packages verified via OSV)"
         }
       },
       "packages": {
@@ -353,6 +368,11 @@
       "audit_command": "dependency-check --scan . --format JSON",
       "advisories": [
         {
+          "as_of": "2026-12-27",
+          "component": "openjdk_lts",
+          "summary": "OpenJDK/Temurin 21.0.13.1 and 25.0.5.1 fix Java4Shell Base64 AVX-512 intrinsic heap overflow RCE (CVE-2026-114938; temporary mitigation -XX:-UseBASE64Intrinsics) and compromised intermediate CA truststore entries (CVE-2026-91403)."
+        },
+        {
           "as_of": "2026-12-26",
           "component": "spring_security",
           "summary": "Spring Security 7.0.9 addresses security advisories GHSA-jvvm-h938-83p5 and GHSA-vj7f-9q44-g5xv."
@@ -365,7 +385,7 @@
         {
           "as_of": "2026-11-30",
           "component": "tomcat_and_jackson",
-          "summary": "Apache Tomcat 11.0.x/10.1.x TLS & DoS security releases (CVE-2026-95517, CVE-2026-68525) and jackson-databind 2.x/3.x polymorphic validation bypass & DoS fixes (CVE-2026-110879, CVE-2026-54512)."
+          "summary": "Apache Tomcat 11.0.29/10.1.62 fix CRITICAL RewriteValve [F]/[G]/[R] Execution After Redirect authorization bypass (CVE-2026-118028, CVSS 9.1) alongside TLS & DoS releases (CVE-2026-95517, CVE-2026-68525); jackson-databind 2.x/3.x fix polymorphic validation bypass & DoS (CVE-2026-110879, CVE-2026-54512)."
         }
       ],
       "advisory_notes": [

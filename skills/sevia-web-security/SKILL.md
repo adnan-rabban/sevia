@@ -4,13 +4,13 @@ description: "Multi-language web and backend security filter and structured audi
 ---
 # sevia-web-security
 
-> Part of **sevia** (`v2.1.2`). Web & Backend Core (`SEC-01`–`SEC-34`) + Conditional Stack Pack (`SEC-35`–`SEC-37`) + Conditional Browser Web Pack (`WEB-01`–`WEB-07`, OWASP ASVS 5.0).
+> Part of **sevia** (`v2.2.0`). Web & Backend Core (`SEC-01`–`SEC-34`) + Conditional Stack Pack (`SEC-35`–`SEC-37`) + Conditional Browser Web Pack (`WEB-01`–`WEB-07`, OWASP ASVS 5.0).
 
 Preventive filter (`during`) and structured auditor (`after`) paired with `scripts/audit-guard.cjs` and `baselines.json`. Respond in the user's language, keeping rule IDs, status tokens (`EXPLOITABLE`, `UNVERIFIED`, `HARDENING`, `PASS`, `FAIL`), and code symbols in English. Prioritize live lockfile audits (`npm audit`, `pip-audit`, `govulncheck`, `composer audit`, `cargo audit`) over `baselines.json`; treat `baselines.json` strictly as a patched floor as of `last_updated` (never assume `>= baseline` is CVE-free, never flag unlisted newer majors, warn when stale per `freshness_policy`).
 
 ## Module Routing
 
-Inspect manifests/configs (`package.json`, `pyproject.toml`, `go.mod`, `composer.json`, `Cargo.toml`, `pom.xml`, `build.gradle*`, `Dockerfile*`, `.github/workflows/*.yml`, `next.config.*`, `supabase/`, `firebase.json`, `firestore.rules`) and load only matching modules:
+Inspect manifests/configs (`package.json`, `pyproject.toml`, `go.mod`, `composer.json`, `Cargo.toml`, `pom.xml`, `build.gradle*`, `Dockerfile*`, `.github/workflows/*.yml`, `next.config.*`, `vite.config.*`, `astro.config.*`, `nuxt.config.*`, `svelte.config.*`, `supabase/`, `firebase.json`, `firestore.rules`) and load only matching modules:
 
 | File / Module | Load When |
 | :--- | :--- |
@@ -20,11 +20,12 @@ Inspect manifests/configs (`package.json`, `pyproject.toml`, `go.mod`, `composer
 | `resources/01-identity-access-session.md` | Login, passwords, JWT (`kid`/`jku`), OAuth/OIDC (RFC 9700/Pre-ATO), Passkeys, SAML, BOLA/BFLA, multi-tenant pools, AEAD |
 | `resources/02-input-api-upload-ws.md` | SQL/NoSQL/OS/SSTI/Email CRLF, XXE/OOXML, SSRF/PDF-headless, GraphQL/gRPC/Search, uploads/CSV, WebSockets/SSE |
 | `resources/03-logic-concurrency-dos-infra.md` | H2 single-packet races, workflows, idempotency, workers, Web Cache Poisoning/WCD, proxy normalization, subdomain takeover, Docker/TLS |
-| `resources/04-ai-llm-mcp-agentic.md` | LLM wrappers, RAG/memory (`ASI06`), MCP OAuth 2.1/RFC 8707 & tool shadowing, code sandboxes (`ASI05`), Denial-of-Wallet, AI slop |
+| `resources/04-ai-llm-mcp-agentic.md` | LLM wrappers, RAG/memory (`ASI06`), MCP OAuth 2.1/RFC 8707 & tool shadowing, agentic skills (`AST01`–`AST10`), sandboxes (`ASI05`), Denial-of-Wallet, AI slop |
 | `resources/05-supply-chain-cve-tdd-owasp2025.md` | Lockfiles, dependency confusion, 3-Gate rollout, CI SHA/OIDC/cache poisoning, SLSA/SBOM, Security TDD, OWASP/ASVS, findings JSON schema |
 | `resources/06-frontend-client-web.md` | **ONLY** when browser UI (`frontend_web`: React, Vue, Svelte, Angular, Next.js UI, HTML/JS) is in scope (`WEB-01`–`WEB-07`) |
 | **Conditional Stack & Domain Packs** | *(Load **ONLY** when detected or in scope)* |
 | `resources/stacks/baas-nextjs-payments.md` | Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) |
+| `resources/stacks/ssr-metaframeworks.md` | Vite, Astro, Nuxt/Nitro/H3, SvelteKit, React Router (Remix), TanStack Start, SolidStart, or Qwik |
 | `resources/stacks/rust.md` | Rust (`Cargo.toml` / `.rs`: Axum, Actix-web, SQLx, Diesel, Reqwest) |
 | `resources/stacks/java.md` | Java (`pom.xml` / `build.gradle*` / `.java`: Spring Boot/Security, JPA/Hibernate, Jackson, Tomcat) |
 | `resources/stacks/python.md` | Python (`pyproject.toml` / `requirements*.txt` / `.py`: FastAPI, Starlette, Django, Flask, SQLAlchemy, `httpx`) |
@@ -91,7 +92,7 @@ Full remediation patterns live in `resources/01`–`resources/05`.
 - **SEC-31 (Container, Network & TLS):** Run containers non-root with `cap_drop: [ALL]`, bind internal Docker ports to `127.0.0.1`, enforce `TLSv1.3` on mTLS servers, and rotate exposed TLS keys/sessions post-patch.
 - **SEC-32 (CI/CD & 3-Gate Rollout):** Install from lockfiles with lifecycle scripts disabled where supported, pin GitHub Actions to 40-char SHAs, avoid untrusted checkout on `pull_request_target`, and verify Delivery, Activation, and Compatibility gates.
 - **SEC-33 (Explicit Timeouts):** Set connect/read timeouts on outbound HTTP, DB, and LLM/MCP calls.
-- **SEC-34 (Fail-Closed Defaults):** Auth, RLS/DAL, rate-limit, and signature checks must deny access on exceptions, nulls, or timeouts.
+- **SEC-34 (Fail-Closed Defaults & Exceptional Conditions):** Auth, RLS/DAL, rate-limit, and signature checks must deny access and roll back partial transactions on exceptions, nulls, or timeouts (`A10:2025`).
 
 ### Conditional Stack Pack (`SEC-35` to `SEC-37`, Next.js / Supabase / Firebase ONLY)
 
