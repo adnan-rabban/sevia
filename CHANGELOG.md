@@ -2,6 +2,17 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.1.2] - 2026-12-27
+
+### Fixed
+- **Clean `--update`, `--uninstall`, and `v1.x` legacy migration from prior releases without `--force` (`cli/release-hashes.json`, `cli/integrity.mjs`, `cli/index.mjs`, `cli/doctor.mjs`):**
+  - Shipped compact canonical SHA-256 directory tree digests (`cli/release-hashes.json`, ~5.3 KB, LF-normalized, excluding root `.sevia.json`) for every published `sevia` release (`v1.0.0` through `v2.1.1`), accompanied by a dev-only verifier/generator (`scripts/update-release-hashes.mjs`, excluded from the npm tarball).
+  - Upgraded `verifyInstalledSkillIntegrity()` and added `verifyLegacySkillIntegrity()` to recognize unmodified installations of published prior releases as `verified_previous_release` (matching official release hashes rather than trusting self-recorded `.sevia.json` hashes, keeping forged-marker and local-edit protections intact). Unmodified `v1.x`, `v2.0.x`, `v2.1.0`, and `v2.1.1` installations now upgrade, migrate/remove legacy `v1.x` folders, and uninstall cleanly via `npx sevia@latest --update` / `--uninstall` without requiring `--force`.
+  - Changed `--update`, `--uninstall`, and legacy migration to exit with non-zero status (`1`) whenever any requested skill is skipped due to integrity checks (preventing silent `0` exits in scripts and CI), and clarified skip messages with modified/missing/unexpected filenames plus an explicit warning that `--force` overwrites or deletes local edits.
+  - Updated `npx sevia --doctor` to distinguish unmodified verified older releases (`verified older release(s)`) from tampered or spoofed `version_mismatch` directories, recommending `--update` without `--force` for clean upgrades.
+  - Updated `README.md` to reflect automatic migration of unmodified `v1.x` folders and confirm that `--yes` / `-y` applies to every non-interactive `--force --custom-dir` operation.
+  - *Upgrade note for `2.1.1` CLI users:* Upgrading with `npx sevia@latest --update --skill all --target <target>` (`v2.1.2+`) works cleanly without `--force` on unmodified prior installs; if invoking the older `sevia@2.1.1` binary directly, `--update --force` was required.
+
 ## [2.1.1] - 2026-12-26
 
 ### Security
