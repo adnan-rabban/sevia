@@ -23,11 +23,17 @@ const SKILL_NAME_BY_PLATFORM = {
   data: "sevia-data-security",
 };
 
-const HARDENING_DETECTOR_IDS = new Set(["rust_rustls_deprecated_ring"]);
+const HARDENING_DETECTOR_IDS = new Set([
+  "rust_rustls_deprecated_ring",
+  "rust_ffi_rustls_ring",
+  "rust_desktop_rustls_ring",
+]);
 const MEDIUM_PRECISION_DETECTOR_IDS = new Set([
   "iframe_sandbox_scripts_same_origin",
   "gha_pull_request_target",
   "rust_rustls_deprecated_ring",
+  "rust_ffi_rustls_ring",
+  "rust_desktop_rustls_ring",
   "k8s_latest_image_tag",
 ]);
 

@@ -68,6 +68,12 @@ function buildRegexProbes() {
     { name: "orm_engine_unclosed", text: "create_engine(" + "a".repeat(3850) + "x" },
     { name: "orm_log_arr_unclosed", text: "log: [" + "'query', ".repeat(400) + "x" },
     { name: "nested_parens", text: "f(" + "(".repeat(1800) + "x" + ")".repeat(1800) + ")" },
+    { name: "ollama_origins_comma_space_storm", text: 'OLLAMA_ORIGINS = "' + ",   ".repeat(900) + 'x"' },
+    { name: "ollama_host_url_storm", text: 'OLLAMA_HOST = "http://' + "0.".repeat(1800) + 'example.com"' },
+    { name: "qt_webengine_env_storm", text: 'qputenv("QTWEBENGINE_DISABLE_SANDBOX", ' + "QByteArray(".repeat(300) + '"0"' + ")".repeat(300) + ")" },
+    { name: "android_nsc_attr_storm", text: "<certificateTransparency " + 'a="b" '.repeat(550) + 'enabled="true" />' },
+    { name: "redis_tls_repl_storm", text: "tls-replication " + " ".repeat(3800) + "yes" },
+    { name: "kafka_listeners_storm", text: '- "KAFKA_CFG_LISTENERS=' + "SASL_SSL://broker:9093,".repeat(160) + 'x"' },
   ];
 }
 
@@ -168,6 +174,13 @@ function writeAdversarialWorkspace(tmpDir) {
     Array(120).fill("override fun onReceivedSslError(v: WebView?, h: SslErrorHandler?, e: SslError?) { " + "{ } ".repeat(800) + "}").join("\n") + "\n",
     "utf8"
   );
+  fs.writeFileSync(
+    path.join(mobDir, "network_security_config.xml"),
+    "<network-security-config>\n  <debug-overrides>\n" +
+      Array(150).fill('    <!-- padding --><domain includeSubdomains="true">example.com</domain>').join("\n") +
+      '\n    <trust-anchors><certificates src="user" /></trust-anchors>\n  </debug-overrides>\n</network-security-config>\n',
+    "utf8"
+  );
   dirs.mobile = mobDir;
 
   // 3. Desktop adversarial workspace
@@ -196,6 +209,16 @@ function writeAdversarialWorkspace(tmpDir) {
   fs.writeFileSync(
     path.join(dskDir, "Info.plist"),
     "<plist><dict>\n  <key>NSAllowsArbitraryLoads</key>\n  " + "<!--".repeat(25000) + "\n  <false/>\n</dict></plist>\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(dskDir, ".env"),
+    Array(60).fill('OLLAMA_ORIGINS="' + ",   ".repeat(800) + 'x"').join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(dskDir, "view.cc"),
+    Array(60).fill('qputenv("QTWEBENGINE_DISABLE_SANDBOX", ' + "QByteArray(".repeat(250) + '"0"' + ")".repeat(250) + ");").join("\n") + "\n",
     "utf8"
   );
   dirs.desktop = dskDir;
@@ -247,6 +270,13 @@ function writeAdversarialWorkspace(tmpDir) {
   fs.writeFileSync(
     path.join(datDir, "orm.ts"),
     Array(120).fill("const p = new PrismaClient({ log: [" + "'query', ".repeat(380) + "] });").join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(datDir, "docker-compose.yml"),
+    "services:\n  kafka:\n    environment:\n" +
+      Array(60).fill('      - "KAFKA_CFG_LISTENERS=' + "SASL_SSL://broker:9093,".repeat(140) + 'x"').join("\n") +
+      "\n",
     "utf8"
   );
   dirs.data = datDir;

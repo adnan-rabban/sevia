@@ -12,7 +12,82 @@ import {
   getSymbols,
 } from "./ui.mjs";
 import { collectDoctorInfo, formatDoctorLines } from "./doctor.mjs";
-import { DEFAULT_PKG_ROOT, verifyInstalledSkillIntegrity } from "./integrity.mjs";
+import { DEFAULT_PKG_ROOT, verifyInstalledSkillIntegrity, verifyLegacySkillIntegrity } from "./integrity.mjs";
+
+export function inspectTargetInstallPreview({
+  roots,
+  selectedSkills,
+  force = false,
+  pkgRoot = DEFAULT_PKG_ROOT,
+  pkgVersion = null,
+}) {
+  const existingVerified = new Set();
+  const existingProtected = new Set();
+  const existingLegacyVerified = new Set();
+  const existingLegacyProtected = new Set();
+  for (const root of roots) {
+    for (const sk of selectedSkills) {
+      const skillPath = path.join(root, sk);
+      if (fs.existsSync(skillPath)) {
+        const check = verifyInstalledSkillIntegrity(skillPath, sk, {
+          pkgRoot,
+          pkgVersion,
+        });
+        if (force || check.status === "verified" || check.status === "verified_previous_release") {
+          existingVerified.add(sk);
+        } else {
+          existingProtected.add(sk);
+        }
+      }
+      const legacy = LEGACY_NAME_FOR_SKILL[sk];
+      if (legacy) {
+        const legacyPath = path.join(root, legacy);
+        if (fs.existsSync(legacyPath)) {
+          const legacyCheck = verifyLegacySkillIntegrity(legacyPath, legacy, { pkgRoot });
+          if (legacyCheck.status === "verified_previous_release") {
+            existingLegacyVerified.add(`${legacy} -> ${sk}`);
+          } else if (isSeviaOwned(legacyPath)) {
+            if (force) existingLegacyVerified.add(`${legacy} -> ${sk}`);
+            else existingLegacyProtected.add(`${legacy} -> ${sk}`);
+          }
+        }
+      }
+    }
+  }
+  return {
+    existingVerified: [...existingVerified],
+    existingProtected: [...existingProtected],
+    existingLegacyVerified: [...existingLegacyVerified],
+    existingLegacyProtected: [...existingLegacyProtected],
+  };
+}
+
+export function formatTargetInstallWarnings(preview, { force = false } = {}) {
+  const warnings = [];
+  if (preview.existingVerified.length > 0) {
+    warnings.push(
+      `Existing install (${preview.existingVerified.join(", ")}) will be cleanly replaced.`
+    );
+  }
+  if (preview.existingProtected.length > 0) {
+    warnings.push(
+      `Modified/unverified folder (${preview.existingProtected.join(", ")}) will be skipped; pass --force to overwrite.`
+    );
+  }
+  if (preview.existingLegacyVerified.length > 0) {
+    warnings.push(
+      `Legacy folder (${preview.existingLegacyVerified.join(", ")}) will be removed during migration.`
+    );
+  }
+  if (preview.existingLegacyProtected.length > 0) {
+    warnings.push(
+      force
+        ? `Legacy folder (${preview.existingLegacyProtected.join(", ")}) will be removed during migration.`
+        : `Modified/unverified legacy folder (${preview.existingLegacyProtected.join(", ")}) will be left intact; pass --force to remove.`
+    );
+  }
+  return warnings;
+}
 
 function centerBlock(text, cols) {
   const pad = Math.max(0, Math.floor((cols - visualLength(text)) / 2));
@@ -152,33 +227,23 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         body.push({ text: "", active: false });
 
         const pickedOpt = targetOptions[state.targetCursor];
-        const existingVerified = new Set();
-        const existingProtected = new Set();
-        const existingLegacy = new Set();
+        const checkRoots = [];
         if (pickedOpt && pickedOpt.key !== "__custom__") {
           const checkKeys = pickedOpt.key === "all" ? Object.keys(TARGETS) : [pickedOpt.key];
           for (const tk of checkKeys) {
             if (!TARGETS[tk]) continue;
-            const root = state.isGlobal ? TARGETS[tk].globalDir() : path.join(dir, TARGETS[tk].rel);
-            for (const sk of state.selectedSkills) {
-              const skillPath = path.join(root, sk);
-              if (fs.existsSync(skillPath)) {
-                const check = verifyInstalledSkillIntegrity(skillPath, sk, {
-                  pkgRoot: DEFAULT_PKG_ROOT,
-                  pkgVersion: pkg?.version || null,
-                });
-                if (initialForce || check.status === "verified") existingVerified.add(sk);
-                else existingProtected.add(sk);
-              }
-              const legacy = LEGACY_NAME_FOR_SKILL[sk];
-              if (legacy && isSeviaOwned(path.join(root, legacy))) existingLegacy.add(`${legacy} -> ${sk}`);
-            }
+            checkRoots.push(state.isGlobal ? TARGETS[tk].globalDir() : path.join(dir, TARGETS[tk].rel));
           }
         }
-        const warnExtra =
-          (existingVerified.size > 0 ? 2 : 0) +
-          (existingProtected.size > 0 ? 2 : 0) +
-          (existingLegacy.size > 0 ? 2 : 0);
+        const preview = inspectTargetInstallPreview({
+          roots: checkRoots,
+          selectedSkills: state.selectedSkills,
+          force: initialForce,
+          pkgRoot: DEFAULT_PKG_ROOT,
+          pkgVersion: pkg?.version || null,
+        });
+        const previewWarnings = formatTargetInstallWarnings(preview, { force: initialForce });
+        const warnExtra = previewWarnings.length * 2;
         const maxVisible = Math.max(3, Math.min(targetOptions.length, rows - (isMinimal ? 11 : 18) - warnExtra));
         let start = Math.max(0, state.targetCursor - Math.floor(maxVisible / 2));
         if (start + maxVisible > targetOptions.length) {
@@ -202,28 +267,10 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         if (end < targetOptions.length) {
           body.push({ text: `  ${palette.dim(`↓ ${targetOptions.length - end} more`)}`, active: false });
         }
-        if (existingVerified.size > 0) {
+        for (const msg of previewWarnings) {
           body.push({ text: "", active: false });
           body.push({
-            text: `${sym.warn} ${palette.amber(`Existing install (${[...existingVerified].join(", ")}) will be cleanly replaced.`)}`,
-            active: false,
-          });
-        }
-        if (existingProtected.size > 0) {
-          body.push({ text: "", active: false });
-          body.push({
-            text: `${sym.warn} ${palette.amber(`Modified/unverified folder (${[...existingProtected].join(", ")}) will be skipped; pass --force to overwrite.`)}`,
-            active: false,
-          });
-        }
-        if (existingLegacy.size > 0) {
-          body.push({ text: "", active: false });
-          body.push({
-            text: `${sym.warn} ${palette.amber(
-              initialForce
-                ? `Legacy folder (${[...existingLegacy].join(", ")}) will be removed during migration.`
-                : `Legacy folder (${[...existingLegacy].join(", ")}) will be left intact; pass --force to remove.`
-            )}`,
+            text: `${sym.warn} ${palette.amber(msg)}`,
             active: false,
           });
         }

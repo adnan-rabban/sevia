@@ -125,7 +125,7 @@ const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|
 const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.json5?$/i;
 const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
 const CLOUD_K8S_CONTENT_RE =
-  /\bapiVersion\s*:[\s\S]{0,600}^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Ingress|HTTPRoute|Gateway|NetworkPolicy|ServiceAccount|Application|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
+  /\bapiVersion\s*:[\s\S]{0,600}^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|PolicyException|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
 const CFN_CONTENT_RE = /^\s*AWSTemplateFormatVersion\s*:/m;
 const GUARD_MAX_BUFFER = 16 * 1024 * 1024;
 const MAX_DETECT_FILE_BYTES = 2 * 1024 * 1024;
@@ -1225,14 +1225,24 @@ function detectTargetPlatforms(targetDir) {
             if (isCloudPkg) found.cloud = true;
             const isExplicitWeb = Boolean(
               deps.next ||
+                deps.vite ||
                 deps.express ||
                 deps.fastify ||
                 deps.hono ||
+                deps.h3 ||
+                deps.nitropack ||
                 deps.koa ||
                 deps["react-dom"] ||
                 (deps.react && !isRnOrExpo) ||
                 deps.vue ||
                 deps.svelte ||
+                deps["@sveltejs/kit"] ||
+                deps["react-router"] ||
+                deps["@tanstack/react-start"] ||
+                deps["@tanstack/solid-start"] ||
+                deps["@solidjs/start"] ||
+                deps["@builder.io/qwik-city"] ||
+                deps["@qwik.dev/router"] ||
                 deps.astro ||
                 deps["@angular/core"] ||
                 deps["solid-js"] ||

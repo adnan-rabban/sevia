@@ -246,6 +246,7 @@ def check_resources_and_baselines() -> None:
         "05-supply-chain-cve-tdd-owasp2025.md",
         "06-frontend-client-web.md",
         "stacks/baas-nextjs-payments.md",
+        "stacks/ssr-metaframeworks.md",
         "stacks/rust.md",
         "stacks/java.md",
         "stacks/python.md",
@@ -446,11 +447,22 @@ def check_no_hardcoded_versions() -> None:
             elif isinstance(obj, list):
                 for item in obj:
                     walk(item)
-            elif isinstance(obj, str) and re.fullmatch(r"\d+\.\d+\.\d+", obj):
+            elif isinstance(obj, str) and re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", obj):
                 found.add(obj)
 
         walk(ecosystems_obj)
         return found
+
+    pkg_version = ""
+    try:
+        pkg_version = str(json.loads(read_text("package.json") or "{}").get("version") or "").strip()
+    except json.JSONDecodeError:
+        pkg_version = ""
+    sevia_banner_re = (
+        re.compile(rf"(?:Part of \*\*sevia\*\* \(`v{re.escape(pkg_version)}`\)|\(sevia v{re.escape(pkg_version)}\))")
+        if pkg_version
+        else None
+    )
 
     all_skill_names = (
         "sevia-web-security",
@@ -476,6 +488,8 @@ def check_no_hardcoded_versions() -> None:
         for path in targets:
             with open(path, "r", encoding="utf-8") as f:
                 text = f.read()
+            if sevia_banner_re is not None:
+                text = sevia_banner_re.sub("", text)
             rel = os.path.relpath(path, ROOT).replace("\\", "/")
             for v in sorted(versions):
                 if re.search(rf"(?<!\d){re.escape(v)}(?!\d)", text):
@@ -632,12 +646,12 @@ def check_standards_coverage() -> None:
     txt05 = read_text(res05)
     if txt05:
         cwe_top25 = [
-            79, 89, 352, 862, 787, 22, 416, 125, 78, 94, 120, 434, 476,
-            121, 502, 122, 863, 20, 284, 200, 306, 918, 77, 639, 770,
+            79, 78, 89, 306, 284, 94, 22, 502, 416, 862, 20, 787, 918,
+            287, 434, 122, 288, 269, 121, 125, 200, 863, 693, 77, 98,
         ]
         missing_cwe = [f"CWE-{cid}" for cid in cwe_top25 if not re.search(rf"\bCWE-{cid}\b", txt05)]
         if missing_cwe:
-            err(f"{res05}: missing 2025 CWE Top 25 entries: {', '.join(missing_cwe)}")
+            err(f"{res05}: missing 2026 CWE Top 25 entries: {', '.join(missing_cwe)}")
 
         missing_api = [f"API{n}:2023" for n in range(1, 11) if not re.search(rf"\bAPI{n}:2023\b", txt05)]
         if missing_api:
@@ -661,13 +675,27 @@ def check_standards_coverage() -> None:
             "`L3`",
             "EXPOSURE",
             "PRIVILEGE",
+            "AST01",
+            "AST10",
+            "A10:2025",
+            "EPSS",
         ]
         missing_markers = [m for m in required_markers if m not in txt05]
         if missing_markers:
             err(f"{res05}: missing required standards markers: {', '.join(missing_markers)}")
 
     surface_checks = {
-        "skills/sevia-web-security/resources/01-identity-access-session.md": ["KMS", "key_id", "AAD", "V11", "DMARC", "NFKC"],
+        "skills/sevia-web-security/resources/01-identity-access-session.md": [
+            "KMS",
+            "key_id",
+            "AAD",
+            "V11",
+            "DMARC",
+            "NFKC",
+            "CVE-2026-134322",
+            "GHSA-r7g6-jjgr-mh3q",
+            "GHSA-3vm6-7667-4q5h",
+        ],
         "skills/sevia-web-security/resources/02-input-api-upload-ws.md": [
             "API9:2023",
             "API10:2023",
@@ -677,20 +705,66 @@ def check_standards_coverage() -> None:
             "CVE-2025-64459",
             "GraphQL Federation",
             "CVE-2026-140250",
+            "Successful Errors",
+            "CVE-2026-140009",
+            "CVE-2026-40175",
+            "CVE-2026-101900",
         ],
         "skills/sevia-web-security/resources/03-logic-concurrency-dos-infra.md": [
             "CWE-117",
+            "CWE-636",
+            "A10:2025",
+            "CVE-2026-154801",
+            "GHSA-mw99-gmf7-9h45",
             "V16",
             "BullMQ",
             "accept_content",
             "DLQ",
         ],
-        "skills/sevia-web-security/resources/04-ai-llm-mcp-agentic.md": ["SP 800-218A", "CVE-2026-115563"],
+        "skills/sevia-web-security/resources/04-ai-llm-mcp-agentic.md": [
+            "SP 800-218A",
+            "CVE-2026-115563",
+            "AST01",
+            "AST04",
+            "AST05",
+            "AST08",
+            "AST09",
+            "AST10",
+            "Insecure Metadata",
+            "MEMORY.md",
+        ],
         "skills/sevia-web-security/resources/06-frontend-client-web.md": ["6.4.3", "11.6.1", "SAQ A", "CVE-2026-144292"],
         "skills/sevia-web-security/resources/stacks/baas-nextjs-payments.md": [
             "GHSA-4f2j-f7g9-g3gf",
             "GHSA-rq6j-fh97-5944",
             "GHSA-v3w4-h9c5-whmh",
+            "CVE-2026-154801",
+            "GHSA-3vm6-7667-4q5h",
+            "GHSA-r7g6-jjgr-mh3q",
+        ],
+        "skills/sevia-web-security/resources/stacks/ssr-metaframeworks.md": [
+            "createServerFn",
+            "server$",
+            "defineEventHandler",
+            "defineAction",
+            "checkOrigin",
+            "set:html",
+            "createCookieSessionStorage",
+            "event.fetch",
+            "server.cors",
+            "CVE-2026-27971",
+            "CVE-2026-102989",
+            "CVE-2026-104846",
+            "CVE-2026-33131",
+            "CVE-2026-44373",
+            "CVE-2026-140097",
+            "CVE-2026-71319",
+            "CVE-2026-71320",
+            "CVE-2026-59731",
+            "CVE-2026-71316",
+            "CVE-2026-128118",
+            "CVE-2026-112946",
+            "CVE-2026-139996",
         ],
         "skills/sevia-web-security/resources/stacks/php.md": [
             "CVE-2026-151726",
@@ -698,6 +772,13 @@ def check_standards_coverage() -> None:
             "CVE-2026-149628",
             "CVE-2026-149632",
             "PKSA-m2sm-vwsc-j9wy",
+            "CWE-98",
+            "CVE-2026-156287",
+        ],
+        "skills/sevia-web-security/resources/stacks/java.md": [
+            "CVE-2026-118028",
+            "CWE-698",
+            "RewriteValve",
         ],
         "skills/sevia-web-security/resources/stacks/python.md": [
             "CVE-2026-132092",
@@ -735,6 +816,10 @@ def check_standards_coverage() -> None:
             "ACTION_NDEF_DISCOVERED",
             "LE Secure Connections",
             "LiteRT",
+            "SMS Retriever",
+            "READ_SMS",
+            "3 hours",
+            "Encrypted Client Hello",
         ],
         "skills/sevia-mobile-security/resources/02-ios-platform.md": [
             "UNNotificationServiceExtension",
@@ -796,16 +881,31 @@ def check_standards_coverage() -> None:
         ],
         "skills/sevia-desktop-security/resources/stacks/wails-go.md": [
             "CVE-2026-136628",
+            "GHSA-vfcr-9mmf-hc6m",
             "CVE-2026-34157",
             "GHSA-c8qg-xhgr-798r",
             "os.OpenRoot",
             "BrowserOpenURL",
+        ],
+        "skills/sevia-desktop-security/resources/01-windows-platform.md": [
+            "CVE-2025-50173",
+            "SecureRepairAllowlist",
+            "App Control for Business",
         ],
         "skills/sevia-desktop-security/resources/domains/local-ai-mcp.md": [
             ".mcp.json",
             "OLLAMA_HOST",
             "OLLAMA_ORIGINS",
             "ASI01",
+            "ASI06",
+            "AST01",
+            "AST04",
+            "AST05",
+            "AST08",
+            "AST09",
+            "AST10",
+            "MEMORY.md",
+            "SOUL.md",
             "~/.ssh",
         ],
     }
@@ -852,27 +952,43 @@ def check_mobile_standards_coverage() -> None:
             "AdvancedProtectionManager",
             "System.load()",
             "Certificate Transparency",
+            "Encrypted Client Hello",
+            "static final",
             "AuthTabIntent",
             "dynamic_app_link_components",
             "CVE-2026-38093",
             "CredentialManager",
             "appAccessRiskVerdict",
             "Device Recall",
+            "MAS-L1",
+            "MAS-L2",
+            "MAS-R",
+            "MAS-P",
+            "MAS-EUDIW",
         ],
         "skills/sevia-mobile-security/resources/02-ios-platform.md": [
             "checked-allocations",
             "CryptoKit",
             "XWingMLKEM768X25519",
+            "CVE-2026-114015",
             "IntentAuthenticationPolicy",
             "requiresLocalDeviceAuthentication",
             "ASAuthorizationPlatformPublicKeyCredentialProvider",
             "webcredentials:",
+            "MAS-L1",
+            "MAS-L2",
+            "MAS-R",
+            "MAS-P",
+            "MAS-EUDIW",
         ],
         "skills/sevia-mobile-security/resources/stacks/react-native-expo.md": [
             "CVE-2025-11953",
             "CVE-2025-55182",
             "CVE-2026-130629",
+            "CVE-2026-130590",
             "CVE-2026-138378",
+            "GHSA-4wq4-2ppv-q3hg",
+            "trustedOrigins",
             "new URL(",
         ],
         "skills/sevia-mobile-security/resources/stacks/flutter.md": [
@@ -967,8 +1083,11 @@ def check_desktop_standards_coverage() -> None:
             "NSLocalNetworkUsageDescription",
             "NSAllowsArbitraryLoads",
             "CVE-2025-10015",
+            "CVE-2025-43288",
+            "CVE-2026-114015",
             "GHSA-rw5q-p75w-q253",
             "GHSA-gcjm-h3jh-p2vc",
+            "GHSA-gp69-q8j4-86h7",
             "CVE-2026-137938",
             "CVE-2026-137939",
             "org.nspasteboard.ConcealedType",
@@ -982,6 +1101,9 @@ def check_desktop_standards_coverage() -> None:
         "skills/sevia-desktop-security/resources/03-linux-platform.md": [
             "org.freedesktop.portal.Secret",
             "CVE-2026-34078",
+            "CVE-2026-40354",
+            "CVE-2026-55888",
+            "CVE-2026-55889",
             "CVE-2026-90616",
             "CVE-2026-97023",
             "CVE-2026-97024",
@@ -1048,6 +1170,18 @@ def check_desktop_standards_coverage() -> None:
             "QWebChannel",
             "jpackage",
         ],
+        "skills/sevia-desktop-security/resources/domains/local-ai-mcp.md": [
+            "AST01",
+            "AST02",
+            "AST03",
+            "AST05",
+            "AST06",
+            "AST07",
+            "AST10",
+            "ASI06",
+            "MEMORY.md",
+            "OLLAMA_ORIGINS",
+        ],
     }
     for rel, markers in desktop_surface_checks.items():
         txt = read_text(rel)
@@ -1091,6 +1225,7 @@ def check_cloud_standards_coverage() -> None:
             "repository_owner_id",
             "sts:ExternalId",
             "External Secrets Operator",
+            "CVE-2026-26287",
             "CMEK",
         ],
         "skills/sevia-cloud-security/resources/02-network-storage-ingress.md": [
@@ -1109,8 +1244,11 @@ def check_cloud_standards_coverage() -> None:
             "NetworkPolicy",
             "CVE-2025-1974",
             "CVE-2026-24512",
+            "CVE-2026-114640",
             "CVE-2026-151720",
+            "CVE-2026-156993",
             "GHSA-7jrj-346p-74mh",
+            "GHSA-fcfr-fr8g-qjqv",
             "Gateway API",
             "Cosign",
             "CVE-2026-17106",
@@ -1124,6 +1262,7 @@ def check_cloud_standards_coverage() -> None:
             "CVE-2026-74797",
             "CVE-2026-87006",
             "GHSA-fcgm-g35j-h6rw",
+            "GHSA-3mc8-9hxh-qf8w",
             "bastion_host_key",
             "allowBlobPublicAccess",
         ],
@@ -1139,6 +1278,13 @@ def check_cloud_standards_coverage() -> None:
             "workflow_run",
             "CVE-2025-30066",
             "CVE-2025-54416",
+            "CVE-2026-42880",
+            "CVE-2026-159571",
+            "GHSA-fjhc-m6c2-3224",
+            "CVE-2026-159580",
+            "GHSA-hr74-g9pw-j38m",
+            "CVE-2026-159575",
+            "GHSA-mwcp-qpcg-fr7c",
             "DOCKER_TLS_CERTDIR",
             "AppProject",
             "clusterResourceWhitelist",
@@ -1182,7 +1328,14 @@ def check_data_standards_coverage() -> None:
             "CVE-2026-6472",
             "CVE-2026-14680",
             "CVE-2026-101770",
+            "CVE-2026-114952",
             "CVE-2026-151070",
+            "CVE-2026-139877",
+            "GHSA-3f6p-5ww8-9rcr",
+            "CVE-2026-160039",
+            "CVE-2026-134803",
+            "CVE-2026-142224",
+            "CVE-2026-132658",
         ],
         "skills/sevia-data-security/resources/02-nosql-cache-vector-security.md": [
             "protected-mode",
@@ -1191,12 +1344,20 @@ def check_data_standards_coverage() -> None:
             "CVE-2026-125944",
             "CVE-2026-63639",
             "CVE-2026-56684",
+            "CVE-2026-130822",
+            "CVE-2026-21863",
+            "CVE-2026-158720",
             "CVE-2026-82067",
+            "CVE-2026-118383",
             "CVE-2026-120825",
             "CVE-2026-114653",
             "CVE-2026-120805",
             "CVE-2026-126837",
+            "CVE-2026-126835",
+            "CVE-2026-96747",
             "CVE-2026-119179",
+            "CVE-2026-56144",
+            "CVE-2026-119150",
             "javascriptEnabled",
             "xpack.security.enabled",
             "plugins.security.disabled",
@@ -1205,6 +1366,9 @@ def check_data_standards_coverage() -> None:
         "skills/sevia-data-security/resources/03-encryption-backups-audit.md": [
             "sslmode=verify-full",
             "VERIFY_IDENTITY",
+            "CVE-2026-160082",
+            "CVE-2026-134845",
+            "CVE-2026-110183",
             "aes-256-gcm",
             "KMS",
             "blind index",
@@ -1220,6 +1384,9 @@ def check_data_standards_coverage() -> None:
             "statement_timeout",
             "CONCURRENTLY",
             "CVE-2026-39356",
+            "CVE-2026-160082",
+            "CVE-2026-134845",
+            "CVE-2026-134803",
             "app_migrator",
             "app_runtime",
         ],
@@ -1432,7 +1599,7 @@ def main() -> int:
 
     print(
         "PASS: All 5 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16, cloud: CLD-01..16, data: DAT-01..16), 48 deep-dive resources, "
+        "desktop: DSK-01..16, cloud: CLD-01..16, data: DAT-01..16), 49 deep-dive resources, "
         "web/mobile/desktop/cloud/data standards (OWASP 2025/API/ASVS/MASVS/Desktop/K8s, "
         "25/25 CWE Top 25, CIS, NSA-CISA, SLSA v1.2/SBOM/VEX, NIST SSDF/Privacy, UU PDP/GDPR), "
         "5 platform baselines.json files, and 12 plugin manifests validated."

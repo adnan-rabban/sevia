@@ -307,7 +307,7 @@ const MOBILE_VULNERABLE_CORPUS = {
   "shared/src/commonMain/kotlin/Api.kt": "class SharedApi\n",
   "shared/src/iosMain/kotlin/DarwinApi.kt": "class DarwinApi\n",
   "android/app/src/main/res/xml/network_security_config.xml":
-    '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>\n',
+    '<network-security-config><base-config cleartextTrafficPermitted="true"><certificateTransparency enabled="false" /><trust-anchors><certificates src="user" /></trust-anchors></base-config></network-security-config>\n',
   "android/app/src/main/res/xml/file_paths.xml":
     '<paths><root-path name="root" path="." /><files-path name="all" path="." /></paths>\n',
   "ios/Runner/Info.plist": [
@@ -370,7 +370,7 @@ const MOBILE_HARDENED_CORPUS = {
   ].join("\n"),
   "capacitor.config.json": '{"server":{"androidScheme":"https","cleartext":false,"allowNavigation":["https://app.example.com"]},"android":{"allowMixedContent":false}}\n',
   "android/app/src/main/res/xml/network_security_config.xml":
-    '<network-security-config><base-config cleartextTrafficPermitted="false" /></network-security-config>\n',
+    '<!-- <certificateTransparency enabled="false" /> -->\n<network-security-config><base-config cleartextTrafficPermitted="false"><certificateTransparency enabled="true" /><other enabled="false" src="user" /><trust-anchors><certificates src="system" /></trust-anchors></base-config><debug-overrides><trust-anchors><certificates src="user" /></trust-anchors></debug-overrides></network-security-config>\n',
   "android/app/src/main/res/xml/file_paths.xml": '<paths><files-path name="exports" path="exports/" /></paths>\n',
   "ios/Runner/Info.plist": [
     "<dict>",
@@ -475,10 +475,10 @@ const DESKTOP_VULNERABLE_CORPUS = {
     "handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;",
     "var fmt = new BinaryFormatter();",
   ].join("\n"),
-  "qt/Main.qml": "import QtQuick\nWindow {}\n",
-  "python_app/app.py": "from PySide6.QtWidgets import QApplication\n",
+  "qt/Main.qml": "import QtQuick\nWebEngineView { settings.localContentCanAccessRemoteUrls: true }\n",
+  "python_app/app.py": "import os\nfrom PySide6.QtWidgets import QApplication\nos.environ['QTWEBENGINE_DISABLE_SANDBOX'] = '1'\n",
   "wails.json": '{"name":"bench-wails"}\n',
-  ".mcp.json": '{"mcpServers":{}}\n',
+  ".mcp.json": '{"mcpServers":{"ai":{"env":{"OLLAMA_HOST":"http://0.0.0.0:11434","OLLAMA_ORIGINS":"*"}}}}\n',
   "native/win/app.manifest": '<requestedExecutionLevel level="requireAdministrator" uiAccess="false" />\n',
   "macos/App.entitlements": [
     "<dict>",
@@ -596,6 +596,9 @@ const DESKTOP_HARDENED_CORPUS = {
     "let _ = unsafe { buf.get_unchecked(0) };",
     'let _ = std::net::TcpListener::bind("127.0.0.1:0");',
   ].join("\n"),
+  ".mcp.json": '{"mcpServers":{"ai":{"env":{"OLLAMA_HOST":"127.0.0.1:11434","OLLAMA_ORIGINS":"http://localhost:3000"}},"safe":{"env":{"OLLAMA_HOST":"0.0.0.0.example.com"}}}}\n',
+  "qt/webview.cpp": "// Never set QTWEBENGINE_DISABLE_SANDBOX=1\nsettings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);\n",
+  "qt/safe.py": "# Never set QTWEBENGINE_DISABLE_SANDBOX=1 or OLLAMA_HOST=0.0.0.0\nimport logging, os\nos.environ['QTWEBENGINE_DISABLE_SANDBOX'] = '0'\nos.environ['QTWEBENGINE_DISABLE_SANDBOX'] = '10'\nlogging.warning('Never set OLLAMA_HOST=0.0.0.0')\n",
   "tests/main.test.ts": "const bad = { nodeIntegration: true };\n",
   "src/parser_test.rs": "let _: Msg = bincode::deserialize(&buf)?;\n",
   "MyAppTests/VaultTests.cs": "ProtectedData.Protect(bytes, null, DataProtectionScope.LocalMachine);\n",
@@ -864,7 +867,8 @@ const DATA_VULNERABLE_CORPUS = {
     "EXEC sp_configure 'xp_cmdshell', 1;",
   ].join("\n"),
   "db/my.cnf": "[mysqld]\nlocal_infile = 1\nsecure_file_priv = \"\"\n",
-  "cache/redis.conf": "protected-mode no\nbind 0.0.0.0\nuser default on nopass ~* +@all\n",
+  "cache/redis.conf": "protected-mode no\nbind 0.0.0.0\nuser default on nopass ~* +@all\ntls-replication no\n",
+  "streaming/server.properties": "allow.everyone.if.no.acl.found=true\nlisteners=PLAINTEXT://0.0.0.0:9092\n",
   "nosql/mongod.conf": "net:\n  bindIp: 0.0.0.0\nsecurity:\n  authorization: disabled\n  javascriptEnabled: true\n",
   "search/elasticsearch.yml": "xpack.security.enabled: false\n",
   "src/db.ts": [
@@ -908,10 +912,22 @@ const DATA_HARDENED_CORPUS = {
   "db/my.cnf": "[mysqld]\n; local_infile = 1\nlocal_infile = OFF\nsecure_file_priv = /var/lib/mysql-files\n",
   "cache/redis.conf": [
     "# protected-mode no",
+    "# tls-replication no",
     "protected-mode yes",
     "bind 127.0.0.1 -::1",
+    "tls-replication yes",
+    "tls-cluster yes",
     "user default off",
     "user app_cache on #e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ~app:* +get +set -@dangerous",
+  ].join("\n"),
+  "streaming/server.properties": [
+    "# allow.everyone.if.no.acl.found=true",
+    "! allow.everyone.if.no.acl.found=true",
+    "allow.everyone.if.no.acl.found=false",
+    "listeners=SASL_SSL://10.20.1.10:9093",
+    "listeners=PLAINTEXT://127.0.0.1:9092",
+    "listeners=SASL_PLAINTEXT://0.0.0.0:9092",
+    "listeners=NON-PLAINTEXT://0.0.0.0:9092",
   ].join("\n"),
   "nosql/mongod.conf": "net:\n  bindIp: 127.0.0.1,::1\nsecurity:\n  authorization: enabled\n  javascriptEnabled: false\n",
   "search/opensearch.yml": "plugins.security.disabled: false\n",
@@ -925,7 +941,7 @@ const DATA_HARDENED_CORPUS = {
     'console.log("Invalid user.password");',
     "console.log({ hasPassword: Boolean(user.password), len: user.password?.length });",
   ].join("\n"),
-  ".env.example": "DATABASE_URL=postgresql://app@db.example:5432/app?sslmode=disable\n",
+  ".env.example": "DATABASE_URL=postgresql://app@db.example:5432/app?sslmode=disable\nKAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND=true\nKAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092\n",
   "workers/celery_app.py": "accept_content = ['json']\ntask_serializer = 'json'\n",
   "tests/bad_pg.sql": "ALTER TABLE app.invoices DISABLE ROW LEVEL SECURITY;\n",
   "migrations/001_test.sql": "COPY app.audit TO PROGRAM 'id';\n",

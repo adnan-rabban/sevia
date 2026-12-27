@@ -47,6 +47,7 @@ const ALL_STACKS_BY_SKILL = {
   "sevia-web-security": [
     "node",
     "nextjs",
+    "ssr_metaframework",
     "supabase",
     "firebase",
     "payments",
