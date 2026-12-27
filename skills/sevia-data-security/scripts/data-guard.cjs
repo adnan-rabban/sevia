@@ -1,5 +1,5 @@
 /**
- * data-guard.cjs (sevia v2.1.2)
+ * data-guard.cjs (sevia v2.2.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency database data-plane, migration/pool, and
  * Privacy-by-Code attack-surface inventory and evidence-based findings validator.
@@ -163,17 +163,17 @@ const ENTRY_POINT_PATTERNS = [
   {
     type: 'sql_schema_auth_rls',
     regex:
-      /\b(?:CREATE\s+POLICY|ROW\s+LEVEL\s+SECURITY|SECURITY\s+DEFINER|SECURITY\s+INVOKER|CREATE\s+ROLE|ALTER\s+ROLE|scram-sha-256|local[_-]infile|secure[_-]file[_-]priv|xp_cmdshell|COPY\b[^\n;]*\bPROGRAM)\b|^\s*(?:hostssl|hostnossl|host|local)\s+\S+\s+\S+/i,
+      /\b(?:CREATE\s+POLICY|ROW\s+LEVEL\s+SECURITY|SECURITY\s+DEFINER|SECURITY\s+INVOKER|security_invoker|CREATE\s+ROLE|ALTER\s+ROLE|RESET\s+ROLE|default_transaction_read_only|scram-sha-256|local[_-]infile|secure[_-]file[_-]priv|xp_cmdshell|COPY\b[^\n;]*\bPROGRAM)\b|^\s*(?:hostssl|hostnossl|host|local)\s+\S+\s+\S+/i,
   },
   {
     type: 'nosql_cache_search_config',
     regex:
-      /\b(?:protected-mode|requirepass|rename-command|javascriptEnabled|bindIp|bindIpAll|xpack\.security|plugins\.security|EVALSHA|QdrantClient|Pinecone|pgvector)\b|^\s*(?:user\s+default|authorization\s*:)|\$\b(?:where|function)\b/,
+      /\b(?:protected-mode|requirepass|rename-command|tls-replication|tls-cluster|javascriptEnabled|bindIp|bindIpAll|xpack\.security|plugins\.security|allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?ALLOW_EVERYONE_IF_NO_ACL_FOUND|KAFKA_(?:CFG_)?(?:ADVERTISED_)?LISTENERS|EVALSHA|QdrantClient|Pinecone|pgvector)\b|^\s*(?:user\s+default|authorization\s*:)|\$\b(?:where|function)\b/,
   },
   {
     type: 'db_tls_crypto_backup',
     regex:
-      /\b(?:sslmode|ssl-mode|server_tls_sslmode|tlsAllowInvalidCertificates|tlsInsecure|pgp_sym_(?:encrypt|decrypt)|autoEncryption|keyVaultNamespace|pgaudit|auditLog|pg_dump|mysqldump|archive_command)\b/i,
+      /\b(?:sslmode|ssl-mode|channel_binding|server_tls_sslmode|tlsAllowInvalidCertificates|tlsInsecure|pgp_sym_(?:encrypt|decrypt)|autoEncryption|keyVaultNamespace|pgaudit|auditLog|pg_dump|mysqldump|archive_command|pg_terminate_backend)\b/i,
   },
   {
     type: 'migration_orm_pool',
@@ -538,6 +538,24 @@ const RED_FLAG_RULES = [
     matchFile: (ext, base) => ext === '.acl' || REDIS_CONF_RE.test(base),
     regex: /^\s*user\s+default\s+on\b[^\n]*\bnopass\b[^\n]*\+@all\b/i,
     message: 'Redis/Valkey default ACL user is enabled with nopass and +@all (enables unauthenticated Lua EVAL/CONFIG RCE)',
+  },
+  {
+    id: 'redis_tls_replication_or_cluster_disabled',
+    rule: 'DAT-05',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base) => REDIS_CONF_RE.test(base),
+    regex: /^\s*tls-(?:replication|cluster)\s+no\b/i,
+    message: 'Redis/Valkey disables TLS on replication or cluster bus links (enforce tls-replication yes and tls-cluster yes)',
+  },
+  {
+    id: 'kafka_allow_everyone_no_acl_or_plaintext_all',
+    rule: 'DAT-02',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext, base) =>
+      !isEnvTemplate(base) && (ext === '.properties' || ext === '.conf' || YAML_EXTS.has(ext) || isEnvFile(base)),
+    regex:
+      /(?:^\s*(?:-\s*)?['"]?(?:allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?ALLOW_EVERYONE_IF_NO_ACL_FOUND)\s*[:=]\s*['"]?true['"]?\b|^\s*(?:-\s*)?['"]?(?:(?:advertised\.)?listeners|KAFKA_(?:CFG_)?(?:ADVERTISED_)?LISTENERS)\s*[:=][^\n#]{0,512}(?<=[:=\s,'"])PLAINTEXT:\/\/(?:(?:0\.0\.0\.0|\[::\]|::)(?::\d+)?|:\d+)(?=$|[\s,'";]))/i,
+    message: 'Kafka broker allows unauthenticated fallback ACLs or binds a PLAINTEXT listener on all interfaces (enforce SASL_SSL and allow.everyone.if.no.acl.found=false)',
   },
   {
     id: 'mongo_auth_disabled',
@@ -1270,7 +1288,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
     if (/\b(?:prisma|drizzle-orm|typeorm|sqlalchemy|alembic|flyway|liquibase|pool_mode\s*=)\b/i.test(raw)) {
       stacks.add('migrations_orm');
     }
-    if (/\b(?:snowflake|bigquery|databricks|unity_catalog|redshift|pyiceberg|iceberg|delta[_-]lake|delta-spark|kafkajs|confluent[_-]kafka|kafka-python|allow\.everyone\.if\.no\.acl\.found|schema[_-]registry|amqplib|rabbitmq|jetstream|clickhouse|dynamodb|LeadingKeys|MASKING\s+POLICY|ROW\s+ACCESS\s+POLICY|expire_snapshots|google-cloud-dlp|presidio)\b|amqps?:\/\//i.test(raw)) {
+    if (/\b(?:snowflake|bigquery|databricks|unity_catalog|redshift|pyiceberg|iceberg|delta[_-]lake|delta-spark|kafkajs|confluent[_-]kafka|kafka-python|allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?ALLOW_EVERYONE_IF_NO_ACL_FOUND|KAFKA_(?:CFG_)?(?:ADVERTISED_)?LISTENERS|schema[_-]registry|amqplib|rabbitmq|jetstream|clickhouse|dynamodb|LeadingKeys|MASKING\s+POLICY|ROW\s+ACCESS\s+POLICY|expire_snapshots|google-cloud-dlp|presidio)\b|amqps?:\/\//i.test(raw)) {
       stacks.add('warehouses_streaming');
     }
     if (/\b(?:consent_ledger|retention_expires_at|expireAfterSeconds|DataDeletionRequested|subject_encryption_keys|erasure_receipts|UU\s*PDP|GDPR|right_to_erasure|crypto[_-]shred)\b/i.test(raw)) {
@@ -1347,6 +1365,7 @@ const HIGH_PRIORITY_RED_FLAG_IDS = new Set([
   'celery_pickle_serializer',
   'mongo_auth_disabled',
   'elasticsearch_security_disabled',
+  'kafka_allow_everyone_no_acl_or_plaintext_all',
 ]);
 const LOW_PRIORITY_RED_FLAG_IDS = new Set(['orm_prod_query_logging', 'console_log_sensitive_field']);
 
@@ -2332,6 +2351,21 @@ function runSelfTest() {
         'protected-mode no',
         'bind 0.0.0.0',
         'user default on nopass ~* +@all',
+        'tls-cluster no',
+      ].join('\n'),
+      'streaming/server.properties': [
+        'allow.everyone.if.no.acl.found=true',
+        'listeners=PLAINTEXT://0.0.0.0:9092',
+        'advertised.listeners=PLAINTEXT://:9092',
+      ].join('\n'),
+      'streaming/docker-compose.yml': [
+        'services:',
+        '  kafka:',
+        '    environment:',
+        '      - KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND=true',
+        '      - KAFKA_LISTENERS=PLAINTEXT://[::]:9092',
+        '      - "KAFKA_CFG_ALLOW_EVERYONE_IF_NO_ACL_FOUND=true"',
+        '      - "KAFKA_CFG_LISTENERS=PLAINTEXT://0.0.0.0:9092"',
       ].join('\n'),
       'nosql/mongod.conf': [
         'net:',
@@ -2401,10 +2435,21 @@ function runSelfTest() {
       ].join('\n'),
       'cache/redis.conf': [
         '# protected-mode no',
+        '# tls-cluster no',
         'protected-mode yes',
         'bind 127.0.0.1 -::1',
+        'tls-replication yes',
+        'tls-cluster yes',
         'user default off',
         'user app_cache on #e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ~app:* +get +set -@dangerous',
+      ].join('\n'),
+      'streaming/server.properties': [
+        '# allow.everyone.if.no.acl.found=true',
+        'allow.everyone.if.no.acl.found=false',
+        'listeners=SASL_SSL://10.20.1.10:9093',
+        'listeners=PLAINTEXT://127.0.0.1:9092',
+        'listeners=SASL_PLAINTEXT://0.0.0.0:9092',
+        'listeners=NON-PLAINTEXT://0.0.0.0:9092',
       ].join('\n'),
       'nosql/mongod.conf': [
         '# authorization: disabled',
@@ -2460,8 +2505,28 @@ function runSelfTest() {
     assert(vulnInv.detected_stacks.includes('mongodb'), 'detected mongodb stack');
     assert(vulnInv.detected_stacks.includes('search_vector'), 'detected search_vector stack');
     assert(vulnInv.detected_stacks.includes('migrations_orm'), 'detected migrations_orm stack');
+    assert(vulnInv.detected_stacks.includes('warehouses_streaming'), 'detected warehouses_streaming stack');
     assert(vulnInv.detected_stacks.includes('privacy_pii'), 'detected privacy_pii stack');
-    assert(vulnInv.recommended_resources.length === 5, 'recommended_resources covers all 5 data resources');
+    assert(vulnInv.recommended_resources.length === 6, 'recommended_resources covers all 6 data resources');
+    assert(
+      vulnInv.red_flags.filter((rf) => rf.id === 'kafka_allow_everyone_no_acl_or_plaintext_all').length === 7,
+      'flags Kafka allow.everyone, PLAINTEXT://0.0.0.0, PLAINTEXT://:9092, YAML quoted/unquoted KAFKA_*/KAFKA_CFG_*/[::] listeners'
+    );
+    const kafkaOnlyDir = path.join(tmpDir, 'kafka-compose-only');
+    fs.mkdirSync(kafkaOnlyDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(kafkaOnlyDir, 'docker-compose.yml'),
+      'services:\n  kafka:\n    environment:\n      - "KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092"\n',
+      'utf8'
+    );
+    const kafkaOnlyInv = buildInventory(kafkaOnlyDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      kafkaOnlyInv.detected_stacks.includes('warehouses_streaming') &&
+        kafkaOnlyInv.recommended_resources.includes('resources/stacks/warehouses-streaming-dlp.md') &&
+        kafkaOnlyInv.entry_points.some((ep) => ep.categories.includes('nosql_cache_search_config')) &&
+        kafkaOnlyInv.red_flags.some((rf) => rf.id === 'kafka_allow_everyone_no_acl_or_plaintext_all'),
+      'standalone Kafka docker-compose detects warehouses_streaming stack, recommends resource, and surfaces entry point + red flag'
+    );
 
     assert(vulnInv.paths_are_untrusted_data === true, 'inventory marks paths_are_untrusted_data');
     assert(

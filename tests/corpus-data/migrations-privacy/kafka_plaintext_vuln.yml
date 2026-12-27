@@ -1,0 +1,4 @@
+services:
+  kafka:
+    environment:
+      - "KAFKA_CFG_LISTENERS=PLAINTEXT://0.0.0.0:9092"

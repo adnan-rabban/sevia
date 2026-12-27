@@ -16,8 +16,8 @@
 
 ### 3. Unverified Connection-String & Pooler TLS (`DAT-02`)
 - **Tell:** ORM `DATABASE_URL` or pooler config sets `sslmode=disable`, `sslmode=allow`, `sslmode=prefer`, `ssl-mode=DISABLED`, `tlsAllowInvalidCertificates=true`, `server_tls_sslmode = prefer`, or `ssl: { rejectUnauthorized: false }`.
-- **Why:** `prefer` and `require` (without CA + hostname verification) allow silent plaintext downgrade or active MITM certificate spoofing on shared VPCs, Kubernetes clusters, or cross-AZ hops (`CWE-319`).
-- **Fix:** Enforce `sslmode=verify-full` (`PGSSLMODE=verify-full`), PgBouncer `server_tls_sslmode = verify-full` + `client_tls_sslmode = require`, and MySQL `ssl-mode=VERIFY_IDENTITY` with a pinned managed-DB CA certificate bundle.
+- **Why:** `prefer` and `require` (without CA + hostname verification) allow silent plaintext downgrade or active MITM certificate spoofing on shared VPCs, Kubernetes clusters, or cross-AZ hops (`CWE-319`), and driver bugs can silently weaken partial TLS flags—such as `jackc/pgx` `sslmode=verify-ca` without a root CA (`CVE-2026-160082`) or `pgjdbc` treating `ssl=verify-full` without `sslmode` as `prefer` (`CVE-2026-134845`).
+- **Fix:** Enforce explicit `sslmode=verify-full` (`PGSSLMODE=verify-full`, never bare `ssl=verify-full` or unpinned `verify-ca`), PgBouncer `server_tls_sslmode = verify-full` + `client_tls_sslmode = require`, and MySQL `ssl-mode=VERIFY_IDENTITY` with a pinned managed-DB CA certificate bundle and patched drivers (`baselines.json`).
 
 ### 4. Blocking DDL Migrations & Missing Pool Timeouts (`DAT-12`)
 - **Tell:** Migrations execute `CREATE INDEX` (without `CONCURRENTLY`), table-rewriting `ALTER TABLE` statements, or ORM pools connect without `lock_timeout`, `statement_timeout`, and `idle_in_transaction_session_timeout`.
@@ -36,8 +36,8 @@
 
 ### 7. ORM Raw Escape Hatches & Unvalidated Dynamic Identifiers (`DAT-03`, `DAT-12`)
 - **Tell:** Code interpolates user input into `prisma.$queryRawUnsafe(...)`, Drizzle `sql.raw(...)`, TypeORM `manager.query(\`...\`)`, SQLAlchemy `text(f"...")`, or passes untrusted column/table names into dynamic query builders.
-- **Why:** Raw escape hatches disable ORM parameterization and enable SQL injection; even identifier-quoting APIs can misquote edge-case dynamic identifiers (as seen in Drizzle `CVE-2026-39356`).
-- **Fix:** Use exclusively bound parameterized APIs (`prisma.$queryRaw\`...\``, Drizzle bound `sql\`...\``, SQLAlchemy `text("... :param").bindparams(...)`) and map any user-selected sort column or table name through a strict static allowlist dictionary.
+- **Why:** Raw escape hatches disable ORM parameterization and enable SQL injection; even identifier-quoting APIs can misquote edge-case dynamic identifiers (as seen in Drizzle `CVE-2026-39356`), and client-side SQL read-only parsers in MCP/BI query tools are bypassed via `EXPLAIN ANALYZE` or dialect quirks (`CVE-2026-134803`, `CVE-2026-142224`).
+- **Fix:** Use exclusively bound parameterized APIs (`prisma.$queryRaw\`...\``, Drizzle bound `sql\`...\``, SQLAlchemy `text("... :param").bindparams(...)`), map any user-selected sort column or table name through a strict static allowlist dictionary, and enforce read-only AI/MCP/BI query access at the DB role level (`GRANT SELECT` + `default_transaction_read_only = on`).
 
 ## Hardened Reference Snippets
 

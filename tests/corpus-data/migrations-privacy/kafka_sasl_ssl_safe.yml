@@ -1,0 +1,5 @@
+services:
+  kafka:
+    environment:
+      - "KAFKA_CFG_LISTENERS=SASL_SSL://0.0.0.0:9093"
+      - "KAFKA_CFG_ALLOW_EVERYONE_IF_NO_ACL_FOUND=false"

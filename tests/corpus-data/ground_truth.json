@@ -495,6 +495,44 @@
       "rule": "DAT-10",
       "vulnerable": false,
       "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-RD-09",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/valkey_tls_repl_vuln.conf",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "redis_tls_replication_or_cluster_disabled"
+    },
+    {
+      "id": "DAT-RD-10",
+      "stack": "redis-valkey",
+      "file": "redis-valkey/valkey_tls_repl_safe.conf",
+      "line": 2,
+      "rule": "DAT-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-15",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/kafka_plaintext_vuln.yml",
+      "line": 4,
+      "rule": "DAT-02",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "kafka_allow_everyone_no_acl_or_plaintext_all"
+    },
+    {
+      "id": "DAT-MP-16",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/kafka_sasl_ssl_safe.yml",
+      "line": 4,
+      "rule": "DAT-02",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
     }
   ]
 }

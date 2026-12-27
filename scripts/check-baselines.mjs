@@ -736,6 +736,8 @@ const MULTI_PLATFORM_OSV_TRACKERS = {
     { section: "drivers_python_rust", key: "psycopg", eco: "PyPI", pkg: "psycopg", majorPin: 3, minorPin: null },
     { section: "drivers_python_rust", key: "pymongo", eco: "PyPI", pkg: "pymongo", majorPin: 4, minorPin: null },
     { section: "drivers_python_rust", key: "sqlx", eco: "crates.io", pkg: "sqlx", majorPin: 0, minorPin: null },
+    { section: "drivers_go_jvm", key: "pgx_v5", eco: "Go", pkg: "github.com/jackc/pgx/v5", majorPin: 5, minorPin: null },
+    { section: "drivers_go_jvm", key: "pgjdbc", eco: "Maven", pkg: "org.postgresql:postgresql", majorPin: 42, minorPin: null },
   ],
 };
 

@@ -9,10 +9,10 @@
 | Surface | CIS / CWE Anchor | Key Failure Modes & 2026 Advisories | `DAT-*` |
 | :--- | :--- | :--- | :--- |
 | **Auth & Roles** | CIS PG 3 / MySQL 7 / `CWE-287` | `pg_hba.conf` `trust`/`md5`, `hostnossl`, `'user'@'%'` `ALL PRIVILEGES`, superuser app roles | `DAT-01`, `DAT-02` |
-| **Definer & `search_path`** | CIS PG 5 / `CWE-269` | `SECURITY DEFINER` without `SET search_path`, writable `public` schema (`CVE-2026-6472`) | `DAT-03` |
+| **Definer & `search_path`** | CIS PG 5 / `CWE-269` | `SECURITY DEFINER` without `SET search_path`, writable `public` schema (`CVE-2026-6472`), `RESET ROLE` job escape (`CVE-2026-160039`), client SQL read-only bypass (`CVE-2026-134803`, `CVE-2026-142224`) | `DAT-03` |
 | **RLS & Multi-Tenancy** | `CWE-284`, `CWE-639` | Missing `FORCE RLS`, `USING (true)` writes, `SECURITY DEFINER` views, session `SET` pool leak | `DAT-04` |
-| **OS / File Primitives** | CIS MySQL 4 / `CWE-78`, `CWE-22` | `local_infile=ON`, `secure_file_priv=""`, `COPY PROGRAM`, `xp_cmdshell`, `plpythonu` | `DAT-03`, `DAT-09` |
-| **Engine Patching & Audit** | CIS PG 3.1 / `CWE-778` | Unpatched PG (`CVE-2026-6460`, `CVE-2026-6471`, `CVE-2026-14680`), MySQL (`CVE-2026-101770`, `CVE-2026-151070`), missing `pgaudit` | `DAT-09`, `DAT-10` |
+| **OS / File Primitives** | CIS MySQL 4 / `CWE-78`, `CWE-22` | `local_infile=ON`, `secure_file_priv=""`, `COPY PROGRAM`, `pg_read_server_files` agent roles (`CVE-2026-132658`), `xp_cmdshell`, `plpythonu` | `DAT-03`, `DAT-09` |
+| **Engine Patching & Audit** | CIS PG 3.1 / `CWE-778` | Unpatched PG (`CVE-2026-6460`, `CVE-2026-6471`, `CVE-2026-14680`), MySQL server/client (`CVE-2026-101770`, `CVE-2026-114952`, `CVE-2026-151070`), `mysql2` (`CVE-2026-139877`, `GHSA-3f6p-5ww8-9rcr`), missing `pgaudit` | `DAT-09`, `DAT-10` |
 
 ## Patterns
 
@@ -29,11 +29,11 @@
   host    all             all             0.0.0.0/0               reject
   ```
 
-### PostgreSQL `SECURITY DEFINER` & `search_path` Object Hijacking (`DAT-03`)
+### PostgreSQL `SECURITY DEFINER`, `search_path` Hijacking & Role-Boundary Escapes (`DAT-03`, `DAT-01`)
 
-- **Tell:** Defining `CREATE FUNCTION ... SECURITY DEFINER` without an explicit `SET search_path = ...` clause, leaving `GRANT CREATE ON SCHEMA public TO PUBLIC` active, granting `EXECUTE` on privileged definer functions to `PUBLIC`, or enabling untrusted procedural languages (`plpython3u`, `plperlu`, `plsh`).
-- **Why:** A `SECURITY DEFINER` function runs with its owner's privileges (often superuser or migration role). Without a pinned `search_path`, a low-privilege caller who can create functions/operators/types in a schema ahead of `pg_catalog` (or exploit schema-creation flaws like **`CVE-2026-6472`**) hijacks operator/function resolution inside the definer function for instant privilege escalation (`CIS`, `CWE-269`). Untrusted languages execute arbitrary OS code inside the database process.
-- **Fix:** Revoke `CREATE ON SCHEMA public` and `TEMP ON DATABASE` from `PUBLIC`, always pin `SET search_path = ''` (with explicit schema-qualified names) on every `SECURITY DEFINER` function, enforce caller tenant authorization inside the function body (definer functions bypass RLS!), wrap DDL + `REVOKE ALL ON FUNCTION ... FROM PUBLIC` + `GRANT` in a single transaction, and ban untrusted languages (`DAT-03`):
+- **Tell:** Defining `CREATE FUNCTION ... SECURITY DEFINER` without an explicit `SET search_path = ...` clause, leaving `GRANT CREATE ON SCHEMA public TO PUBLIC` active, granting `EXECUTE` on privileged definer functions to `PUBLIC`, enabling untrusted procedural languages (`plpython3u`, `plperlu`, `plsh`), running scheduled jobs or agent queries inside a superuser session downgraded via `SET ROLE` (where `RESET ROLE` restores superuser), or relying on client-side SQL string/AST filters in MCP/BI query tools to enforce "read-only" mode instead of a database read-only role.
+- **Why:** A `SECURITY DEFINER` function runs with its owner's privileges (often superuser or migration role). Without a pinned `search_path`, a low-privilege caller who can create functions/operators/types in a schema ahead of `pg_catalog` (or exploit schema-creation flaws like **`CVE-2026-6472`**) hijacks operator/function resolution inside the definer function for instant privilege escalation (`CIS`, `CWE-269`). Similarly, downgrading a superuser connection via `SET ROLE` lets untrusted SQL issue `RESET ROLE` to regain superuser (**`CVE-2026-160039`**), and client-side SQL read-only parsers are routinely bypassed via `EXPLAIN ANALYZE` (which executes DML/CTEs), escaped quotes, or file-writing statements (**`CVE-2026-134803`**, **`CVE-2026-142224`**, **`CVE-2026-138032`**). Untrusted languages execute arbitrary OS code inside the database process.
+- **Fix:** Revoke `CREATE ON SCHEMA public` and `TEMP ON DATABASE` from `PUBLIC`, always pin `SET search_path = ''` (with explicit schema-qualified names) on every `SECURITY DEFINER` function, enforce caller tenant authorization inside the function body (definer functions bypass RLS!), wrap DDL + `REVOKE ALL ON FUNCTION ... FROM PUBLIC` + `GRANT` in a single transaction, execute scheduled jobs and MCP/BI read-only tools over dedicated `NOSUPERUSER` connections with `GRANT SELECT` only and `ALTER ROLE ... SET default_transaction_read_only = on` (never `SET ROLE` inside superuser sessions or regex-only SQL guards), and ban untrusted languages (`DAT-01`, `DAT-03`):
   ```sql
   BEGIN;
   REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -78,7 +78,7 @@
 
 ### Dangerous Engine File & OS Primitives (`local_infile`, `secure_file_priv`, `COPY PROGRAM`, `xp_cmdshell`) (`DAT-09`)
 
-- **Tell:** Enabling `local_infile = ON` (or `1`) or setting empty `secure_file_priv = ""` in MySQL/MariaDB `my.cnf`, granting PostgreSQL `pg_execute_server_program` / running `COPY ... TO/FROM PROGRAM`, or enabling SQL Server `sp_configure 'xp_cmdshell', 1` / `Ole Automation Procedures`.
+- **Tell:** Enabling `local_infile = ON` (or `1`) or setting empty `secure_file_priv = ""` in MySQL/MariaDB `my.cnf`, granting PostgreSQL `pg_execute_server_program` / `pg_read_server_files` / `pg_write_server_files` to application or monitoring agent roles (`CVE-2026-132658`) / running `COPY ... TO/FROM PROGRAM`, or enabling SQL Server `sp_configure 'xp_cmdshell', 1` / `Ole Automation Procedures`.
 - **Why:** `local_infile = ON` lets a rogue MySQL server or MITM read arbitrary files from the application client host; empty `secure_file_priv` permits `SELECT ... INTO OUTFILE` webshell writes and `LOAD_FILE('/etc/passwd')` reads; `COPY PROGRAM` and `xp_cmdshell` give direct OS shell execution from SQL (`CIS`, `CWE-78`, `CWE-22`).
 - **Fix:** Set `local_infile = OFF` and `secure_file_priv = /var/lib/mysql-files` (or `NULL` to disable file export entirely) in `my.cnf`, disable client-side `allowLoadLocalInfile`, revoke `pg_execute_server_program` / `pg_read_server_files` / `pg_write_server_files` from non-admin Postgres roles, and keep `xp_cmdshell = 0` on SQL Server (`DAT-09`):
   ```ini
@@ -93,9 +93,9 @@
 
 ### Unpatched Relational Engine CVEs & Multibyte Charset Escaping Flaws (`DAT-01`, `DAT-03`, `DAT-09`)
 
-- **Tell:** Running EOL or unpatched PostgreSQL, MySQL, MariaDB, or native DB connectors (`ext-mysqlnd`, `libpq`), or configuring legacy multibyte connection charsets (`gbk`, `gb18030`, `big5`) instead of `utf8mb4` / `UTF8`.
-- **Why:** Unpatched PostgreSQL versions suffered critical authenticated RCE via `ALTER ... SET DATA TYPE` type confusion (`CVE-2026-6460`), backup/replication superuser escalation (`CVE-2026-6471` "PostGREShell"), and `internal`-type function argument RCE (`CVE-2026-14680`). Unpatched MySQL Server/Connectors exposed authentication bypasses (`CVE-2026-101770`, `CVE-2026-101771`, `CVE-2026-101785`) and multibyte `gb18030` escaping SQLi (`CVE-2026-151070`) (`CIS`, `CWE-89`, `CWE-287`).
-- **Fix:** Patch PostgreSQL, MySQL/MariaDB, SQL Server, and DB client drivers on an active minor-release SLA, standardize on `UTF8` / `utf8mb4` with parameterized server-side prepared statements (never client-emulated escaping on legacy multibyte charsets), and audit live server versions during operational reviews (`DAT-01`, `DAT-03`, `DAT-09`).
+- **Tell:** Running EOL or unpatched PostgreSQL, MySQL, MariaDB, or native DB clients/drivers (`mysql`, `mysqldump`, `libmysqlclient`, `mysql2`, `ext-mysqlnd`, `libpq`), enabling `NO_BACKSLASH_ESCAPES` with client-side escaping, or configuring legacy multibyte connection charsets (`gbk`, `gb18030`, `big5`) instead of `utf8mb4` / `UTF8`.
+- **Why:** Unpatched PostgreSQL versions suffered critical authenticated RCE via `ALTER ... SET DATA TYPE` type confusion (`CVE-2026-6460`), backup/replication superuser escalation (`CVE-2026-6471` "PostGREShell"), and `internal`-type function argument RCE (`CVE-2026-14680`). Unpatched MySQL Server/Client binaries and drivers exposed critical unauthenticated client-program compromise (**`CVE-2026-114952`**, CVSS 9.1 — requiring patching of CLI/backup tools and `libmysqlclient`, not just `mysqld`), authentication bypasses (`CVE-2026-101770`, `CVE-2026-101771`, `CVE-2026-101785`), multibyte `gb18030` escaping SQLi (`CVE-2026-151070`), and `mysql2` SQL injection under `NO_BACKSLASH_ESCAPES` (**`CVE-2026-139877`**) plus auth-plugin downgrade to `mysql_clear_password` (**`GHSA-3f6p-5ww8-9rcr`**) (`CIS`, `CWE-89`, `CWE-287`).
+- **Fix:** Patch PostgreSQL, MySQL/MariaDB servers **and** client binaries/drivers per `baselines.json` and live lockfile audits, standardize on `UTF8` / `utf8mb4` with parameterized server-side prepared statements (never client-emulated escaping on legacy multibyte charsets or `NO_BACKSLASH_ESCAPES`), and audit live server and client versions during operational reviews (`DAT-01`, `DAT-03`, `DAT-09`).
 
 ### Missing Relational Audit Logging (`pgaudit`) & Unbounded Connection Timeouts (`DAT-10`, `DAT-12`)
 
@@ -109,5 +109,5 @@
 - [ ] Every PostgreSQL `SECURITY DEFINER` function pins `SET search_path = pg_catalog, <schema>, pg_temp` and revokes `PUBLIC` execute; `CREATE ON SCHEMA public` is revoked from `PUBLIC` (`CVE-2026-6472`) and untrusted languages are disabled (`DAT-03`).
 - [ ] Multi-tenant tables enable both `ENABLE` and `FORCE ROW LEVEL SECURITY` with zero tautological `USING (true)` writes, views use `WITH (security_invoker = true)`, and pooled connections use transaction-local `set_config(..., true)` (`DAT-04`).
 - [ ] MySQL sets `local_infile = OFF`, non-empty `secure_file_priv`, `require_secure_transport = ON`, and `utf8mb4`; PostgreSQL blocks `COPY ... PROGRAM` and SQL Server keeps `xp_cmdshell = 0` (`DAT-09`).
-- [ ] Database engines and connectors are patched against 2026 RCE/auth CVEs (`CVE-2026-6460`, `CVE-2026-6471`, `CVE-2026-14680`, `CVE-2026-101770`, `CVE-2026-151070`) (`DAT-01`, `DAT-03`, `DAT-09`).
+- [ ] Database engines, CLI/backup client binaries, and language drivers are patched against 2026 RCE/auth/escaping CVEs (`CVE-2026-6460`, `CVE-2026-6471`, `CVE-2026-14680`, `CVE-2026-101770`, `CVE-2026-114952`, `CVE-2026-151070`, `CVE-2026-139877`, `GHSA-3f6p-5ww8-9rcr`), and scheduled jobs / MCP read-only tools enforce DB-role isolation (`default_transaction_read_only = on`, zero `SET ROLE` downgrade from superuser — `CVE-2026-160039`, `CVE-2026-134803`, `CVE-2026-142224`) (`DAT-01`, `DAT-03`, `DAT-09`).
 - [ ] `pgaudit` / MySQL Audit logs DDL, role changes, and connections to WORM storage without logging bind-parameter PII, and role-level `statement_timeout`/`lock_timeout` are enforced (`DAT-10`, `DAT-12`).
