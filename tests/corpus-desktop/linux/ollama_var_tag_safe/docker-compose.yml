@@ -1,0 +1,10 @@
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_DOCKER_TAG-latest}
+    ports:
+      - "127.0.0.1:11434:11434"
+  ollama_none:
+    image: ollama/ollama:${TAG:-latest}
+    network_mode: none
+    ports:
+      - "11434:11434"

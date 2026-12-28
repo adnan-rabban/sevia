@@ -1,0 +1,6 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+      - "${BIND:-0.0.0.0}:11434:11434"

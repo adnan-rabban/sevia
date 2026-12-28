@@ -1,0 +1,10 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "${BIND:-127.0.0.1}:11434:11434"
+      - "${BIND-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"
+      - "${OLLAMA_PORT}:11434"
+      - target: 11434
+        published: "${OLLAMA_PORT:-11434}"
+        host_ip: "${BIND:-127.0.0.1}"

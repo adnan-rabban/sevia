@@ -3,7 +3,7 @@
   "corpus_name": "sevia-desktop-corpus-v1",
   "platform": "desktop",
   "license": "MIT",
-  "provenance": "Balanced multi-stack desktop evaluation corpus (25 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 25 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
+  "provenance": "Balanced multi-stack desktop evaluation corpus (31 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 31 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
   "cases": [
     {
       "id": "electron-node-integration-true",
@@ -588,6 +588,69 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "docker/podman run pins 127.0.0.1/[::1] or loopback OLLAMA_HOST on host network without cross-command bleed (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-var-tag-compose",
+      "stack": "linux",
+      "file": "linux/ollama_var_tag_vuln/docker-compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Docker Compose uses parameterized image tag ollama/ollama:${OLLAMA_DOCKER_TAG-latest} and publishes port 11434 without loopback host IP"
+    },
+    {
+      "id": "desktop-safe-ollama-var-tag-and-none-net",
+      "stack": "linux",
+      "file": "linux/ollama_var_tag_safe/docker-compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Parameterized ollama/ollama tag pinned to 127.0.0.1 loopback or isolated with network_mode: none (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-var-default-port-compose",
+      "stack": "linux",
+      "file": "linux/ollama_var_default_port_vuln/docker-compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Docker Compose uses variable defaults (${OLLAMA_PORT:-11434}:11434, ${BIND:-0.0.0.0}:11434:11434) that expose port 11434 on all interfaces"
+    },
+    {
+      "id": "desktop-safe-ollama-var-default-port-compose",
+      "stack": "linux",
+      "file": "linux/ollama_var_default_port_safe/docker-compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Variable defaults resolve to 127.0.0.1 loopback and default-less ${OLLAMA_PORT} stays clean (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-shell-wrappers",
+      "stack": "linux",
+      "file": "linux/ollama_shell_wrapper_vuln.sh",
+      "line": 2,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Shell command substitution, subshell, and if/then/! wrappers running docker run -p 11434:11434 ollama/ollama:${TAG:-latest}"
+    },
+    {
+      "id": "desktop-safe-ollama-shell-none-and-heredoc",
+      "stack": "linux",
+      "file": "linux/ollama_shell_wrapper_safe.sh",
+      "line": 2,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "docker run --network none / --net=none, loopback-pinned wrapped commands, and quoted heredoc docs must produce 0 FP"
     }
   ]
 }

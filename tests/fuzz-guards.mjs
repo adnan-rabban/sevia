@@ -71,6 +71,8 @@ function buildRegexProbes() {
     { name: "nested_parens", text: "f(" + "(".repeat(1800) + "x" + ")".repeat(1800) + ")" },
     { name: "ollama_origins_comma_space_storm", text: 'OLLAMA_ORIGINS = "' + ",   ".repeat(900) + 'x"' },
     { name: "ollama_host_url_storm", text: 'OLLAMA_HOST = "http://' + "0.".repeat(1800) + 'example.com"' },
+    { name: "ollama_var_default_storm", text: "${A:-".repeat(650) + "11434:11434" },
+    { name: "ollama_cmdsub_heredoc_storm", text: "$(".repeat(1200) + "<<".repeat(700) + "x" },
     { name: "qt_webengine_env_storm", text: 'qputenv("QTWEBENGINE_DISABLE_SANDBOX", ' + "QByteArray(".repeat(300) + '"0"' + ")".repeat(300) + ")" },
     { name: "android_nsc_attr_storm", text: "<certificateTransparency " + 'a="b" '.repeat(550) + 'enabled="true" />' },
     { name: "redis_tls_repl_storm", text: "tls-replication " + " ".repeat(3800) + "yes" },
@@ -224,8 +226,10 @@ function writeAdversarialWorkspace(tmpDir) {
   );
   fs.writeFileSync(
     path.join(dskDir, "docker-compose.yml"),
-    "services:\n  ollama:\n    image: ollama/ollama:latest\n    ports: [" +
-      Array(200).fill('"127.0.0.1:11434:11434"').join(", ") +
+    "services:\n  ollama:\n    image: ollama/ollama:${" +
+      "A".repeat(80) +
+      ":-latest}\n    ports: [" +
+      Array(200).fill('"${BIND:-127.0.0.1}:11434:11434"').join(", ") +
       "]\n" +
       Array(1000).fill("  svc_pad:\n    image: nginx:latest\n    ports:\n      - \"8080:80\"").join("\n") +
       "\n",
@@ -235,8 +239,15 @@ function writeAdversarialWorkspace(tmpDir) {
     path.join(dskDir, "run.sh"),
     "#!/bin/sh\ndocker run \\\n" +
       Array(200).fill("  -e FOO=bar \\").join("\n") +
-      "\n  -p 127.0.0.1:11434:11434 \\\n  ollama/ollama:latest\n" +
+      "\n  -p ${BIND:-127.0.0.1}:11434:11434 \\\n  ollama/ollama:${TAG:-latest}\n" +
       Array(40).fill("docker run " + "-e A=1 ".repeat(300) + "nginx:latest").join("\n") +
+      "\n" +
+      Array(25).fill("ID=" + "$(".repeat(60) + "echo ok" + ")".repeat(60)).join("\n") +
+      "\n" +
+      Array(40).fill("cat <<'EOF'\n  docker run -p 11434:11434 ollama/ollama\nEOF").join("\n") +
+      "\n" +
+      "cat " +
+      "<<FAKE ".repeat(200) +
       "\n",
     "utf8"
   );
