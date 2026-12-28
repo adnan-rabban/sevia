@@ -38,17 +38,32 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function listPublishedTags() {
+function readPackageVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+    return typeof pkg.version === "string" && /^\d+\.\d+\.\d+$/.test(pkg.version) ? pkg.version : null;
+  } catch {
+    return null;
+  }
+}
+
+export function filterPriorReleaseTags(tags, currentVersion = null) {
+  return tags
+    .map((t) => String(t).trim())
+    .filter((t) => SEMVER_TAG_RE.test(t))
+    .filter((t) => !currentVersion || compareSemver(t.slice(1), currentVersion) < 0)
+    .sort((a, b) => compareSemver(a.slice(1), b.slice(1)));
+}
+
+function listPublishedTags({ currentVersion = readPackageVersion(), includeCurrent = false } = {}) {
   const raw = execFileSync("git", ["tag", "--list", "v*"], {
     cwd: ROOT,
     encoding: "utf8",
   });
-  return raw
-    .trim()
-    .split(/\r?\n/)
-    .map((t) => t.trim())
-    .filter((t) => SEMVER_TAG_RE.test(t))
-    .sort((a, b) => compareSemver(a.slice(1), b.slice(1)));
+  return filterPriorReleaseTags(
+    raw.trim().split(/\r?\n/),
+    includeCurrent ? null : currentVersion
+  );
 }
 
 function computeTagSkillTreeDigests(tag) {
@@ -87,8 +102,8 @@ function computeTagSkillTreeDigests(tag) {
   return out;
 }
 
-function buildManifest() {
-  const tags = listPublishedTags();
+function buildManifest({ includeCurrent = false } = {}) {
+  const tags = listPublishedTags({ includeCurrent });
   const releases = {};
   for (const tag of tags) {
     const ver = tag.slice(1);
@@ -108,7 +123,8 @@ function buildManifest() {
 
 function main() {
   const checkOnly = process.argv.includes("--check");
-  const manifest = buildManifest();
+  const includeCurrent = process.argv.includes("--include-current");
+  const manifest = buildManifest({ includeCurrent });
   const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
 
   if (checkOnly) {
@@ -118,7 +134,7 @@ function main() {
     }
     const existing = fs.readFileSync(OUTPUT_PATH, "utf8").replace(/\r\n/g, "\n");
     if (existing !== serialized) {
-      console.error(`${path.relative(ROOT, OUTPUT_PATH)} is out of sync with published git tags.`);
+      console.error(`${path.relative(ROOT, OUTPUT_PATH)} is out of sync with published prior git tags.`);
       process.exit(1);
     }
     console.log(
@@ -150,4 +166,6 @@ function main() {
   );
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

@@ -12,9 +12,20 @@ Briefly describe what this PR changes and why.
 
 ## Checks
 
-- [ ] `npm test` passes locally (includes `verify:lifecycle`)
+- [ ] `npm test` passes locally (includes `verify:lifecycle`, `test:fuzz`, and real-tag upgrade tests when tags are present)
+- [ ] `node scripts/update-release-hashes.mjs --check` passes (when bumping versions or touching `cli/release-hashes.json`)
 - [ ] `npm pack --dry-run` verified (when touching `cli/`, `skills/`, or `package.json`)
 - [ ] `node scripts/check-baselines.mjs --dry-run` verified (when touching `baselines.json`)
+
+## Verification & Change Discipline
+
+- [ ] **Legitimate + blocked paths tested:** Any new refusal, guard, or integrity check tests both that bad input is rejected AND that normal user workflows (including upgrades from prior releases) still succeed
+- [ ] **Class & sibling coverage checked:** Detection or CLI fixes cover sibling spellings/variants (or document remaining limits explicitly) and were probed for at least one bypass
+- [ ] **Docs & Change-Impact File Map synced:** Updated matching `README.md`, `--help`, `SECURITY.md`, and every applicable row of the Change-Impact File Map in `CONTRIBUTING.md`
+
+## Not Tested / Known Limits
+
+State what was not tested (for example: specific OS, Node version, interactive TTY flow, or live API evals) and any known limits of this change.
 
 ## Guardrail Checklist
 

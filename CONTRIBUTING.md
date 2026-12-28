@@ -16,7 +16,7 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 - `RED_FLAG_RULES` cap: at most `40` deterministic rules per guard script, with `0%` false positives on hardened fixtures (`tests/benchmark_guard.mjs`) and `safe_decoy` fixtures (`tests/corpus*`). Leave multi-line dataflow and business-logic reasoning to the reviewing agent and `resources/`.
 - Single source of truth for version floors: update the relevant platform `skills/sevia-*-security/baselines.json` instead of hardcoding baseline `X.Y.Z` versions in `.md` or `.cjs` files. Always verify candidate tags and advisories against primary registries and OSV/GHSA.
 - Strict YAML frontmatter: quote scalar values in `SKILL.md` whenever they contain `: `.
-- Version sync on releases: keep `package.json`, `CHANGELOG.md`, and all 12 plugin manifests on the same version, and keep `"strict": true` in `.claude-plugin/marketplace.json`.
+- Version sync & release hashes on releases: keep `package.json`, `CHANGELOG.md`, and all 12 plugin manifests on the same version, keep `"strict": true` in `.claude-plugin/marketplace.json`, and regenerate `cli/release-hashes.json` via `node scripts/update-release-hashes.mjs` whenever preparing a new release so unmodified upgrades from the previous version continue working without `--force`.
 
 ## Where Changes Belong
 
@@ -29,12 +29,39 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 | Industry-specific application domain | Conditional resource under `skills/<skill>/resources/domains/` loaded only when that domain is in scope |
 | Multi-stack evaluation cases | `tests/corpus/`, `tests/corpus-mobile/`, `tests/corpus-desktop/`, `tests/corpus-cloud/`, or `tests/corpus-data/` (follow [tests/corpus/README.md](tests/corpus/README.md)) |
 
+## Verification & Change Discipline
+
+Follow these working rules (for both human contributors and coding agents) on every PR; review them and the file map below at each major release:
+
+1. **Test the legitimate path, not only the blocked one:** Every new refusal or guard needs both assertions — malicious/invalid input is blocked, AND the normal user workflow still succeeds.
+2. **Upgrade is a first-class user path:** Test changes to install, `--update`, `--uninstall`, or `.sevia.json` against real published older releases (not only synthetic markers written by the current code).
+3. **Test output the way it is consumed:** Verify file output, backpressured piped stdout (`> 64 KiB`), and exit codes across CLI and guards.
+4. **Fix the vulnerability class, not only the reported line:** Before closing a detection or CLI bug, cover sibling spellings (aliases, import styles, multi-line variants) or document remaining limits explicitly.
+5. **Attack your own safety claim:** Before describing a check as "isolated", "verified", or "closed", try at least one unexpected bypass against your implementation.
+6. **Update documentation in the same commit:** Search `README.md`, `cli/index.mjs` (`--help`), and `SECURITY.md` for every flag or behavior you changed.
+7. **State what was not tested:** List untested platforms, runtimes, or interactive flows explicitly in the PR description.
+8. **Keep breaking changes deliberate:** Major releases may break compatibility only with a tested migration path and a release note that names it.
+9. **Check the file map before opening a PR:** For every matching row below, update each listed file or explain why no change is needed.
+
+### Change-Impact File Map
+
+| If you change | Also check |
+| :--- | :--- |
+| A CLI flag or its behavior | `cli/index.mjs` (including `--help`), `cli/tui.mjs`, `cli/doctor.mjs`, `README.md`, `SECURITY.md` (if security-relevant), `tests/smoke_cli.mjs` |
+| Install, `--update`, `--uninstall`, or `.sevia.json` | `cli/index.mjs`, `cli/integrity.mjs`, `cli/doctor.mjs`, `cli/tui.mjs`, `cli/release-hashes.json`, `scripts/update-release-hashes.mjs`, the upgrade section of `README.md`, real-tag upgrade tests in `tests/smoke_cli.mjs` |
+| Logic shared by the guards | All five `skills/sevia-*-security/scripts/*-guard.cjs`, `scripts/verify-shared-contracts.mjs`, `tests/benchmark_guard.mjs`, `tests/fuzz-guards.mjs` |
+| A detection rule | The guard script, the matching `SKILL.md` and `resources/`, `cli/sarif.mjs` (if adding a new rule/CWE mapping), `tests/benchmark_guard.mjs`, vulnerable + `safe_decoy` pairs in `tests/corpus*`, and size/rule caps |
+| Output format (JSON, SARIF) | `cli/sarif.mjs`, `cli/index.mjs`, all five guards, backpressured `> 64 KiB` pipe tests in `tests/smoke_cli.mjs` |
+| Recall or evaluation claims | `tests/external/RESULTS.md`, `tests/eval-llm/`, and matching prose in `README.md` |
+| A release | `CHANGELOG.md`, `package.json`, `cli/release-hashes.json` (`node scripts/update-release-hashes.mjs`), version references in `README.md`, all 12 plugin manifests, and all 5 `SKILL.md` banners + guard headers (checked by `tests/validate_skills.py`) |
+
 ## Local Checks
 
 Run these commands before opening a pull request:
 
 ```bash
 npm test
+node scripts/update-release-hashes.mjs --check                # before tagging a release (regenerate with no flags when bumping version)
 node scripts/check-baselines.mjs --dry-run                    # when changing baselines.json or the checker
 node scripts/check-baseline-downgrades.mjs --base origin/main # verify no baseline floor was lowered
 node scripts/check-advisories.mjs --check-watchlist           # when changing advisory radar watchlists

@@ -10,6 +10,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SARIF_SCHEMA_URI, SARIF_VERSION, buildSarifLog, normalizeSarifUri, sanitizeSarifText } from "../cli/sarif.mjs";
 import { sanitizeDoctorText } from "../cli/doctor.mjs";
+import { formatTargetInstallWarnings, inspectTargetInstallPreview } from "../cli/tui.mjs";
 import {
   collectDirectoryHashes,
   compareHashMaps,
@@ -20,7 +21,17 @@ import {
   verifyLegacySkillIntegrity,
 } from "../cli/integrity.mjs";
 import { formatBaselineSummary } from "../scripts/check-baselines.mjs";
-import { loadTriagedAdvisories, resolveTriageStatus } from "../scripts/check-advisories.mjs";
+import { filterPriorReleaseTags } from "../scripts/update-release-hashes.mjs";
+import {
+  NVD_WATCHLIST,
+  isTransientHttpStatus,
+  loadTriagedAdvisories,
+  matchesNvdProbe,
+  parseRetryAfterMs,
+  resolveTriageStatus,
+  shouldRetryFetchError,
+  validateWatchlist,
+} from "../scripts/check-advisories.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -1717,17 +1728,17 @@ try {
     "utf8"
   );
   assert(loadTriagedAdvisories(goodEcoTriageFile).valid, "loadTriagedAdvisories accepts GO-* and PYSEC-* advisory identifiers");
-  const triagedHit = resolveTriageStatus(["CVE-2026-19496"], "data", false, triagedReg.byId);
+  const triagedHit = resolveTriageStatus(["CVE-2026-151726"], "data", false, triagedReg.byId);
   assert(
     triagedHit.triaged === true && triagedHit.overriddenByKev === false,
     "triaged non-KEV advisory is suppressed on matching platform"
   );
-  const triagedOtherPlat = resolveTriageStatus(["CVE-2026-19496"], "web", false, triagedReg.byId);
+  const triagedOtherPlat = resolveTriageStatus(["CVE-2026-151726"], "web", false, triagedReg.byId);
   assert(
     triagedOtherPlat.triaged === false && triagedOtherPlat.overriddenByKev === false,
     "triaged advisory does not suppress unrelated platforms"
   );
-  const kevOverride = resolveTriageStatus(["CVE-2026-19496"], "data", true, triagedReg.byId);
+  const kevOverride = resolveTriageStatus(["CVE-2026-151726"], "data", true, triagedReg.byId);
   assert(
     kevOverride.triaged === false && kevOverride.overriddenByKev === true,
     "CISA KEV actively exploited advisory is NEVER suppressed by triaged-advisories.json"
@@ -2602,9 +2613,33 @@ try {
     "manifest-less Astro page alongside Expo package.json auto-routes to both web and mobile guards and exits 2"
   );
 
+  // Every released version older than package.json in CHANGELOG.md must have upgrade digests (works even in shallow CI clones)
+  {
+    const released = [
+      ...fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8").matchAll(/^## \[(\d+\.\d+\.\d+)\]/gm),
+    ].map((m) => m[1]);
+    const digests = loadReleaseHashes(ROOT);
+    const missing = released.filter(
+      (v) => v !== pkgVersion && (!Object.hasOwn(digests, v) || Object.keys(digests[v]).length < 3)
+    );
+    assert(
+      missing.length === 0,
+      `cli/release-hashes.json is missing prior release digests: ${missing.join(", ")} (run node scripts/update-release-hashes.mjs)`
+    );
+    const filteredSame = filterPriorReleaseTags(["v2.1.1", "v2.1.2", "v2.2.0"], "2.2.0");
+    const filteredNext = filterPriorReleaseTags(["v2.1.1", "v2.1.2", "v2.2.0"], "2.2.1");
+    assert(
+      filteredSame.length === 2 &&
+        !filteredSame.includes("v2.2.0") &&
+        filteredNext.length === 3 &&
+        filteredNext.includes("v2.2.0"),
+      "update-release-hashes.mjs excludes current package.json tag so --check stays green after tagging"
+    );
+  }
+
   // Historical release upgrade, v1.x legacy migration, and --uninstall without --force (verified via canonical release tree digests)
   const releaseHashes = loadReleaseHashes(ROOT);
-  for (const requiredRel of ["1.0.0", "1.4.2", "2.0.2", "2.1.0", "2.1.1"]) {
+  for (const requiredRel of ["1.0.0", "1.4.2", "2.0.2", "2.1.0", "2.1.1", "2.1.2"]) {
     assert(
       Object.hasOwn(releaseHashes, requiredRel) && Object.keys(releaseHashes[requiredRel]).length >= 3,
       `cli/release-hashes.json includes canonical SHA-256 tree digests for published v${requiredRel}`
@@ -2680,6 +2715,42 @@ try {
         "verified_previous_release",
     "unmodified v1.4.2 and marker-less v1.4.0 legacy folders verify as verified_previous_release"
   );
+
+  // TUI Target preview warning tests (clean prior v2.1.0, clean legacy v1.4.2, and marker-less v1.4.0)
+  const synthTuiV210Root = path.join(tmp, "synth-tui-v210-root");
+  const synthTuiV142Root = path.join(tmp, "synth-tui-v142-root");
+  fs.cpSync(synthV210Dir, path.join(synthTuiV210Root, "sevia-web-security"), { recursive: true });
+  fs.cpSync(synthV142Dir, path.join(synthTuiV142Root, "web-security"), { recursive: true });
+  const tuiCleanV210Warn = formatTargetInstallWarnings(
+    inspectTargetInstallPreview({
+      roots: [synthTuiV210Root],
+      selectedSkills: ["sevia-web-security"],
+      force: false,
+      pkgRoot: synthPkgRoot,
+      pkgVersion,
+    })
+  );
+  assert(
+    tuiCleanV210Warn.some((w) => w.includes("Existing install (sevia-web-security) will be cleanly replaced.")) &&
+      !tuiCleanV210Warn.some((w) => w.includes("Modified/unverified")),
+    "TUI preview reports clean prior v2.1.0 install as cleanly replaceable without false Modified/unverified warning"
+  );
+  const tuiCleanV142Warn = formatTargetInstallWarnings(
+    inspectTargetInstallPreview({
+      roots: [synthTuiV142Root],
+      selectedSkills: ["sevia-web-security"],
+      force: false,
+      pkgRoot: synthPkgRoot,
+      pkgVersion,
+    })
+  );
+  assert(
+    tuiCleanV142Warn.some((w) =>
+      w.includes("Legacy folder (web-security -> sevia-web-security) will be removed during migration.")
+    ) && !tuiCleanV142Warn.some((w) => w.includes("left intact")),
+    "TUI preview reports clean legacy v1.4.2 install will be removed during migration without --force"
+  );
+
   fs.appendFileSync(path.join(synthV210Dir, "SKILL.md"), "\n<!-- user edit -->\n", "utf8");
   const editedV210Res = verifyInstalledSkillIntegrity(synthV210Dir, "sevia-web-security", {
     pkgRoot: synthPkgRoot,
@@ -2694,13 +2765,77 @@ try {
     verifyLegacySkillIntegrity(synthV142Dir, "web-security", { pkgRoot: synthPkgRoot }).status === "untracked",
     "edited v1.4.2 legacy folder fails closed and is never auto-deleted"
   );
-
-  // Full end-to-end upgrade, v1.x migration, edited-release refusal, and uninstall tests using real git tags when available
-  const hasHistoricalTags = ["v1.4.2", "v2.0.2", "v2.1.0", "v2.1.1"].every(
-    (t) => spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${t}`], { cwd: ROOT, stdio: "pipe" }).status === 0
+  fs.appendFileSync(path.join(synthTuiV210Root, "sevia-web-security", "SKILL.md"), "\n<!-- edit -->\n", "utf8");
+  fs.appendFileSync(path.join(synthTuiV142Root, "web-security", "SKILL.md"), "\n<!-- edit -->\n", "utf8");
+  const tuiEditedV210Warn = formatTargetInstallWarnings(
+    inspectTargetInstallPreview({
+      roots: [synthTuiV210Root],
+      selectedSkills: ["sevia-web-security"],
+      force: false,
+      pkgRoot: synthPkgRoot,
+      pkgVersion,
+    })
   );
+  const tuiEditedV142Warn = formatTargetInstallWarnings(
+    inspectTargetInstallPreview({
+      roots: [synthTuiV142Root],
+      selectedSkills: ["sevia-web-security"],
+      force: false,
+      pkgRoot: synthPkgRoot,
+      pkgVersion,
+    })
+  );
+  assert(
+    tuiEditedV210Warn.some((w) =>
+      w.includes("Modified/unverified folder (sevia-web-security) will be skipped; pass --force to overwrite.")
+    ) &&
+      tuiEditedV142Warn.some((w) =>
+        w.includes(
+          "Modified/unverified legacy folder (web-security -> sevia-web-security) will be left intact; pass --force to remove."
+        )
+      ),
+    "TUI preview warns accurately when prior v2.1.0 or legacy v1.4.2 folder has local edits"
+  );
+
+  // Full end-to-end upgrade, v1.x migration, edited-release refusal, and uninstall tests using real git tags
+  const requireHistoricalTags = process.env.SEVIA_REQUIRE_HISTORICAL_TAGS === "1";
+  const tagListRes = spawnSync("git", ["tag", "--list", "v*"], { cwd: ROOT, encoding: "utf8" });
+  const priorTags =
+    tagListRes.status === 0
+      ? filterPriorReleaseTags(tagListRes.stdout.trim().split(/\r?\n/), pkgVersion)
+      : [];
+  const latestPriorTag = priorTags.length > 0 ? priorTags[priorTags.length - 1] : null;
+  const currentMajor = Number(pkgVersion.split(".")[0]);
+  const lastTagByOlderMajor = new Map();
+  for (const tag of priorTags) {
+    const maj = Number(tag.slice(1).split(".")[0]);
+    if (maj < currentMajor) lastTagByOlderMajor.set(maj, tag);
+  }
+  const hasHistoricalTags =
+    Boolean(latestPriorTag) &&
+    ["v1.4.0", "v1.4.2", "v2.0.2", "v2.1.0"].every((t) => priorTags.includes(t));
+  if (requireHistoricalTags) {
+    assert(
+      hasHistoricalTags,
+      `SEVIA_REQUIRE_HISTORICAL_TAGS=1 requires historical git tags (found ${priorTags.length} prior tags; ensure fetch-depth: 0 and fetch-tags: true)`
+    );
+  }
   if (hasHistoricalTags) {
-    const materializeTagSkills = (tag, skillsRootDir, { writeMarker = "none" } = {}) => {
+    const ALL_FIVE_SKILLS = [
+      "sevia-web-security",
+      "sevia-mobile-security",
+      "sevia-desktop-security",
+      "sevia-cloud-security",
+      "sevia-data-security",
+    ];
+    const ALL_THREE_LEGACY = ["web-security", "mobile-security", "desktop-security"];
+    const markerModeForTag = (tag) => {
+      const [maj, min, pat] = tag.slice(1).split(".").map(Number);
+      if (maj > 2 || (maj === 2 && min >= 1)) return "hashed";
+      if (maj === 2 || (maj === 1 && (min > 4 || (min === 4 && pat >= 1)))) return "hashless";
+      return "none";
+    };
+    const materializeTagSkills = (tag, skillsRootDir, { writeMarker = markerModeForTag(tag) } = {}) => {
       const files = execFileSync("git", ["ls-tree", "-r", "--name-only", tag, "--", "skills"], {
         cwd: ROOT,
         encoding: "utf8",
@@ -2712,7 +2847,6 @@ try {
       for (const gitPath of files) {
         const parts = gitPath.split("/");
         const skillName = parts[1];
-        const rel = parts.slice(2).join("/");
         skillDirs.add(skillName);
         const outPath = path.join(skillsRootDir, skillName, ...parts.slice(2));
         fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -2749,93 +2883,252 @@ try {
       }
     };
 
-    // 1. Real v2.1.0 -> current --update without --force upgrades all 5 skills cleanly with exit 0
-    const up210Dir = path.join(tmp, "real-upgrade-210");
-    materializeTagSkills("v2.1.0", path.join(up210Dir, ".agents", "skills"), { writeMarker: "hashed" });
-    const doc210 = spawnSync(
-      process.execPath,
-      [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--strict", "--dir", up210Dir],
-      { encoding: "utf8", env: strictEnv }
-    );
-    assert(
-      doc210.status === 0 && doc210.stdout.includes("verified older release"),
-      "--doctor --strict exits 0 on unmodified published v2.1.0 install and reports verified older release"
-    );
-    const resUp210 = spawnSync(
-      process.execPath,
-      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", up210Dir],
-      { encoding: "utf8", env: strictEnv }
-    );
-    assert(
-      resUp210.status === 0 &&
-        ["sevia-web-security", "sevia-mobile-security", "sevia-desktop-security", "sevia-cloud-security", "sevia-data-security"].every(
-          (s) => JSON.parse(fs.readFileSync(path.join(up210Dir, ".agents", "skills", s, ".sevia.json"), "utf8")).version === pkgVersion
-        ),
-      "real v2.1.0 -> current --update without --force upgrades all 5 skills with exit 0"
-    );
+    // 1. Dynamic upgrade matrix: latest prior published tag + last release of each older major + key format boundaries
+    const upgradeMatrixTags = [
+      ...new Set([latestPriorTag, ...lastTagByOlderMajor.values(), "v1.4.0", "v2.0.2", "v2.1.0"]),
+    ];
+    for (const tag of upgradeMatrixTags) {
+      const safeTag = tag.replace(/[^a-z0-9]/gi, "_");
+      const upDir = path.join(tmp, `real-upgrade-${safeTag}`);
+      const skillsRoot = path.join(upDir, ".agents", "skills");
+      materializeTagSkills(tag, skillsRoot);
+      if (Number(tag.slice(1).split(".")[0]) >= 2) {
+        const docPrior = spawnSync(
+          process.execPath,
+          [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--strict", "--dir", upDir],
+          { encoding: "utf8", env: strictEnv }
+        );
+        assert(
+          docPrior.status === 0 && docPrior.stdout.includes("verified older release"),
+          `--doctor --strict exits 0 on unmodified published ${tag} install and reports verified older release`
+        );
+      }
+      const resUp = spawnSync(
+        process.execPath,
+        [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", upDir],
+        { encoding: "utf8", env: strictEnv }
+      );
+      assert(
+        resUp.status === 0 &&
+          ALL_FIVE_SKILLS.every(
+            (s) =>
+              fs.existsSync(path.join(skillsRoot, s, "SKILL.md")) &&
+              JSON.parse(fs.readFileSync(path.join(skillsRoot, s, ".sevia.json"), "utf8")).version === pkgVersion
+          ) &&
+          ALL_THREE_LEGACY.every((leg) => !fs.existsSync(path.join(skillsRoot, leg))),
+        `real ${tag} -> v${pkgVersion} --update without --force upgrades all 5 skills cleanly and leaves zero legacy folders`
+      );
+    }
 
-    // 2. Real v2.0.2 (hashless marker) -> current --update without --force upgrades all 5 skills with exit 0
-    const up202Dir = path.join(tmp, "real-upgrade-202");
-    materializeTagSkills("v2.0.2", path.join(up202Dir, ".agents", "skills"), { writeMarker: "hashless" });
-    const resUp202 = spawnSync(
-      process.execPath,
-      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", up202Dir],
-      { encoding: "utf8", env: strictEnv }
-    );
-    assert(
-      resUp202.status === 0 &&
-        JSON.parse(fs.readFileSync(path.join(up202Dir, ".agents", "skills", "sevia-web-security", ".sevia.json"), "utf8")).version === pkgVersion,
-      "real v2.0.2 (hashless marker) -> current --update without --force upgrades cleanly with exit 0"
-    );
-
-    // 3. Real v1.4.2 legacy migration -> current --update without --force installs all 5 sevia-* skills AND removes all 3 old folders
-    const up142Dir = path.join(tmp, "real-upgrade-142");
-    materializeTagSkills("v1.4.2", path.join(up142Dir, ".agents", "skills"), { writeMarker: "hashless" });
-    const resUp142 = spawnSync(
-      process.execPath,
-      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "all", "--target", "agents", "--dir", up142Dir],
-      { encoding: "utf8", env: strictEnv }
-    );
-    assert(
-      resUp142.status === 0 &&
-        !fs.existsSync(path.join(up142Dir, ".agents", "skills", "web-security")) &&
-        !fs.existsSync(path.join(up142Dir, ".agents", "skills", "mobile-security")) &&
-        !fs.existsSync(path.join(up142Dir, ".agents", "skills", "desktop-security")) &&
-        fs.existsSync(path.join(up142Dir, ".agents", "skills", "sevia-web-security", "SKILL.md")),
-      "real v1.4.2 -> current --update without --force migrates all 5 skills and removes all 3 legacy folders with exit 0"
-    );
-
-    // 4. Real v2.1.0 with 1 edited file -> --update without --force is refused with exit 1 and reports modified file
-    const edited210Dir = path.join(tmp, "real-edited-210");
-    materializeTagSkills("v2.1.0", path.join(edited210Dir, ".agents", "skills"), { writeMarker: "hashed" });
-    const editedWebMd = path.join(edited210Dir, ".agents", "skills", "sevia-web-security", "SKILL.md");
+    // 2. Real latest prior release with 1 edited file -> --update without --force is refused with exit 1 and names modified file
+    const editedPriorDir = path.join(tmp, "real-edited-latest-prior");
+    materializeTagSkills(latestPriorTag, path.join(editedPriorDir, ".agents", "skills"));
+    const editedWebMd = path.join(editedPriorDir, ".agents", "skills", "sevia-web-security", "SKILL.md");
     fs.appendFileSync(editedWebMd, "\n<!-- local policy tweak -->\n", "utf8");
-    const resEdited210 = spawnSync(
+    const resEditedPrior = spawnSync(
       process.execPath,
-      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "sevia-web-security", "--target", "agents", "--dir", edited210Dir],
+      [path.join(ROOT, "cli", "index.mjs"), "--update", "--skill", "sevia-web-security", "--target", "agents", "--dir", editedPriorDir],
       { encoding: "utf8", env: strictEnv }
     );
     assert(
-      resEdited210.status === 1 &&
-        resEdited210.stdout.includes("modified: SKILL.md") &&
-        resEdited210.stdout.includes("overwrites local edits") &&
+      resEditedPrior.status === 1 &&
+        resEditedPrior.stdout.includes("modified: SKILL.md") &&
+        resEditedPrior.stdout.includes("overwrites local edits") &&
         fs.readFileSync(editedWebMd, "utf8").includes("local policy tweak"),
-      "real v2.1.0 install with edited SKILL.md is refused by --update without --force (exit 1, names modified file, preserves edit)"
+      `real ${latestPriorTag} install with edited SKILL.md is refused by --update without --force (exit 1, names modified file, preserves edit)`
     );
 
-    // 5. Real v2.1.0 unmodified -> --uninstall without --force removes cleanly with exit 0
-    const un210Dir = path.join(tmp, "real-uninstall-210");
-    materializeTagSkills("v2.1.0", path.join(un210Dir, ".agents", "skills"), { writeMarker: "hashed" });
-    const resUn210 = spawnSync(
+    // 3. Real unmodified latest prior release -> --uninstall without --force removes cleanly with exit 0
+    const unPriorDir = path.join(tmp, "real-uninstall-latest-prior");
+    materializeTagSkills(latestPriorTag, path.join(unPriorDir, ".agents", "skills"));
+    const resUnPrior = spawnSync(
       process.execPath,
-      [path.join(ROOT, "cli", "index.mjs"), "--uninstall", "--skill", "all", "--target", "agents", "--dir", un210Dir],
+      [path.join(ROOT, "cli", "index.mjs"), "--uninstall", "--skill", "all", "--target", "agents", "--dir", unPriorDir],
       { encoding: "utf8", env: strictEnv }
     );
     assert(
-      resUn210.status === 0 && !fs.existsSync(path.join(un210Dir, ".agents", "skills", "sevia-web-security")),
-      "real unmodified v2.1.0 install uninstalls cleanly without --force with exit 0"
+      resUnPrior.status === 0 && ALL_FIVE_SKILLS.every((s) => !fs.existsSync(path.join(unPriorDir, ".agents", "skills", s))),
+      `real unmodified ${latestPriorTag} install uninstalls cleanly without --force with exit 0`
     );
   }
+
+  // Advisory radar NVD CPE-aware filter eliminates third-party/false-KEV noise while catching core & un-enriched CVEs
+  const wlRes = validateWatchlist();
+  assert(wlRes.valid === true, `advisory watchlist + triaged-advisories validation passes (${JSON.stringify(wlRes.errors)})`);
+  const pgProbe = NVD_WATCHLIST.data.find((p) => p.keyword === "postgresql");
+  assert(
+    matchesNvdProbe(
+      {
+        descriptions: [{ lang: "en", value: "Sangoma Switchvox PBX using PostgreSQL allows RCE." }],
+        configurations: [{ nodes: [{ cpeMatch: [{ criteria: "cpe:2.3:a:sangoma:switchvox:7.0:*:*:*:*:*:*:*" }] }] }],
+      },
+      pgProbe
+    ) === false,
+    "NVD CPE filter rejects third-party Sangoma Switchvox false-KEV hit under postgresql probe"
+  );
+  assert(
+    matchesNvdProbe(
+      {
+        descriptions: [{ lang: "en", value: "Type confusion in PostgreSQL ALTER SET DATA TYPE." }],
+        configurations: [{ nodes: [{ cpeMatch: [{ criteria: "cpe:2.3:a:postgresql:postgresql:18.6:*:*:*:*:*:*:*" }] }] }],
+      },
+      pgProbe
+    ) === true,
+    "NVD CPE filter accepts genuine PostgreSQL engine CVE"
+  );
+  assert(
+    matchesNvdProbe(
+      {
+        descriptions: [{ lang: "en", value: "SQL injection in PostgreSQL pg_dump allows arbitrary SQL during restore." }],
+        configurations: [],
+      },
+      pgProbe
+    ) === true &&
+      matchesNvdProbe(
+        {
+          descriptions: [{ lang: "en", value: "FileGator 8.1.2 caches PostgreSQL SQL user lookups insecurely." }],
+          configurations: [],
+        },
+        pgProbe
+      ) === false,
+    "NVD un-enriched fallback matches genuine PostgreSQL core CVEs while rejecting unrelated third-party apps"
+  );
+  assert(
+    isTransientHttpStatus(429) === true &&
+      isTransientHttpStatus(503) === true &&
+      isTransientHttpStatus(404) === false &&
+      isTransientHttpStatus(403) === false &&
+      isTransientHttpStatus(520) === false,
+    "advisory radar retries only transient HTTP statuses (408/429/500-504), never permanent 4xx or 520"
+  );
+  assert(
+    shouldRetryFetchError(new SyntaxError("Unexpected token < in JSON")) === false &&
+      shouldRetryFetchError(new Error("HTTP 520 from https://example.com")) === false &&
+      shouldRetryFetchError(new Error("fetch failed", { cause: new Error("unexpected redirect") })) === false &&
+      shouldRetryFetchError(new TypeError("fetch failed")) === true,
+    "advisory radar never retries SyntaxError, non-transient HTTP status errors, or redirect rejections"
+  );
+  const fixedNow = Date.parse("2026-12-27T01:00:00Z");
+  assert(
+    parseRetryAfterMs("3", 1200, fixedNow) === 3000 &&
+      parseRetryAfterMs("Sun, 27 Dec 2026 01:00:04 GMT", 1200, fixedNow) === 4000 &&
+      parseRetryAfterMs("Sun, 27 Dec 2026 00:59:55 GMT", 1200, fixedNow) === 250 &&
+      parseRetryAfterMs("not-a-date", 1200, fixedNow) === 1200,
+    "parseRetryAfterMs parses both numeric seconds and RFC 9110 HTTP-date headers with safe bounds"
+  );
+  const valkeyProbe = NVD_WATCHLIST.data.find((p) => p.keyword === "valkey");
+  const argoProbe = NVD_WATCHLIST.cloud.find((p) => p.keyword === "argocd");
+  const ingressProbe = NVD_WATCHLIST.cloud.find((p) => p.keyword === "ingress-nginx");
+  assert(
+    matchesNvdProbe(
+      {
+        descriptions: [{ lang: "en", value: "Valkey cluster bus vulnerability." }],
+        configurations: [{ nodes: [{ cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:lfprojects:valkey:9.0.8:*:*:*:*:*:*:*" }] }] }],
+      },
+      valkeyProbe
+    ) === true &&
+      matchesNvdProbe(
+        {
+          descriptions: [{ lang: "en", value: "valkey-search uncontrolled recursion." }],
+          configurations: [{ nodes: [{ cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:lfprojects:valkey-search:1.3.0:*:*:*:*:*:*:*" }] }] }],
+        },
+        valkeyProbe
+      ) === true,
+    "NVD CPE filter matches authoritative lfprojects Valkey and valkey-search CPEs"
+  );
+  assert(
+    matchesNvdProbe(
+      {
+        descriptions: [{ lang: "en", value: "Third-party app running on PostgreSQL allows auth bypass." }],
+        configurations: [
+          {
+            operator: "AND",
+            nodes: [
+              { cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:acme:erp_app:1.0:*:*:*:*:*:*:*" }] },
+              { cpeMatch: [{ vulnerable: false, criteria: "cpe:2.3:a:postgresql:postgresql:18.6:*:*:*:*:*:*:*" }] },
+            ],
+          },
+        ],
+      },
+      pgProbe
+    ) === false,
+    "NVD CPE filter ignores vulnerable=false dependency nodes in AND configurations"
+  );
+  assert(
+    matchesNvdProbe(
+      {
+        descriptions: [{ lang: "en", value: "Argo Workflows template injection." }],
+        configurations: [{ nodes: [{ cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:argoproj:argo_workflows:3.5.0:*:*:*:*:*:*:*" }] }] }],
+      },
+      argoProbe
+    ) === false &&
+      matchesNvdProbe(
+        {
+          descriptions: [{ lang: "en", value: "Argo CD extension proxy header leak." }],
+          configurations: [{ nodes: [{ cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:argoproj:argo_cd:3.6.6:*:*:*:*:*:*:*" }] }] }],
+        },
+        argoProbe
+      ) === true &&
+      matchesNvdProbe(
+        {
+          descriptions: [{ lang: "en", value: "ingress-nginx annotation injection." }],
+          configurations: [{ nodes: [{ cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:kubernetes:ingress_nginx:1.12.0:*:*:*:*:*:*:*" }] }] }],
+        },
+        ingressProbe
+      ) === true,
+    "NVD CPE filter pins argo_cd (rejecting argo_workflows) and matches ingress_nginx underscore alias"
+  );
+  assert(
+    matchesNvdProbe(
+      { descriptions: [{ lang: "en", value: "Memory disclosure in PostgreSQL planner." }], configurations: [] },
+      pgProbe
+    ) === true &&
+      matchesNvdProbe(
+        { descriptions: [{ lang: "en", value: "In PostgreSQL versions before 20.1, privilege escalation occurs." }], configurations: [] },
+        pgProbe
+      ) === true,
+    "NVD un-enriched PostgreSQL fallback matches broader CNA titles and PostgreSQL 20+"
+  );
+
+  // CLI auto-detection recognizes ReferenceGrant, ApplicationSet, and PolicyException as cloud platform
+  const k8sPolicyOnlyDir = path.join(tmp, "k8s-policy-auto");
+  fs.mkdirSync(k8sPolicyOnlyDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(k8sPolicyOnlyDir, "appset.yaml"),
+    "apiVersion: argoproj.io/v1alpha1\nkind: ApplicationSet\nmetadata:\n  name: demo\n",
+    "utf8"
+  );
+  const k8sAutoRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", k8sPolicyOnlyDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  assert(
+    k8sAutoRes.status === 0 && JSON.parse(k8sAutoRes.stdout).platform === "cloud",
+    "CLI inventory --platform auto detects standalone ApplicationSet YAML as cloud platform"
+  );
+
+  // Hybrid desktop + SSR meta-framework repo (Tauri + @sveltejs/kit) auto-routes to both web and desktop
+  const hybridSsrDir = path.join(tmp, "hybrid-tauri-sveltekit");
+  fs.mkdirSync(hybridSsrDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(hybridSsrDir, "package.json"),
+    JSON.stringify({ dependencies: { "@sveltejs/kit": "^2.50.0", "@tauri-apps/api": "^2.10.0" } }),
+    "utf8"
+  );
+  const hybridSsrRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", hybridSsrDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const hybridSsrJson = JSON.parse(hybridSsrRes.stdout || "{}");
+  assert(
+    hybridSsrRes.status === 0 &&
+      Array.isArray(hybridSsrJson.platforms) &&
+      hybridSsrJson.platforms.includes("web") &&
+      hybridSsrJson.platforms.includes("desktop"),
+    "CLI inventory --platform auto detects hybrid Tauri + @sveltejs/kit repo as both web and desktop"
+  );
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {
