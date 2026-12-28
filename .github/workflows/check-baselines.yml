@@ -153,6 +153,7 @@ jobs:
       radar_ok: ${{ steps.summary.outputs.radar_ok }}
       radar_healthy: ${{ steps.summary.outputs.radar_healthy }}
       issue_body_gz_b64: ${{ steps.summary.outputs.issue_body_gz_b64 }}
+      degraded_comment_gz_b64: ${{ steps.summary.outputs.degraded_comment_gz_b64 }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -462,10 +463,23 @@ jobs:
             const issueBody = `${issueLines.join("\n")}\n`;
             const gzB64 = zlib.gzipSync(Buffer.from(issueBody, "utf8")).toString("base64");
 
+            const degradedLines = [
+              "<!-- sevia-radar-degraded-status -->",
+              `### Degraded Radar Run Notice (${today})`,
+              "",
+              `[Check Security Baselines](${runUrl}) completed with **${radarWarnings.length} upstream feed warning(s)**, so the open issue body above was left unchanged to avoid dropping leads from partial feeds:`,
+              "",
+              ...radarWarnings.slice(0, 8).map((w) => `- ${cleanText(w, 200)}`),
+              "",
+              "Once upstream feeds recover, the next run will refresh or close this rolling issue automatically.",
+              "",
+            ];
+            const degradedGzB64 = zlib.gzipSync(Buffer.from(degradedLines.join("\n"), "utf8")).toString("base64");
+
             if (process.env.GITHUB_OUTPUT) {
               fs.appendFileSync(
                 process.env.GITHUB_OUTPUT,
-                `has_issue_items=${hasIssueItems ? "true" : "false"}\nradar_ok=${radarOk ? "true" : "false"}\nradar_healthy=${radarHealthy ? "true" : "false"}\nissue_body_gz_b64=${gzB64}\n`,
+                `has_issue_items=${hasIssueItems ? "true" : "false"}\nradar_ok=${radarOk ? "true" : "false"}\nradar_healthy=${radarHealthy ? "true" : "false"}\nissue_body_gz_b64=${gzB64}\ndegraded_comment_gz_b64=${degradedGzB64}\n`,
                 "utf8"
               );
             }
@@ -481,14 +495,18 @@ jobs:
       - name: Decode rolling Security Radar issue payload
         env:
           ISSUE_BODY_GZ_B64: ${{ needs.radar.outputs.issue_body_gz_b64 }}
+          DEGRADED_COMMENT_GZ_B64: ${{ needs.radar.outputs.degraded_comment_gz_b64 }}
           ISSUE_BODY_FILE: ${{ runner.temp }}/rolling-issue.md
+          DEGRADED_COMMENT_FILE: ${{ runner.temp }}/degraded-comment.md
         run: |
           node -e '
             const fs = require("node:fs");
             const zlib = require("node:zlib");
-            const raw = Buffer.from(process.env.ISSUE_BODY_GZ_B64 || "", "base64");
-            const text = zlib.gunzipSync(raw, { maxOutputLength: 256 * 1024 }).toString("utf8");
-            fs.writeFileSync(process.env.ISSUE_BODY_FILE, text, "utf8");
+            const decode = (b64) => zlib.gunzipSync(Buffer.from(b64 || "", "base64"), { maxOutputLength: 256 * 1024 }).toString("utf8");
+            fs.writeFileSync(process.env.ISSUE_BODY_FILE, decode(process.env.ISSUE_BODY_GZ_B64), "utf8");
+            if (process.env.DEGRADED_COMMENT_GZ_B64) {
+              fs.writeFileSync(process.env.DEGRADED_COMMENT_FILE, decode(process.env.DEGRADED_COMMENT_GZ_B64), "utf8");
+            }
           '
 
       - name: Sync single rolling Security Radar issue
@@ -498,6 +516,7 @@ jobs:
           HAS_ITEMS: ${{ needs.radar.outputs.has_issue_items }}
           RADAR_HEALTHY: ${{ needs.radar.outputs.radar_healthy }}
           ISSUE_BODY_FILE: ${{ runner.temp }}/rolling-issue.md
+          DEGRADED_COMMENT_FILE: ${{ runner.temp }}/degraded-comment.md
           GH_REPO: ${{ github.repository }}
         run: |
           LABEL="security-radar"
@@ -525,6 +544,18 @@ jobs:
             GH_TOKEN="$FALLBACK_TOKEN" gh "$@"
           }
 
+          sync_degraded_comment() {
+            local issue_num="$1"
+            [ -f "$DEGRADED_COMMENT_FILE" ] || return 0
+            local comment_id
+            comment_id=$(run_gh api "repos/${GH_REPO}/issues/${issue_num}/comments?per_page=100" --jq '[.[] | select(.body | contains("<!-- sevia-radar-degraded-status -->"))][0].id // empty' || true)
+            if [ -n "$comment_id" ]; then
+              run_gh api -X PATCH "repos/${GH_REPO}/issues/comments/${comment_id}" -F "body=@${DEGRADED_COMMENT_FILE}" >/dev/null
+            else
+              run_gh issue comment "$issue_num" --body-file "$DEGRADED_COMMENT_FILE"
+            fi
+          }
+
           EXISTING=$(run_gh issue list --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
 
           if [ "$HAS_ITEMS" = "true" ]; then
@@ -542,12 +573,16 @@ jobs:
                 --body-file "$ISSUE_BODY_FILE"
             else
               echo "::warning title=Partial radar feed warning::Skipping in-place overwrite of open issue #${EXISTING} to avoid dropping leads from degraded upstream feeds."
+              sync_degraded_comment "$EXISTING"
             fi
           elif [ "$RADAR_HEALTHY" = "true" ] && [ -n "$EXISTING" ]; then
             run_gh issue edit "$EXISTING" \
               --title "$ISSUE_TITLE" \
               --body-file "$ISSUE_BODY_FILE"
             run_gh issue close "$EXISTING" --reason completed
+          elif [ -n "$EXISTING" ]; then
+            echo "::warning title=Partial radar feed warning::Skipping close/overwrite of open issue #${EXISTING} due to degraded upstream feeds."
+            sync_degraded_comment "$EXISTING"
           else
             echo "No actionable radar leads or radar degraded; leaving Issues tab untouched."
           fi

@@ -269,7 +269,7 @@ export const REPO_WATCHLIST = {
     "tauri-apps/tauri",
     "tauri-apps/plugins-workspace",
     "react-native-webview/react-native-webview",
-    "facebook/react-native",
+    "react/react-native",
     "expo/expo",
     "flutter/flutter",
     "ionic-team/capacitor",
@@ -301,7 +301,7 @@ export const REPO_WATCHLIST = {
     "valkey-io/valkey",
     "valkey-io/valkey-search",
     "mongodb/mongo",
-    "prisma/prisma",
+    "prisma/orm",
     "jackc/pgx",
     "pgjdbc/pgjdbc",
   ],
@@ -678,6 +678,33 @@ export function parseRetryAfterMs(headerVal, fallbackMs, nowMs = Date.now()) {
   return fallbackMs;
 }
 
+export function resolveSameOriginHttpsRedirect(currentUrl, locationHeader) {
+  if (!locationHeader) return null;
+  try {
+    const cur = new URL(currentUrl);
+    const next = new URL(String(locationHeader).trim(), cur);
+    if (cur.protocol !== "https:" || next.protocol !== "https:") return null;
+    if (next.origin !== cur.origin) return null;
+    if (next.username || next.password) return null;
+    return next.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function formatFetchError(err) {
+  if (!err) return "unknown fetch error";
+  const msg = String(err.message || "fetch error");
+  const causeMsg =
+    err.cause && typeof err.cause === "object"
+      ? String(err.cause.message || err.cause.code || "")
+      : "";
+  if (causeMsg && !msg.includes(causeMsg)) {
+    return `${msg} (${causeMsg})`;
+  }
+  return msg;
+}
+
 export function shouldRetryFetchError(err) {
   if (!err || err.noRetry === true || err instanceof SyntaxError) return false;
   const msg = String(err.message || "");
@@ -688,6 +715,8 @@ export function shouldRetryFetchError(err) {
   return true;
 }
 
+const MAX_SAME_ORIGIN_REDIRECTS = 2;
+
 async function fetchJsonWithMeta(url, options = {}) {
   const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts >= 1 ? options.maxAttempts : 3;
   const timeoutMs = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 25000;
@@ -695,20 +724,48 @@ async function fetchJsonWithMeta(url, options = {}) {
   let lastErr = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch(url, {
-        ...fetchOpts,
-        redirect: fetchOpts.redirect || "error",
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: {
-          "User-Agent": "sevia-advisory-radar/1.0",
-          ...(fetchOpts.headers || {}),
-        },
-      });
+      let currentUrl = url;
+      let res = null;
+      let hops = 0;
+      while (true) {
+        res = await fetch(currentUrl, {
+          ...fetchOpts,
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            "User-Agent": "sevia-advisory-radar/1.0",
+            ...(fetchOpts.headers || {}),
+          },
+        });
+        if (res.status >= 300 && res.status < 400 && [301, 302, 303, 307, 308].includes(res.status)) {
+          const location = res.headers.get("location");
+          if (res.body && typeof res.body.cancel === "function") {
+            res.body.cancel().catch(() => {});
+          }
+          const nextUrl = resolveSameOriginHttpsRedirect(currentUrl, location);
+          if (!nextUrl) {
+            const redirErr = new Error(
+              `Blocked redirect (HTTP ${res.status}) from ${currentUrl} -> ${location || "<missing>"}`
+            );
+            redirErr.noRetry = true;
+            throw redirErr;
+          }
+          if (hops >= MAX_SAME_ORIGIN_REDIRECTS) {
+            const hopErr = new Error(`Too many same-origin redirects (${hops}) from ${url}`);
+            hopErr.noRetry = true;
+            throw hopErr;
+          }
+          currentUrl = nextUrl;
+          hops++;
+          continue;
+        }
+        break;
+      }
       if (!res.ok) {
         const retryAfter = res.headers.get("retry-after");
         const rateLimitRemaining = res.headers.get("x-ratelimit-remaining");
         const isSecondaryRateLimit = res.status === 403 && Boolean(retryAfter);
-        const err = new Error(`HTTP ${res.status} from ${url}`);
+        const err = new Error(`HTTP ${res.status} from ${currentUrl}`);
         err.httpStatus = res.status;
         err.retryAfter = retryAfter;
         err.rateLimitRemaining = rateLimitRemaining;
@@ -722,7 +779,7 @@ async function fetchJsonWithMeta(url, options = {}) {
         err.noRetry = true;
         throw err;
       }
-      const text = await readBoundedText(res, url);
+      const text = await readBoundedText(res, currentUrl);
       return { data: JSON.parse(text), headers: res.headers };
     } catch (err) {
       lastErr = err;
@@ -961,11 +1018,11 @@ async function queryGithubRepoAdvisories(repos, cutoffMs) {
           ? "GitHub API rate limit exhausted."
           : "Set GITHUB_TOKEN to raise the GitHub API rate limit from 60/hr to 5,000/hr.";
         warnings.push(
-          `github_repo(${repo}): ${err.message}; bailing out early (${skipped} remaining repo(s) skipped). ${tokenHint}`
+          `github_repo(${repo}): ${formatFetchError(err)}; bailing out early (${skipped} remaining repo(s) skipped). ${tokenHint}`
         );
         break;
       }
-      warnings.push(`github_repo(${repo}): ${err.message}`);
+      warnings.push(`github_repo(${repo}): ${formatFetchError(err)}`);
     }
   }
   return { byRepo, warnings };
@@ -1105,7 +1162,7 @@ async function queryNvdProbes(probes, cutoffMs) {
           startIndex += step;
           if (vulns.length === 0 || startIndex >= totalResults) break;
         } catch (err) {
-          warnings.push(`nvd(${probe.keyword}): ${err.message}`);
+          warnings.push(`nvd(${probe.keyword}): ${formatFetchError(err)}`);
           break;
         }
       }
@@ -1147,7 +1204,7 @@ async function queryCisaKev() {
         warnings: [],
       };
     } catch (err) {
-      errors.push(`${url}: ${err.message}`);
+      errors.push(`${url}: ${formatFetchError(err)}`);
     }
   }
   return {
@@ -1206,7 +1263,7 @@ async function runRadar(opts) {
   const [vulnDetails, packagistExtra, ghRepoRes, nvdRes, kevRes] = await Promise.all([
     fetchVulnsWithConcurrency([...candidateIds], 8),
     queryPackagistAdvisories(packagistPkgs, cutoffMs).catch((err) => {
-      warnings.push(`packagist: ${err.message}`);
+      warnings.push(`packagist: ${formatFetchError(err)}`);
       return [];
     }),
     opts.noGithub

@@ -24,10 +24,13 @@ import { formatBaselineSummary } from "../scripts/check-baselines.mjs";
 import { filterPriorReleaseTags } from "../scripts/update-release-hashes.mjs";
 import {
   NVD_WATCHLIST,
+  REPO_WATCHLIST,
+  formatFetchError,
   isTransientHttpStatus,
   loadTriagedAdvisories,
   matchesNvdProbe,
   parseRetryAfterMs,
+  resolveSameOriginHttpsRedirect,
   resolveTriageStatus,
   shouldRetryFetchError,
   validateWatchlist,
@@ -3016,6 +3019,27 @@ try {
       parseRetryAfterMs("not-a-date", 1200, fixedNow) === 1200,
     "parseRetryAfterMs parses both numeric seconds and RFC 9110 HTTP-date headers with safe bounds"
   );
+  assert(
+    resolveSameOriginHttpsRedirect(
+      "https://api.github.com/repos/facebook/react-native/security-advisories?per_page=100",
+      "https://api.github.com/repositories/29028775/security-advisories?per_page=100"
+    ) === "https://api.github.com/repositories/29028775/security-advisories?per_page=100" &&
+      resolveSameOriginHttpsRedirect("https://api.github.com/repos/a/b", "/repositories/1/security-advisories") ===
+        "https://api.github.com/repositories/1/security-advisories" &&
+      resolveSameOriginHttpsRedirect("https://api.github.com/repos/a/b", "https://evil.example/steal") === null &&
+      resolveSameOriginHttpsRedirect("https://api.github.com/repos/a/b", "http://api.github.com/repos/a/b") === null &&
+      resolveSameOriginHttpsRedirect("https://api.github.com/repos/a/b", "https://user:pass@api.github.com/repos/a/b") === null,
+    "resolveSameOriginHttpsRedirect allows same-origin HTTPS redirects while blocking cross-origin, HTTP downgrade, and userinfo smuggling"
+  );
+  const fetchErrWithCause = new TypeError("fetch failed", { cause: new Error("ECONNRESET") });
+  assert(
+    formatFetchError(fetchErrWithCause) === "fetch failed (ECONNRESET)" &&
+      REPO_WATCHLIST.mobile.includes("react/react-native") &&
+      !REPO_WATCHLIST.mobile.includes("facebook/react-native") &&
+      REPO_WATCHLIST.data.includes("prisma/orm") &&
+      !REPO_WATCHLIST.data.includes("prisma/prisma"),
+    "formatFetchError exposes underlying cause and REPO_WATCHLIST uses canonical react/react-native and prisma/orm slugs"
+  );
   const valkeyProbe = NVD_WATCHLIST.data.find((p) => p.keyword === "valkey");
   const argoProbe = NVD_WATCHLIST.cloud.find((p) => p.keyword === "argocd");
   const ingressProbe = NVD_WATCHLIST.cloud.find((p) => p.keyword === "ingress-nginx");
@@ -3128,6 +3152,76 @@ try {
       hybridSsrJson.platforms.includes("web") &&
       hybridSsrJson.platforms.includes("desktop"),
     "CLI inventory --platform auto detects hybrid Tauri + @sveltejs/kit repo as both web and desktop"
+  );
+
+  // Ollama Docker Compose & shell repos auto-route to desktop via --platform auto and --doctor
+  const ollamaComposeDir = path.join(tmp, "ollama-compose-auto");
+  fs.mkdirSync(ollamaComposeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ollamaComposeDir, "docker-compose.yml"),
+    'services:\n  ollama:\n    image: ollama/ollama:latest\n    ports:\n      - "11434:11434"\n',
+    "utf8"
+  );
+  const ollamaComposeRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", ollamaComposeDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const ollamaComposeJson = JSON.parse(ollamaComposeRes.stdout || "{}");
+  assert(
+    ollamaComposeRes.status === 2 &&
+      Array.isArray(ollamaComposeJson.platforms) &&
+      ollamaComposeJson.platforms.includes("desktop") &&
+      ollamaComposeJson.platforms.includes("cloud") &&
+      ollamaComposeJson.results.desktop.red_flags.some((rf) => rf.id === "desktop_ollama_unauthenticated_exposure") &&
+      ollamaComposeJson.results.cloud.total_red_flags === 0,
+    "CLI inventory --platform auto routes Ollama docker-compose.yml to desktop+cloud, flags DSK-06 with exit 2, and avoids cloud double-flag"
+  );
+  const ollamaDoctor = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", ollamaComposeDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    ollamaDoctor.status === 0 && ollamaDoctor.stdout.includes("Desktop"),
+    "doctor detects Desktop stack for repo containing Ollama docker-compose.yml"
+  );
+
+  const ollamaShDir = path.join(tmp, "ollama-sh-auto");
+  fs.mkdirSync(ollamaShDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ollamaShDir, "launch.sh"),
+    "#!/bin/sh\ndocker run -d -p 11434:11434 ollama/ollama\n",
+    "utf8"
+  );
+  const ollamaShRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", ollamaShDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const ollamaShJson = JSON.parse(ollamaShRes.stdout || "{}");
+  assert(
+    ollamaShRes.status === 2 &&
+      ollamaShJson.platform === "desktop" &&
+      ollamaShJson.red_flags.some((rf) => rf.id === "desktop_ollama_unauthenticated_exposure"),
+    "CLI inventory --platform auto routes Ollama docker run shell script to desktop and flags DSK-06 with exit 2"
+  );
+
+  const ollamaSafeComposeDir = path.join(tmp, "ollama-safe-compose-auto");
+  fs.mkdirSync(ollamaSafeComposeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ollamaSafeComposeDir, "docker-compose.yml"),
+    'services:\n  ollama:\n    image: ollama/ollama:latest\n    ports:\n      - "127.0.0.1:11434:11434"\n',
+    "utf8"
+  );
+  const ollamaSafeComposeRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", ollamaSafeComposeDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(
+    ollamaSafeComposeRes.status === 0 && JSON.parse(ollamaSafeComposeRes.stdout || "{}").total_red_flags === 0,
+    "CLI inventory --platform auto exits 0 with 0 red flags on loopback-pinned Ollama docker-compose.yml"
   );
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");

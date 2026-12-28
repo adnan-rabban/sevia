@@ -85,6 +85,20 @@
       "disposition": "version_bump_only",
       "triaged_on": "2026-12-27",
       "reason": "Nuxt OOM crash via unbounded v-for expansion in server island rendering; framework patch handled via npm audit."
+    },
+    {
+      "id": "CVE-2026-139876",
+      "platforms": ["web"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-28",
+      "reason": "Axios 1.7.6 before 1.21.0 DoS via prototype-polluted unsubscribe in fetch signal cleanup; library patch handled via npm audit (prototype pollution defense covered by SEC-03)."
+    },
+    {
+      "id": "CVE-2026-159577",
+      "platforms": ["cloud"],
+      "disposition": "version_bump_only",
+      "triaged_on": "2026-12-28",
+      "reason": "Argo CD 0.4.0 before 3.1.0 improper array index validation in getURLRegex; already well below sevia-cloud-security/baselines.json floor (argo_cd_v3 3.6.7)."
     }
   ]
 }
