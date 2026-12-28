@@ -456,6 +456,20 @@ function detectStacks(dir) {
         const raw = readText(e.name);
         return Boolean(raw && QT_PRO_RE.test(raw));
       }
+      if (/^(?:\.?mcp\.json|claude_desktop_config\.json)$/i.test(e.name)) return true;
+      if (
+        /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i.test(e.name) ||
+        e.name.endsWith(".sh") ||
+        e.name.endsWith(".bash")
+      ) {
+        const raw = readText(e.name);
+        return Boolean(
+          raw &&
+            /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b|(?:^|[\s'"=])(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?=$|[\s'":@,;}\)\]])/i.test(
+              raw
+            )
+        );
+      }
       return false;
     });
     const plistCandidates = [];

@@ -124,6 +124,9 @@ const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapa
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
 const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.json5?$/i;
 const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
+const MCP_DESKTOP_CONFIG_RE = /^(?:\.?mcp\.json|claude_desktop_config\.json)$/i;
+const OLLAMA_DESKTOP_CONTENT_RE =
+  /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b|(?:^|[\s'"=])(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?=$|[\s'":@,;}\)\]])/i;
 const CLOUD_K8S_CONTENT_RE =
   /\bapiVersion\s*:[\s\S]{0,600}^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|PolicyException|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
 const CFN_CONTENT_RE = /^\s*AWSTemplateFormatVersion\s*:/m;
@@ -1090,6 +1093,7 @@ function detectTargetPlatforms(targetDir) {
       }
       if (
         TAURI_CONF_RE.test(name) ||
+        MCP_DESKTOP_CONFIG_RE.test(name) ||
         name === "snapcraft.yaml" ||
         name === "wails.json" ||
         name === "neutralino.config.json" ||
@@ -1130,6 +1134,12 @@ function detectTargetPlatforms(targetDir) {
         /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)
       ) {
         found.cloud = true;
+      }
+      if (!found.desktop && (COMPOSE_FILE_RE.test(name) || ((name.endsWith(".sh") || name.endsWith(".bash")) && !DETECT_TEST_DIR_RE.test(rel)))) {
+        const rawOllama = readSmallRegularFile(full);
+        if (rawOllama && OLLAMA_DESKTOP_CONTENT_RE.test(rawOllama)) {
+          found.desktop = true;
+        }
       }
       if ((name.endsWith(".yml") || name.endsWith(".yaml")) && !found.cloud) {
         const rawYaml = readSmallRegularFile(full);
