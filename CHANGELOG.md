@@ -2,6 +2,21 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.2.1] - 2026-12-28
+
+### Fixed
+- **`DSK-06` Ollama Docker Compose & `docker`/`podman run` exposure detection (`skills/sevia-desktop-security/scripts/desktop-guard.cjs`, `skills/sevia-desktop-security/resources/domains/local-ai-mcp.md`, `cli/index.mjs`, `cli/doctor.mjs`):**
+  - Extended `desktop_ollama_unauthenticated_exposure` (preserving the exact `40/40` rule cap and linear `O(N)` scanning) to detect official `ollama/ollama` images (including tags, digests, and `docker.io/` / `index.docker.io/` / `registry-1.docker.io/` prefixes, which bake in `ENV OLLAMA_HOST=0.0.0.0:11434`) publishing container port `11434` without a loopback host IP across Compose short/flow/multi-line-flow syntax (`"11434:11434"`, `"8080:11434"`, `"0.0.0.0:11434:11434"`, `"[::]:11434:11434"`, `- 11434`, `11434/tcp`, port ranges), Compose long syntax (`target: 11434` without loopback `host_ip`, key-order independent), Compose `network_mode: host`, and `docker`/`podman [container] run` (`-p`/`--publish`/`--network host`/`--net=host`, including combined short flags and bounded `\` line continuations).
+  - Preserved `0%` false positives on loopback bindings (`127.0.0.1`, `[::1]`, `::1`, `localhost`), `expose:`-only, no `ports`, unrelated services in the same Compose file, variable-interpolated ports (`${OLLAMA_PORT}`), non-official images, and host networking paired with explicit loopback `OLLAMA_HOST=127.0.0.1`.
+  - Updated `detectStacks()` (`local_ai_mcp` -> `resources/domains/local-ai-mcp.md`), Pass 2 `entry_points`, `cli/index.mjs` (`--platform auto`), and `cli/doctor.mjs` so repositories containing Ollama Compose or shell launch scripts automatically route to `desktop-guard.cjs`.
+  - Added 6 balanced regression fixtures (`tests/corpus-desktop/` -> `56` cases; `342` total across 5 platforms, `0` FP), hardened benchmark decoys, Compose/shell ReDoS fuzz probes (with dedicated `PARSER_BATCH_BUDGET_MS` for multi-line parser batches), and CLI auto-routing smoke tests; documented aliased/multi-line shell calls, custom `FROM ollama/ollama` Dockerfiles, and `${OLLAMA_PORT}` under *Intentional Pass 1 regex limits* in `README.md`.
+- **Weekly Security Radar bot 301-redirect resilience & degraded-run visibility (`scripts/check-advisories.mjs`, `scripts/triaged-advisories.json`, `.github/workflows/check-baselines.yml`):**
+  - Updated renamed upstream repositories in `REPO_WATCHLIST` (`facebook/react-native` -> `react/react-native`, `prisma/prisma` -> `prisma/orm`) so scheduled radar runs no longer degrade on GitHub `HTTP 301` redirects.
+  - Added `resolveSameOriginHttpsRedirect()` and `formatFetchError()`, switching `fetchJsonWithMeta()` to `redirect: "manual"` with up to 2 strict same-origin HTTPS hops (blocking cross-origin redirects, HTTP downgrades, and userinfo smuggling) while surfacing underlying `err.cause` details in warnings.
+  - Updated `.github/workflows/check-baselines.yml` to upsert a single rolling `<!-- sevia-radar-degraded-status -->` comment whenever upstream feed warnings prevent overwriting/closing the open Security Radar issue, and triaged confirmed `version_bump_only` advisories `CVE-2026-139876` and `CVE-2026-159577`.
+- **Canonical release digests (`cli/release-hashes.json`):**
+  - Appended canonical SHA-256 tree digests for `v2.2.0` (`16` published releases verified).
+
 ## [2.2.0] - 2026-12-28
 
 ### Added

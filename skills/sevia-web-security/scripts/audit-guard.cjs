@@ -1,5 +1,5 @@
 /**
- * audit-guard.cjs (sevia v2.2.0)
+ * audit-guard.cjs (sevia v2.2.1)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
