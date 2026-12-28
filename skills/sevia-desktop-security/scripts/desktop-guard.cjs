@@ -1,5 +1,5 @@
 /**
- * desktop-guard.cjs (sevia v2.2.0)
+ * desktop-guard.cjs (sevia v2.2.1)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency desktop attack-surface inventory and evidence-based findings validator.
  *
@@ -147,6 +147,27 @@ const PY_DESKTOP_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5|tkinter|customtkinter|Py
 const JVM_DESKTOP_RE = /\b(?:javafx|javax\.swing|org\.jetbrains\.compose|compose\.desktop|org\.cef\.|jcef|jpackage|JSObject)\b/;
 const MCP_DESKTOP_CONFIG_RE = /^(?:\.?mcp\.json|claude_desktop_config\.json)$/i;
 const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
+const OLLAMA_IMAGE_REF_RE =
+  /^(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?::[A-Za-z0-9._-]{1,128})?(?:@sha256:[0-9a-fA-F]{8,64})?$/i;
+const OLLAMA_ANY_MARKER_RE =
+  /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b|(?:^|[\s'"=])(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?=$|[\s'":@,;}\)\]])/i;
+const OLLAMA_LOOPBACK_HOST_RE =
+  /(?:['"]OLLAMA_HOST['"]|\bOLLAMA_HOST)\s*[:=]\s*['"]?(?:https?:\/\/)?(?:127(?:\.\d{1,3}){3}|\[::1\]|::1|localhost)(?::\d+)?\/?['"]?(?=$|[\s,;}\)\]])/i;
+const COMPOSE_TOP_NON_SERVICE_KEYS = new Set(['version', 'name', 'networks', 'volumes', 'configs', 'secrets', 'include']);
+const DOCKER_RUN_VALUE_FLAGS = new Set([
+  '-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-h', '--hostname',
+  '-u', '--user', '-w', '--workdir', '-l', '--label', '--label-file', '--entrypoint',
+  '--gpus', '--device', '--restart', '-m', '--memory', '--memory-swap', '--memory-reservation',
+  '--cpus', '--cpuset-cpus', '--platform', '--pull', '--add-host', '--dns', '--dns-search',
+  '--dns-opt', '--log-driver', '--log-opt', '--cap-add', '--cap-drop', '--security-opt',
+  '--pid', '--ipc', '--uts', '--userns', '--cgroupns', '--shm-size', '--tmpfs', '--ulimit',
+  '--health-cmd', '--health-interval', '--health-timeout', '--health-retries', '--stop-signal',
+  '--stop-timeout', '--expose', '--ip', '--ip6', '--link', '--mac-address', '--network-alias',
+  '--runtime', '--sysctl', '--volumes-from', '--cidfile', '--device-cgroup-rule', '--group-add',
+  '--isolation', '--kernel-memory', '--pids-limit', '--storage-opt', '--domainname', '--annotation',
+]);
+const MAX_SHELL_CONT_LINES = 25;
+
 function isOllamaConfigFile(ext, base) {
   if (ENV_TEMPLATE_FILE_RE.test(base)) return false;
   return (
@@ -157,6 +178,588 @@ function isOllamaConfigFile(ext, base) {
     ext === '.sh' ||
     ext === '.bash'
   );
+}
+
+function unquoteScalar(raw) {
+  const s = String(raw || '').trim();
+  if (s.length >= 2 && ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === "'" && s[s.length - 1] === "'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function isOllamaImageRef(raw) {
+  return OLLAMA_IMAGE_REF_RE.test(unquoteScalar(raw));
+}
+
+function isLoopbackHostIp(raw) {
+  let host = unquoteScalar(raw).toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  if (!host) return false;
+  if (host === 'localhost' || host === '::1' || host === '0:0:0:0:0:0:0:1') return true;
+  return /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+function portMatches11434(rawPort) {
+  const p = unquoteScalar(rawPort);
+  if (!p || p.includes('$')) return false;
+  if (p === '11434') return true;
+  const range = /^(\d{1,5})-(\d{1,5})$/.exec(p);
+  if (!range) return false;
+  const lo = Number(range[1]);
+  const hi = Number(range[2]);
+  return lo <= 11434 && 11434 <= hi;
+}
+
+function isExposedOllamaPortSpec(rawSpec) {
+  let spec = unquoteScalar(rawSpec);
+  if (!spec || spec.includes('$')) return false;
+  spec = spec.replace(/\/(?:tcp|udp|sctp)$/i, '').trim();
+  if (!spec) return false;
+  if (spec.startsWith('[')) {
+    const close = spec.indexOf(']');
+    if (close < 1 || spec[close + 1] !== ':') return false;
+    const hostIp = spec.slice(1, close);
+    if (isLoopbackHostIp(hostIp)) return false;
+    const restParts = spec.slice(close + 2).split(':');
+    if (restParts.length === 1) return portMatches11434(restParts[0]);
+    if (restParts.length === 2) return portMatches11434(restParts[1]);
+    return false;
+  }
+  const parts = spec.split(':');
+  if (parts.length === 1) return portMatches11434(parts[0]);
+  if (parts.length === 2) {
+    if (isLoopbackHostIp(parts[0])) return false;
+    return portMatches11434(parts[1]);
+  }
+  if (parts.length === 3) {
+    if (isLoopbackHostIp(parts[0])) return false;
+    return portMatches11434(parts[2]);
+  }
+  const lower = spec.toLowerCase();
+  if (lower.startsWith('::1:')) return false;
+  if (lower.startsWith(':::')) return portMatches11434(parts[parts.length - 1]);
+  return false;
+}
+
+function isExposedOllamaLongPort(targetVal, hostIpVal) {
+  if (targetVal === null || targetVal === undefined) return false;
+  const target = unquoteScalar(targetVal);
+  if (!target || target.includes('$') || !portMatches11434(target)) return false;
+  if (hostIpVal !== null && hostIpVal !== undefined) {
+    const hostIp = unquoteScalar(hostIpVal);
+    if (hostIp.includes('$')) return false;
+    if (hostIp && isLoopbackHostIp(hostIp)) return false;
+  }
+  return true;
+}
+
+function splitYamlFlowItems(raw) {
+  const items = [];
+  let cur = '';
+  let quote = null;
+  let braceDepth = 0;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      cur += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '{') braceDepth++;
+    else if (ch === '}' && braceDepth > 0) braceDepth--;
+    else if (ch === ',' && braceDepth === 0) {
+      if (cur.trim()) items.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) items.push(cur.trim());
+  return items;
+}
+
+function isExposedOllamaFlowObject(rawObj) {
+  const inner = rawObj.trim().replace(/^\{/, '').replace(/\}$/, '');
+  let targetVal = null;
+  let hostIpVal = null;
+  for (const pair of splitYamlFlowItems(inner)) {
+    const colon = pair.indexOf(':');
+    if (colon < 1) continue;
+    const k = unquoteScalar(pair.slice(0, colon)).toLowerCase();
+    const v = pair.slice(colon + 1).trim();
+    if (k === 'target') targetVal = v;
+    else if (k === 'host_ip') hostIpVal = v;
+  }
+  return isExposedOllamaLongPort(targetVal, hostIpVal);
+}
+
+function indentOfLine(line) {
+  let n = 0;
+  while (n < line.length && (line[n] === ' ' || line[n] === '\t')) n++;
+  return n;
+}
+
+function scanComposeOllamaExposure(codeLines) {
+  const hits = [];
+  const blocks = [];
+  let servicesIdx = -1;
+  let servicesIndent = 0;
+  for (let i = 0; i < codeLines.length; i++) {
+    const trimmed = codeLines[i].trim();
+    if (!trimmed) continue;
+    if (/^services\s*:\s*$/i.test(trimmed) && indentOfLine(codeLines[i]) === 0) {
+      servicesIdx = i;
+      servicesIndent = 0;
+      break;
+    }
+  }
+  if (servicesIdx >= 0) {
+    let serviceIndent = -1;
+    let cur = null;
+    for (let i = servicesIdx + 1; i < codeLines.length; i++) {
+      const line = codeLines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const ind = indentOfLine(line);
+      if (ind <= servicesIndent) {
+        if (cur) cur.end = i;
+        cur = null;
+        break;
+      }
+      if (serviceIndent < 0) serviceIndent = ind;
+      if (ind === serviceIndent && /^[A-Za-z0-9._-]+\s*:\s*(?:&[A-Za-z0-9._-]+)?\s*$/.test(trimmed)) {
+        if (cur) cur.end = i;
+        cur = { start: i, end: codeLines.length, serviceIndent };
+        blocks.push(cur);
+      }
+    }
+    if (cur && cur.end === codeLines.length) cur.end = codeLines.length;
+  } else {
+    let cur = null;
+    for (let i = 0; i < codeLines.length; i++) {
+      const line = codeLines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const ind = indentOfLine(line);
+      if (ind === 0) {
+        if (cur) cur.end = i;
+        cur = null;
+        const m = /^([A-Za-z0-9._-]+)\s*:\s*$/.exec(trimmed);
+        if (m && !COMPOSE_TOP_NON_SERVICE_KEYS.has(m[1].toLowerCase())) {
+          cur = { start: i, end: codeLines.length, serviceIndent: 0 };
+          blocks.push(cur);
+        }
+      }
+    }
+  }
+
+  for (const blk of blocks) {
+    let propIndent = -1;
+    let hasOllamaImage = false;
+    let hasLoopbackHost = false;
+    for (let i = blk.start + 1; i < blk.end; i++) {
+      const line = codeLines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const ind = indentOfLine(line);
+      if (propIndent < 0 && ind > blk.serviceIndent) propIndent = ind;
+      if (ind === propIndent) {
+        const imgM = /^image\s*:\s*(.+)$/i.exec(trimmed);
+        if (imgM && isOllamaImageRef(imgM[1])) hasOllamaImage = true;
+      }
+      if (OLLAMA_LOOPBACK_HOST_RE.test(line)) hasLoopbackHost = true;
+    }
+    if (!hasOllamaImage || propIndent < 0) continue;
+
+    for (let i = blk.start + 1; i < blk.end; i++) {
+      const line = codeLines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const ind = indentOfLine(line);
+      if (ind !== propIndent) continue;
+
+      const netM = /^network_mode\s*:\s*(.+)$/i.exec(trimmed);
+      if (netM) {
+        if (unquoteScalar(netM[1]).toLowerCase() === 'host' && !hasLoopbackHost) {
+          hits.push({
+            line: i + 1,
+            message:
+              'Ollama Docker Compose service uses network_mode: host without loopback OLLAMA_HOST, exposing unauthenticated port 11434 on all host interfaces',
+          });
+        }
+        continue;
+      }
+
+      const portsM = /^ports\s*:\s*(.*)$/i.exec(trimmed);
+      if (!portsM) continue;
+      const inlineVal = portsM[1].trim();
+      if (inlineVal.startsWith('[')) {
+        let flowText = inlineVal;
+        let flowEndLine = i;
+        if (!flowText.includes(']')) {
+          const maxFlowEnd = Math.min(blk.end, i + 12);
+          for (let f = i + 1; f < maxFlowEnd; f++) {
+            flowText += ` ${codeLines[f].trim()}`;
+            flowEndLine = f;
+            if (codeLines[f].includes(']')) break;
+          }
+        }
+        const closeIdx = flowText.lastIndexOf(']');
+        const listBody = closeIdx > 0 ? flowText.slice(1, closeIdx) : flowText.slice(1);
+        for (const item of splitYamlFlowItems(listBody)) {
+          const exposed = item.startsWith('{') ? isExposedOllamaFlowObject(item) : isExposedOllamaPortSpec(item);
+          if (exposed) {
+            hits.push({
+              line: i + 1,
+              message:
+                'Ollama Docker Compose service publishes port 11434 without a loopback host IP (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
+            });
+            break;
+          }
+        }
+        i = flowEndLine;
+        continue;
+      }
+
+      let j = i + 1;
+      while (j < blk.end) {
+        const subLine = codeLines[j];
+        const subTrim = subLine.trim();
+        if (!subTrim) {
+          j++;
+          continue;
+        }
+        const subInd = indentOfLine(subLine);
+        if (subInd < propIndent || (subInd === propIndent && !subTrim.startsWith('-'))) break;
+        const dashM = /^-\s*(.*)$/.exec(subTrim);
+        if (!dashM) {
+          j++;
+          continue;
+        }
+        const dashInd = subInd;
+        const rest = dashM[1].trim();
+        let itemEnd = j + 1;
+        while (itemEnd < blk.end) {
+          const nextLine = codeLines[itemEnd];
+          const nextTrim = nextLine.trim();
+          if (!nextTrim) {
+            itemEnd++;
+            continue;
+          }
+          const nextInd = indentOfLine(nextLine);
+          if (nextInd < dashInd || (nextInd === dashInd && nextTrim.startsWith('-')) || nextInd <= propIndent) {
+            if (nextInd < propIndent || (nextInd === propIndent && !nextTrim.startsWith('-')) || nextInd <= dashInd) {
+              break;
+            }
+          }
+          itemEnd++;
+        }
+
+        if (rest.startsWith('{')) {
+          if (isExposedOllamaFlowObject(rest)) {
+            hits.push({
+              line: j + 1,
+              message:
+                'Ollama Docker Compose service publishes port 11434 without a loopback host IP (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
+            });
+          }
+        } else if (
+          rest === '' ||
+          /^(?:target|published|host_ip|protocol|mode|name|app_protocol)\s*:/i.test(rest)
+        ) {
+          let targetVal = null;
+          let targetLine = j + 1;
+          let hostIpVal = null;
+          const inspectKv = (kvText, lineNum) => {
+            const tM = /^target\s*:\s*(.+)$/i.exec(kvText);
+            if (tM) {
+              targetVal = tM[1].trim();
+              targetLine = lineNum;
+            }
+            const hM = /^host_ip\s*:\s*(.+)$/i.exec(kvText);
+            if (hM) hostIpVal = hM[1].trim();
+          };
+          if (rest) inspectKv(rest, j + 1);
+          for (let k = j + 1; k < itemEnd; k++) {
+            const kt = codeLines[k].trim();
+            if (kt) inspectKv(kt, k + 1);
+          }
+          if (isExposedOllamaLongPort(targetVal, hostIpVal)) {
+            hits.push({
+              line: targetLine,
+              message:
+                'Ollama Docker Compose service publishes port 11434 without a loopback host_ip (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
+            });
+          }
+        } else if (isExposedOllamaPortSpec(rest)) {
+          hits.push({
+            line: j + 1,
+            message:
+              'Ollama Docker Compose service publishes port 11434 without a loopback host IP (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
+          });
+        }
+        j = itemEnd;
+      }
+      i = j - 1;
+    }
+  }
+  return hits;
+}
+
+function hasTrailingBackslashContinuation(line) {
+  let end = line.length - 1;
+  while (end >= 0 && (line[end] === ' ' || line[end] === '\t')) end--;
+  if (end < 0 || line[end] !== '\\') return false;
+  let slashes = 0;
+  while (end >= 0 && line[end] === '\\') {
+    slashes++;
+    end--;
+  }
+  return slashes % 2 === 1;
+}
+
+function tokenizeShellSegment(text, lineIdx) {
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
+    if (i >= text.length) break;
+    const ch = text[i];
+    if (ch === ';') {
+      tokens.push({ sep: true, val: ';', lineIdx });
+      i++;
+      continue;
+    }
+    if ((ch === '&' && text[i + 1] === '&') || (ch === '|' && text[i + 1] === '|')) {
+      tokens.push({ sep: true, val: text.slice(i, i + 2), lineIdx });
+      i += 2;
+      continue;
+    }
+    if (ch === '|') {
+      tokens.push({ sep: true, val: '|', lineIdx });
+      i++;
+      continue;
+    }
+    let val = '';
+    let quote = null;
+    while (i < text.length) {
+      const c = text[i];
+      if (quote) {
+        if (quote === '"' && c === '\\' && i + 1 < text.length) {
+          val += text[i + 1];
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          quote = null;
+          i++;
+          continue;
+        }
+        val += c;
+        i++;
+        continue;
+      }
+      if (c === ' ' || c === '\t' || c === ';' || c === '|') break;
+      if (c === '&' && text[i + 1] === '&') break;
+      if (c === '"' || c === "'") {
+        quote = c;
+        i++;
+        continue;
+      }
+      if (c === '\\' && i + 1 < text.length) {
+        val += text[i + 1];
+        i += 2;
+        continue;
+      }
+      val += c;
+      i++;
+    }
+    if (val) tokens.push({ sep: false, val, lineIdx });
+  }
+  return tokens;
+}
+
+function analyzeShellCommandTokens(cmdTokens, hits) {
+  if (cmdTokens.length < 3) return;
+  let idx = 0;
+  let hasLoopbackHost = false;
+  while (idx < cmdTokens.length) {
+    const t = cmdTokens[idx].val;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
+      if (OLLAMA_LOOPBACK_HOST_RE.test(t)) hasLoopbackHost = true;
+      idx++;
+      continue;
+    }
+    const baseCmd = t.split('/').pop().toLowerCase();
+    if (baseCmd === 'sudo' || baseCmd === 'env' || baseCmd === 'exec' || baseCmd === 'nohup' || baseCmd === 'command') {
+      idx++;
+      while (idx < cmdTokens.length && cmdTokens[idx].val.startsWith('-')) {
+        const flag = cmdTokens[idx].val;
+        idx++;
+        if ((baseCmd === 'sudo' && (flag === '-u' || flag === '-g' || flag === '-C')) || (baseCmd === 'env' && flag === '-u')) {
+          idx++;
+        }
+      }
+      continue;
+    }
+    break;
+  }
+  if (idx >= cmdTokens.length) return;
+  const bin = cmdTokens[idx].val.split('/').pop().toLowerCase();
+  if (bin !== 'docker' && bin !== 'podman') return;
+  idx++;
+  if (idx < cmdTokens.length && cmdTokens[idx].val === 'container') idx++;
+  if (idx >= cmdTokens.length || cmdTokens[idx].val !== 'run') return;
+  idx++;
+
+  const publishedPorts = [];
+  let hostNetLine = null;
+  let imageToken = null;
+  while (idx < cmdTokens.length) {
+    const tok = cmdTokens[idx];
+    const t = tok.val;
+    if (t === '--') {
+      if (idx + 1 < cmdTokens.length) imageToken = cmdTokens[idx + 1].val;
+      break;
+    }
+    if (!t.startsWith('-') || t === '-') {
+      imageToken = t;
+      break;
+    }
+    if (t === '-p' || t === '--publish' || /^-[ditP]+p$/.test(t)) {
+      if (idx + 1 < cmdTokens.length) {
+        publishedPorts.push({ val: cmdTokens[idx + 1].val, lineIdx: tok.lineIdx });
+        idx += 2;
+        continue;
+      }
+      idx++;
+      continue;
+    }
+    if (t.startsWith('--publish=')) {
+      publishedPorts.push({ val: t.slice('--publish='.length), lineIdx: tok.lineIdx });
+      idx++;
+      continue;
+    }
+    if (t.startsWith('-p=')) {
+      publishedPorts.push({ val: t.slice(3), lineIdx: tok.lineIdx });
+      idx++;
+      continue;
+    }
+    if (/^-p(?:\d|\[|:)/.test(t)) {
+      publishedPorts.push({ val: t.slice(2), lineIdx: tok.lineIdx });
+      idx++;
+      continue;
+    }
+    if (t === '--network' || t === '--net') {
+      if (idx + 1 < cmdTokens.length) {
+        if (cmdTokens[idx + 1].val.toLowerCase() === 'host') hostNetLine = tok.lineIdx + 1;
+        idx += 2;
+        continue;
+      }
+      idx++;
+      continue;
+    }
+    if (/^--(?:network|net)=host$/i.test(t)) {
+      hostNetLine = tok.lineIdx + 1;
+      idx++;
+      continue;
+    }
+    if (t === '-e' || t === '--env') {
+      if (idx + 1 < cmdTokens.length) {
+        if (OLLAMA_LOOPBACK_HOST_RE.test(cmdTokens[idx + 1].val)) hasLoopbackHost = true;
+        idx += 2;
+        continue;
+      }
+      idx++;
+      continue;
+    }
+    if (t.startsWith('-e=') || t.startsWith('--env=')) {
+      const envVal = t.slice(t.indexOf('=') + 1);
+      if (OLLAMA_LOOPBACK_HOST_RE.test(envVal)) hasLoopbackHost = true;
+      idx++;
+      continue;
+    }
+    if (t.includes('=')) {
+      idx++;
+      continue;
+    }
+    if (DOCKER_RUN_VALUE_FLAGS.has(t)) {
+      idx += 2;
+      continue;
+    }
+    idx++;
+  }
+
+  if (!imageToken || !isOllamaImageRef(imageToken)) return;
+  for (const p of publishedPorts) {
+    if (isExposedOllamaPortSpec(p.val)) {
+      hits.push({
+        line: p.lineIdx + 1,
+        message:
+          'Docker/Podman publishes Ollama container port 11434 without a loopback host IP (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
+      });
+    }
+  }
+  if (hostNetLine !== null && !hasLoopbackHost) {
+    hits.push({
+      line: hostNetLine,
+      message:
+        'Docker/Podman runs Ollama container with --network host without loopback OLLAMA_HOST, exposing unauthenticated port 11434 on all host interfaces',
+    });
+  }
+}
+
+function scanShellOllamaExposure(codeLines) {
+  const hits = [];
+  let i = 0;
+  while (i < codeLines.length) {
+    const raw = codeLines[i];
+    if (!raw || !raw.trim()) {
+      i++;
+      continue;
+    }
+    const tokens = [];
+    let span = 0;
+    let curIdx = i;
+    while (curIdx < codeLines.length && span < MAX_SHELL_CONT_LINES) {
+      const seg = codeLines[curIdx];
+      const continued = hasTrailingBackslashContinuation(seg);
+      const cleanSeg = continued ? seg.replace(/\\\s*$/, '') : seg;
+      const segTokens = tokenizeShellSegment(cleanSeg, curIdx);
+      for (const tk of segTokens) tokens.push(tk);
+      curIdx++;
+      span++;
+      if (!continued) break;
+    }
+    i = curIdx;
+
+    let cmd = [];
+    for (const tk of tokens) {
+      if (tk.sep) {
+        if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
+        cmd = [];
+      } else {
+        cmd.push(tk);
+      }
+    }
+    if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
+  }
+  return hits;
+}
+
+function scanOllamaDockerExposure(codeLines, ext, base) {
+  if (COMPOSE_FILE_RE.test(base)) return scanComposeOllamaExposure(codeLines);
+  if (ext === '.sh' || ext === '.bash') return scanShellOllamaExposure(codeLines);
+  return [];
 }
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
 const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
@@ -1690,7 +2293,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
       const ext = path.extname(e.base).toLowerCase();
       if (!isOllamaConfigFile(ext, e.base)) return false;
       const raw = getCachedText(e.full, fileCache);
-      return Boolean(raw && /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b/.test(raw));
+      return Boolean(raw && OLLAMA_ANY_MARKER_RE.test(raw));
     })
   ) {
     stacks.add('local_ai_mcp');
@@ -2422,6 +3025,37 @@ function buildInventory(targetDir = '.', options = {}) {
         }
       }
     });
+
+    if (
+      applicableRedFlags.some((rf) => rf.id === 'desktop_ollama_unauthenticated_exposure') &&
+      (COMPOSE_FILE_RE.test(base) || ext === '.sh' || ext === '.bash')
+    ) {
+      const dockerHits = scanOllamaDockerExposure(codeLines, ext, base);
+      const seenOllamaLines = new Set(
+        redFlags
+          .filter((rf) => rf.file === safeRel && rf.id === 'desktop_ollama_unauthenticated_exposure')
+          .map((rf) => rf.line)
+      );
+      for (const hit of dockerHits) {
+        if (seenOllamaLines.has(hit.line)) continue;
+        seenOllamaLines.add(hit.line);
+        redFlags.push({
+          id: 'desktop_ollama_unauthenticated_exposure',
+          rule: 'DSK-06',
+          signal: 'HIGH_RISK_PATTERN',
+          requires_falsification: true,
+          file: safeRel,
+          line: hit.line,
+          message: hit.message,
+        });
+      }
+      // Surface ollama/ollama lines in Compose/shell as Pass 2 entry points even when ports use variables (${OLLAMA_PORT})
+      for (let idx = 0; idx < codeLines.length; idx++) {
+        if (codeLines[idx] && OLLAMA_ANY_MARKER_RE.test(codeLines[idx]) && !scanCode) {
+          entryPoints.push({ file: safeRel, line: idx + 1, categories: ['desktop_os_sandbox_or_privilege'] });
+        }
+      }
+    }
   }
 
   const summaryByCategory = {};
@@ -3489,6 +4123,105 @@ function runSelfTest() {
     assert(
       ollamaCfgInv.red_flags.filter((rf) => rf.id === 'qt_webengine_insecure_setting').length === 2,
       'flags QtWebEngine sandbox disable in .cc (QByteArray/QProcessEnvironment.insert) and Python setdefault'
+    );
+
+    // Docker Compose & docker/podman run Ollama port publishing / network_mode: host exposure (default ENV OLLAMA_HOST=0.0.0.0:11434)
+    const ollamaDockerVulnDir = path.join(tmpCov, 'ollama-docker-vuln');
+    fs.mkdirSync(ollamaDockerVulnDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ollamaDockerVulnDir, 'docker-compose.yml'),
+      [
+        'services:',
+        '  ollama_short:',
+        '    image: ollama/ollama:latest',
+        '    ports:',
+        '      - "11434:11434"',
+        '      - "8080:11434"',
+        '      - "0.0.0.0:11434:11434"',
+        '      - 11434',
+        '  ollama_long:',
+        '    ports:',
+        '      - target: 11434',
+        '        published: "11434"',
+        '    image: docker.io/ollama/ollama@sha256:0123456789abcdef',
+        '  ollama_hostnet:',
+        '    image: index.docker.io/ollama/ollama:rocm',
+        '    network_mode: host',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaDockerVulnDir, 'run.sh'),
+      [
+        '#!/bin/sh',
+        'docker run -d -p 11434:11434 ollama/ollama',
+        'podman run \\',
+        '  --publish=0.0.0.0:8080:11434 \\',
+        '  docker.io/ollama/ollama:latest',
+        'docker container run --network host ollama/ollama:0.5.4',
+      ].join('\n') + '\n'
+    );
+    const ollamaDockerVulnInv = buildInventory(ollamaDockerVulnDir, { maxEntries: 0, maxRedFlags: 0 });
+    const dockerVulnFlags = ollamaDockerVulnInv.red_flags.filter((rf) => rf.id === 'desktop_ollama_unauthenticated_exposure');
+    assert(
+      ollamaDockerVulnInv.detected_stacks.includes('local_ai_mcp') &&
+        ollamaDockerVulnInv.recommended_resources.includes('resources/domains/local-ai-mcp.md') &&
+        dockerVulnFlags.length === 9,
+      `flags all 9 Ollama Docker Compose (short/long/hostnet) and docker/podman run exposures (got ${dockerVulnFlags.length})`
+    );
+
+    const ollamaDockerSafeDir = path.join(tmpCov, 'ollama-docker-safe');
+    fs.mkdirSync(ollamaDockerSafeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ollamaDockerSafeDir, 'docker-compose.yml'),
+      [
+        'services:',
+        '  ollama_loopback:',
+        '    image: ollama/ollama:latest',
+        '    ports:',
+        '      - "127.0.0.1:11434:11434"',
+        '      - "[::1]:11434:11434"',
+        '      - target: 11434',
+        '        published: "11434"',
+        '        host_ip: 127.0.0.1',
+        '      - host_ip: "::1"',
+        '        target: 11434',
+        '  ollama_expose_only:',
+        '    image: ollama/ollama:latest',
+        '    expose:',
+        '      - "11434"',
+        '  ollama_no_ports:',
+        '    image: ollama/ollama:latest',
+        '  ollama_hostnet_loopback:',
+        '    image: ollama/ollama:latest',
+        '    network_mode: host',
+        '    environment:',
+        '      - OLLAMA_HOST=127.0.0.1:11434',
+        '  ollama_var_port:',
+        '    image: ollama/ollama:latest',
+        '    ports:',
+        '      - "${OLLAMA_PORT}:11434"',
+        '  other_service:',
+        '    image: nginx:latest',
+        '    ports:',
+        '      - "11434:11434"',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaDockerSafeDir, 'run.sh'),
+      [
+        '#!/bin/sh',
+        '# docker run -d -p 11434:11434 ollama/ollama',
+        'docker run -d -p 127.0.0.1:11434:11434 ollama/ollama',
+        'podman run -d --publish=[::1]:11434:11434 docker.io/ollama/ollama:latest',
+        'docker run --network host -e OLLAMA_HOST=127.0.0.1:11434 ollama/ollama',
+        'docker run -d -p 11434:11434 myorg/ollama-proxy:latest',
+        'docker run -d -p 11434:11434 nginx:latest && docker run -d -p 127.0.0.1:11434:11434 ollama/ollama',
+      ].join('\n') + '\n'
+    );
+    const ollamaDockerSafeInv = buildInventory(ollamaDockerSafeDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      ollamaDockerSafeInv.red_flags.length === 0 && ollamaDockerSafeInv.entry_points.length > 0,
+      `0 FP on loopback/expose-only/no-ports/other-service/hostnet-loopback/var-port Ollama Docker configs (got ${ollamaDockerSafeInv.red_flags.length} flags)`
     );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });

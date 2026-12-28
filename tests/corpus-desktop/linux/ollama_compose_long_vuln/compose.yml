@@ -1,0 +1,9 @@
+services:
+  ollama_long:
+    image: docker.io/ollama/ollama@sha256:0123456789abcdef
+    ports:
+      - target: 11434
+        published: "11434"
+  ollama_hostnet:
+    image: ollama/ollama:rocm
+    network_mode: host

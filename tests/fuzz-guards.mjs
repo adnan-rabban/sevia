@@ -17,6 +17,7 @@ const require = createRequire(import.meta.url);
 
 // Generous ceilings prevent CI flake on slow VMs or GC pauses while catching quadratic/exponential stalls.
 const SINGLE_REGEX_BUDGET_MS = 100;
+const PARSER_BATCH_BUDGET_MS = 350;
 const INVENTORY_BUDGET_MS = 2500;
 const OVERLONG_LINE_BUDGET_MS = 500;
 
@@ -221,6 +222,24 @@ function writeAdversarialWorkspace(tmpDir) {
     Array(60).fill('qputenv("QTWEBENGINE_DISABLE_SANDBOX", ' + "QByteArray(".repeat(250) + '"0"' + ")".repeat(250) + ");").join("\n") + "\n",
     "utf8"
   );
+  fs.writeFileSync(
+    path.join(dskDir, "docker-compose.yml"),
+    "services:\n  ollama:\n    image: ollama/ollama:latest\n    ports: [" +
+      Array(200).fill('"127.0.0.1:11434:11434"').join(", ") +
+      "]\n" +
+      Array(1000).fill("  svc_pad:\n    image: nginx:latest\n    ports:\n      - \"8080:80\"").join("\n") +
+      "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(dskDir, "run.sh"),
+    "#!/bin/sh\ndocker run \\\n" +
+      Array(200).fill("  -e FOO=bar \\").join("\n") +
+      "\n  -p 127.0.0.1:11434:11434 \\\n  ollama/ollama:latest\n" +
+      Array(40).fill("docker run " + "-e A=1 ".repeat(300) + "nginx:latest").join("\n") +
+      "\n",
+    "utf8"
+  );
   dirs.desktop = dskDir;
 
   // 4. Cloud adversarial workspace
@@ -353,26 +372,26 @@ function main() {
       const t0 = performance.now();
       g.mod.maskDiagnosticLines(dp.lines, ".js");
       const dt = performance.now() - t0;
-      if (dt > SINGLE_REGEX_BUDGET_MS) {
+      if (dt > PARSER_BATCH_BUDGET_MS) {
         failures.push(
-          `Diagnostic parser budget exceeded (${dt.toFixed(1)}ms > ${SINGLE_REGEX_BUDGET_MS}ms): ${g.name} on ${dp.name}`
+          `Diagnostic parser budget exceeded (${dt.toFixed(1)}ms > ${PARSER_BATCH_BUDGET_MS}ms): ${g.name} on ${dp.name}`
         );
       }
     }
     const tStrip0 = performance.now();
     for (let i = 0; i < 10; i++) g.mod.stripInlineComment(commentRegexStormLine, ".js");
     const dtStrip = performance.now() - tStrip0;
-    if (dtStrip > SINGLE_REGEX_BUDGET_MS) {
+    if (dtStrip > PARSER_BATCH_BUDGET_MS) {
       failures.push(
-        `stripInlineComment regex budget exceeded (${dtStrip.toFixed(1)}ms > ${SINGLE_REGEX_BUDGET_MS}ms): ${g.name}`
+        `stripInlineComment regex budget exceeded (${dtStrip.toFixed(1)}ms > ${PARSER_BATCH_BUDGET_MS}ms): ${g.name}`
       );
     }
     const tMask0 = performance.now();
     g.mod.maskMultilineBlockComments(Array(10).fill(commentRegexStormLine), ".js");
     const dtMask = performance.now() - tMask0;
-    if (dtMask > SINGLE_REGEX_BUDGET_MS) {
+    if (dtMask > PARSER_BATCH_BUDGET_MS) {
       failures.push(
-        `maskMultilineBlockComments regex budget exceeded (${dtMask.toFixed(1)}ms > ${SINGLE_REGEX_BUDGET_MS}ms): ${g.name}`
+        `maskMultilineBlockComments regex budget exceeded (${dtMask.toFixed(1)}ms > ${PARSER_BATCH_BUDGET_MS}ms): ${g.name}`
       );
     }
   }

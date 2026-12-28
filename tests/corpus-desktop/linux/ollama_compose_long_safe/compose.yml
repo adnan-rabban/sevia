@@ -1,0 +1,18 @@
+services:
+  ollama_long_loopback:
+    image: docker.io/ollama/ollama:latest
+    ports:
+      - target: 11434
+        published: "11434"
+        host_ip: 127.0.0.1
+      - host_ip: "::1"
+        target: 11434
+  ollama_hostnet_loopback:
+    image: ollama/ollama:latest
+    network_mode: host
+    environment:
+      - OLLAMA_HOST=127.0.0.1:11434
+  ollama_var_port:
+    image: ollama/ollama:latest
+    ports:
+      - "${OLLAMA_PORT}:11434"

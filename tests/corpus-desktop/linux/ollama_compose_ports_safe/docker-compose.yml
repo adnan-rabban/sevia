@@ -1,0 +1,16 @@
+services:
+  ollama_loopback:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:11434:11434"
+      - "[::1]:11434:11434"
+  ollama_internal:
+    image: ollama/ollama:latest
+    expose:
+      - "11434"
+  ollama_private:
+    image: ollama/ollama:latest
+  gateway:
+    image: nginx:latest
+    ports:
+      - "11434:11434"

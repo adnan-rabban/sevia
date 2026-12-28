@@ -525,6 +525,69 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "QtWebEngine keeps Chromium sandbox enabled (value '0') and produces 0 FP"
+    },
+    {
+      "id": "desktop-ollama-compose-short-ports",
+      "stack": "linux",
+      "file": "linux/ollama_compose_ports_vuln/docker-compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Docker Compose publishes official ollama/ollama port 11434 without loopback host IP"
+    },
+    {
+      "id": "desktop-safe-ollama-compose-short-ports",
+      "stack": "linux",
+      "file": "linux/ollama_compose_ports_safe/docker-compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Ollama binds loopback 127.0.0.1/[::1], uses expose-only/no-ports, and unrelated nginx service publishes 11434 (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-compose-long-and-hostnet",
+      "stack": "linux",
+      "file": "linux/ollama_compose_long_vuln/compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Docker Compose long syntax target 11434 without loopback host_ip and network_mode: host on ollama/ollama"
+    },
+    {
+      "id": "desktop-safe-ollama-compose-long-and-hostnet",
+      "stack": "linux",
+      "file": "linux/ollama_compose_long_safe/compose.yml",
+      "line": 5,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Long syntax pins host_ip to loopback, host network sets loopback OLLAMA_HOST, and ${OLLAMA_PORT} deferred to Pass 2 (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-docker-podman-run",
+      "stack": "linux",
+      "file": "linux/ollama_docker_run_vuln.sh",
+      "line": 2,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Shell script publishes ollama/ollama port 11434 or uses --network host via docker/podman run"
+    },
+    {
+      "id": "desktop-safe-ollama-docker-podman-run",
+      "stack": "linux",
+      "file": "linux/ollama_docker_run_safe.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "docker/podman run pins 127.0.0.1/[::1] or loopback OLLAMA_HOST on host network without cross-command bleed (0 FP)"
     }
   ]
 }

@@ -1,0 +1,8 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+      - "8080:11434"
+      - "0.0.0.0:11434:11434"
+      - 11434
