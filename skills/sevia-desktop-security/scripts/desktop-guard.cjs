@@ -148,11 +148,14 @@ const JVM_DESKTOP_RE = /\b(?:javafx|javax\.swing|org\.jetbrains\.compose|compose
 const MCP_DESKTOP_CONFIG_RE = /^(?:\.?mcp\.json|claude_desktop_config\.json)$/i;
 const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
 const OLLAMA_IMAGE_REF_RE =
-  /^(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?::[A-Za-z0-9._-]{1,128})?(?:@sha256:[0-9a-fA-F]{8,64})?$/i;
+  /^(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?::[A-Za-z0-9._$:?+={}-]{1,128})?(?:@sha256:[0-9a-fA-F]{8,64})?$/i;
 const OLLAMA_ANY_MARKER_RE =
   /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b|(?:^|[\s'"=])(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?=$|[\s'":@,;}\)\]])/i;
 const OLLAMA_LOOPBACK_HOST_RE =
   /(?:['"]OLLAMA_HOST['"]|\bOLLAMA_HOST)\s*[:=]\s*['"]?(?:https?:\/\/)?(?:127(?:\.\d{1,3}){3}|\[::1\]|::1|localhost)(?::\d+)?\/?['"]?(?=$|[\s,;}\)\]])/i;
+const VAR_DEFAULT_RE = /(?<!\$)\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}${]{0,128})\}/g;
+const SHELL_LEADING_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']);
+const MAX_SHELL_NESTING = 32;
 const COMPOSE_TOP_NON_SERVICE_KEYS = new Set(['version', 'name', 'networks', 'volumes', 'configs', 'secrets', 'include']);
 const DOCKER_RUN_VALUE_FLAGS = new Set([
   '-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-h', '--hostname',
@@ -211,8 +214,14 @@ function portMatches11434(rawPort) {
   return lo <= 11434 && 11434 <= hi;
 }
 
+function resolveVarDefaults(raw) {
+  const s = String(raw || '');
+  if (!s.includes('${')) return s;
+  return s.replace(VAR_DEFAULT_RE, '$1');
+}
+
 function isExposedOllamaPortSpec(rawSpec) {
-  let spec = unquoteScalar(rawSpec);
+  let spec = resolveVarDefaults(unquoteScalar(rawSpec));
   if (!spec || spec.includes('$')) return false;
   spec = spec.replace(/\/(?:tcp|udp|sctp)$/i, '').trim();
   if (!spec) return false;
@@ -244,10 +253,10 @@ function isExposedOllamaPortSpec(rawSpec) {
 
 function isExposedOllamaLongPort(targetVal, hostIpVal) {
   if (targetVal === null || targetVal === undefined) return false;
-  const target = unquoteScalar(targetVal);
+  const target = resolveVarDefaults(unquoteScalar(targetVal));
   if (!target || target.includes('$') || !portMatches11434(target)) return false;
   if (hostIpVal !== null && hostIpVal !== undefined) {
-    const hostIp = unquoteScalar(hostIpVal);
+    const hostIp = resolveVarDefaults(unquoteScalar(hostIpVal));
     if (hostIp.includes('$')) return false;
     if (hostIp && isLoopbackHostIp(hostIp)) return false;
   }
@@ -366,6 +375,7 @@ function scanComposeOllamaExposure(codeLines) {
     let propIndent = -1;
     let hasOllamaImage = false;
     let hasLoopbackHost = false;
+    let hasNoneNetwork = false;
     for (let i = blk.start + 1; i < blk.end; i++) {
       const line = codeLines[i];
       const trimmed = line.trim();
@@ -375,6 +385,8 @@ function scanComposeOllamaExposure(codeLines) {
       if (ind === propIndent) {
         const imgM = /^image\s*:\s*(.+)$/i.exec(trimmed);
         if (imgM && isOllamaImageRef(imgM[1])) hasOllamaImage = true;
+        const netModeM = /^network_mode\s*:\s*(.+)$/i.exec(trimmed);
+        if (netModeM && unquoteScalar(netModeM[1]).toLowerCase() === 'none') hasNoneNetwork = true;
       }
       if (OLLAMA_LOOPBACK_HOST_RE.test(line)) hasLoopbackHost = true;
     }
@@ -400,7 +412,7 @@ function scanComposeOllamaExposure(codeLines) {
       }
 
       const portsM = /^ports\s*:\s*(.*)$/i.exec(trimmed);
-      if (!portsM) continue;
+      if (!portsM || hasNoneNetwork) continue;
       const inlineVal = portsM[1].trim();
       if (inlineVal.startsWith('[')) {
         let flowText = inlineVal;
@@ -527,65 +539,316 @@ function hasTrailingBackslashContinuation(line) {
   return slashes % 2 === 1;
 }
 
-function tokenizeShellSegment(text, lineIdx) {
-  const tokens = [];
+function extractHeredocDelimiters(lineText) {
+  if (!lineText || !lineText.includes('<<')) return [];
+  const delims = [];
+  let quote = null;
+  let arithDepth = 0;
   let i = 0;
-  while (i < text.length) {
-    while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
-    if (i >= text.length) break;
-    const ch = text[i];
-    if (ch === ';') {
-      tokens.push({ sep: true, val: ';', lineIdx });
-      i++;
-      continue;
-    }
-    if ((ch === '&' && text[i + 1] === '&') || (ch === '|' && text[i + 1] === '|')) {
-      tokens.push({ sep: true, val: text.slice(i, i + 2), lineIdx });
-      i += 2;
-      continue;
-    }
-    if (ch === '|') {
-      tokens.push({ sep: true, val: '|', lineIdx });
-      i++;
-      continue;
-    }
-    let val = '';
-    let quote = null;
-    while (i < text.length) {
-      const c = text[i];
-      if (quote) {
-        if (quote === '"' && c === '\\' && i + 1 < text.length) {
-          val += text[i + 1];
-          i += 2;
-          continue;
-        }
-        if (c === quote) {
-          quote = null;
-          i++;
-          continue;
-        }
-        val += c;
-        i++;
-        continue;
-      }
-      if (c === ' ' || c === '\t' || c === ';' || c === '|') break;
-      if (c === '&' && text[i + 1] === '&') break;
-      if (c === '"' || c === "'") {
-        quote = c;
-        i++;
-        continue;
-      }
-      if (c === '\\' && i + 1 < text.length) {
-        val += text[i + 1];
+  while (i < lineText.length) {
+    const ch = lineText[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < lineText.length) {
         i += 2;
         continue;
       }
-      val += c;
+      if (ch === quote) quote = null;
       i++;
+      continue;
     }
-    if (val) tokens.push({ sep: false, val, lineIdx });
+    if (ch === '\\' && i + 1 < lineText.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (ch === '(' && lineText[i + 1] === '(') {
+      arithDepth++;
+      i += 2;
+      continue;
+    }
+    if (arithDepth > 0 && ch === ')' && lineText[i + 1] === ')') {
+      arithDepth--;
+      i += 2;
+      continue;
+    }
+    if (arithDepth === 0 && ch === '<' && lineText[i + 1] === '<') {
+      if (lineText[i + 2] === '<') {
+        i += 3;
+        continue;
+      }
+      let j = i + 2;
+      let stripTabs = false;
+      if (lineText[j] === '-') {
+        stripTabs = true;
+        j++;
+      }
+      while (j < lineText.length && (lineText[j] === ' ' || lineText[j] === '\t')) j++;
+      let delim = '';
+      let wasQuoted = false;
+      let dQuote = null;
+      while (j < lineText.length) {
+        const dc = lineText[j];
+        if (dQuote) {
+          if (dQuote === '"' && dc === '\\' && j + 1 < lineText.length) {
+            delim += lineText[j + 1];
+            j += 2;
+            continue;
+          }
+          if (dc === dQuote) {
+            dQuote = null;
+            j++;
+            continue;
+          }
+          delim += dc;
+          j++;
+          continue;
+        }
+        if (
+          dc === ' ' ||
+          dc === '\t' ||
+          dc === ';' ||
+          dc === '|' ||
+          dc === '&' ||
+          dc === '(' ||
+          dc === ')' ||
+          dc === '<' ||
+          dc === '>'
+        ) {
+          break;
+        }
+        if (dc === "'" || dc === '"') {
+          dQuote = dc;
+          wasQuoted = true;
+          j++;
+          continue;
+        }
+        if (dc === '\\' && j + 1 < lineText.length) {
+          wasQuoted = true;
+          delim += lineText[j + 1];
+          j += 2;
+          continue;
+        }
+        delim += dc;
+        j++;
+      }
+      if (!dQuote && delim && (wasQuoted || !/^\d+$/.test(delim))) {
+        delims.push({ delim, stripTabs });
+      }
+      i = j;
+      continue;
+    }
+    i++;
   }
-  return tokens;
+  return delims;
+}
+
+function buildHeredocLineIndex(codeLines) {
+  const exact = new Map();
+  const tabStripped = new Map();
+  for (let idx = 0; idx < codeLines.length; idx++) {
+    const line = codeLines[idx];
+    if (!line) continue;
+    let list = exact.get(line);
+    if (!list) {
+      list = [];
+      exact.set(line, list);
+    }
+    list.push(idx);
+    const stripped = line.replace(/^\t+/, '');
+    if (stripped !== line) {
+      let sList = tabStripped.get(stripped);
+      if (!sList) {
+        sList = [];
+        tabStripped.set(stripped, sList);
+      }
+      sList.push(idx);
+    }
+  }
+  return { exact, tabStripped };
+}
+
+function findNextLineIndex(indices, minIdx) {
+  if (!indices || indices.length === 0) return -1;
+  let lo = 0;
+  let hi = indices.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (indices[mid] >= minIdx) {
+      ans = indices[mid];
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return ans;
+}
+
+function tokenizeShellCommandGroup(text, lineNumbers) {
+  const rootStream = [];
+  const streams = [rootStream];
+  const frames = [{ stream: rootStream, quote: null, curVal: '', curLineIdx: -1, inWord: false, kind: 'root' }];
+  let linePos = 0;
+  const currentLine = () => lineNumbers[Math.min(linePos, lineNumbers.length - 1)];
+  const flushFrameWord = (frame) => {
+    if (frame.inWord) {
+      frame.stream.push({ sep: false, val: frame.curVal, lineIdx: frame.curLineIdx >= 0 ? frame.curLineIdx : currentLine() });
+      frame.curVal = '';
+      frame.curLineIdx = -1;
+      frame.inWord = false;
+    }
+  };
+
+  let pos = 0;
+  while (pos < text.length) {
+    const top = frames[frames.length - 1];
+    const ch = text[pos];
+    if (ch === '\n') {
+      if (!top.quote) flushFrameWord(top);
+      linePos++;
+      pos++;
+      continue;
+    }
+    const lineIdx = currentLine();
+    if (top.quote) {
+      if (top.quote === '"' && ch === '$' && text[pos + 1] === '(' && text[pos + 2] !== '(') {
+        if (!top.inWord) top.curLineIdx = lineIdx;
+        top.inWord = true;
+        top.curVal += '$(...)';
+        if (frames.length < MAX_SHELL_NESTING) {
+          const subStream = [];
+          streams.push(subStream);
+          frames.push({ stream: subStream, quote: null, curVal: '', curLineIdx: -1, inWord: false, kind: 'cmdsub' });
+        }
+        pos += 2;
+        continue;
+      }
+      if (top.quote === '"' && ch === '\\' && pos + 1 < text.length) {
+        if (text[pos + 1] === '\n') {
+          linePos++;
+        } else {
+          if (!top.inWord) top.curLineIdx = lineIdx;
+          top.inWord = true;
+          top.curVal += text[pos + 1];
+        }
+        pos += 2;
+        continue;
+      }
+      if (ch === top.quote) {
+        top.quote = null;
+        pos++;
+        continue;
+      }
+      if (!top.inWord) top.curLineIdx = lineIdx;
+      top.inWord = true;
+      top.curVal += ch;
+      pos++;
+      continue;
+    }
+
+    if (ch === ' ' || ch === '\t') {
+      flushFrameWord(top);
+      pos++;
+      continue;
+    }
+    if (ch === ';') {
+      flushFrameWord(top);
+      top.stream.push({ sep: true, val: ';', lineIdx });
+      pos++;
+      continue;
+    }
+    if ((ch === '&' && text[pos + 1] === '&') || (ch === '|' && text[pos + 1] === '|')) {
+      flushFrameWord(top);
+      top.stream.push({ sep: true, val: text.slice(pos, pos + 2), lineIdx });
+      pos += 2;
+      continue;
+    }
+    if (ch === '|') {
+      flushFrameWord(top);
+      top.stream.push({ sep: true, val: '|', lineIdx });
+      pos++;
+      continue;
+    }
+    if (ch === '$' && text[pos + 1] === '(' && text[pos + 2] !== '(') {
+      if (!top.inWord) top.curLineIdx = lineIdx;
+      top.inWord = true;
+      top.curVal += '$(...)';
+      if (frames.length < MAX_SHELL_NESTING) {
+        const subStream = [];
+        streams.push(subStream);
+        frames.push({ stream: subStream, quote: null, curVal: '', curLineIdx: -1, inWord: false, kind: 'cmdsub' });
+      }
+      pos += 2;
+      continue;
+    }
+    if (ch === '(') {
+      flushFrameWord(top);
+      top.stream.push({ sep: true, val: '(', lineIdx });
+      if (frames.length < MAX_SHELL_NESTING) {
+        frames.push({ stream: top.stream, quote: null, curVal: '', curLineIdx: -1, inWord: false, kind: 'paren' });
+      }
+      pos++;
+      continue;
+    }
+    if (ch === ')') {
+      flushFrameWord(top);
+      if (frames.length > 1) {
+        const popped = frames.pop();
+        if (popped.kind === 'paren') popped.stream.push({ sep: true, val: ')', lineIdx });
+      } else {
+        top.stream.push({ sep: true, val: ')', lineIdx });
+      }
+      pos++;
+      continue;
+    }
+    if (ch === '`') {
+      if (top.kind === 'backtick' && frames.length > 1) {
+        flushFrameWord(top);
+        frames.pop();
+      } else {
+        if (!top.inWord) top.curLineIdx = lineIdx;
+        top.inWord = true;
+        top.curVal += '`...`';
+        if (frames.length < MAX_SHELL_NESTING) {
+          const subStream = [];
+          streams.push(subStream);
+          frames.push({ stream: subStream, quote: null, curVal: '', curLineIdx: -1, inWord: false, kind: 'backtick' });
+        }
+      }
+      pos++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (!top.inWord) top.curLineIdx = lineIdx;
+      top.inWord = true;
+      top.quote = ch;
+      pos++;
+      continue;
+    }
+    if (ch === '\\' && pos + 1 < text.length) {
+      if (text[pos + 1] === '\n') {
+        linePos++;
+      } else {
+        if (!top.inWord) top.curLineIdx = lineIdx;
+        top.inWord = true;
+        top.curVal += text[pos + 1];
+      }
+      pos += 2;
+      continue;
+    }
+    if (!top.inWord) top.curLineIdx = lineIdx;
+    top.inWord = true;
+    top.curVal += ch;
+    pos++;
+  }
+  while (frames.length > 0) {
+    flushFrameWord(frames.pop());
+  }
+  return streams;
 }
 
 function analyzeShellCommandTokens(cmdTokens, hits) {
@@ -594,13 +857,24 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
   let hasLoopbackHost = false;
   while (idx < cmdTokens.length) {
     const t = cmdTokens[idx].val;
+    if (SHELL_LEADING_KEYWORDS.has(t)) {
+      idx++;
+      continue;
+    }
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
       if (OLLAMA_LOOPBACK_HOST_RE.test(t)) hasLoopbackHost = true;
       idx++;
       continue;
     }
     const baseCmd = t.split('/').pop().toLowerCase();
-    if (baseCmd === 'sudo' || baseCmd === 'env' || baseCmd === 'exec' || baseCmd === 'nohup' || baseCmd === 'command') {
+    if (
+      baseCmd === 'sudo' ||
+      baseCmd === 'env' ||
+      baseCmd === 'exec' ||
+      baseCmd === 'nohup' ||
+      baseCmd === 'command' ||
+      baseCmd === 'time'
+    ) {
       idx++;
       while (idx < cmdTokens.length && cmdTokens[idx].val.startsWith('-')) {
         const flag = cmdTokens[idx].val;
@@ -623,6 +897,7 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
 
   const publishedPorts = [];
   let hostNetLine = null;
+  let networkMode = null;
   let imageToken = null;
   while (idx < cmdTokens.length) {
     const tok = cmdTokens[idx];
@@ -654,22 +929,24 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
       idx++;
       continue;
     }
-    if (/^-p(?:\d|\[|:)/.test(t)) {
+    if (/^-p(?:\d|\[|:|\$)/.test(t)) {
       publishedPorts.push({ val: t.slice(2), lineIdx: tok.lineIdx });
       idx++;
       continue;
     }
     if (t === '--network' || t === '--net') {
       if (idx + 1 < cmdTokens.length) {
-        if (cmdTokens[idx + 1].val.toLowerCase() === 'host') hostNetLine = tok.lineIdx + 1;
+        networkMode = cmdTokens[idx + 1].val.toLowerCase();
+        hostNetLine = networkMode === 'host' ? tok.lineIdx + 1 : null;
         idx += 2;
         continue;
       }
       idx++;
       continue;
     }
-    if (/^--(?:network|net)=host$/i.test(t)) {
-      hostNetLine = tok.lineIdx + 1;
+    if (/^--(?:network|net)=/i.test(t)) {
+      networkMode = t.slice(t.indexOf('=') + 1).toLowerCase();
+      hostNetLine = networkMode === 'host' ? tok.lineIdx + 1 : null;
       idx++;
       continue;
     }
@@ -700,13 +977,15 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
   }
 
   if (!imageToken || !isOllamaImageRef(imageToken)) return;
-  for (const p of publishedPorts) {
-    if (isExposedOllamaPortSpec(p.val)) {
-      hits.push({
-        line: p.lineIdx + 1,
-        message:
-          'Docker/Podman publishes Ollama container port 11434 without a loopback host IP (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
-      });
+  if (networkMode !== 'none') {
+    for (const p of publishedPorts) {
+      if (isExposedOllamaPortSpec(p.val)) {
+        hits.push({
+          line: p.lineIdx + 1,
+          message:
+            'Docker/Podman publishes Ollama container port 11434 without a loopback host IP (image defaults to OLLAMA_HOST=0.0.0.0:11434), exposing unauthenticated API on all interfaces',
+        });
+      }
     }
   }
   if (hostNetLine !== null && !hasLoopbackHost) {
@@ -720,6 +999,7 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
 
 function scanShellOllamaExposure(codeLines) {
   const hits = [];
+  let heredocIndex = null;
   let i = 0;
   while (i < codeLines.length) {
     const raw = codeLines[i];
@@ -727,31 +1007,50 @@ function scanShellOllamaExposure(codeLines) {
       i++;
       continue;
     }
-    const tokens = [];
+    const joinedParts = [];
+    const lineNumbers = [];
+    const pendingHeredocs = [];
     let span = 0;
     let curIdx = i;
     while (curIdx < codeLines.length && span < MAX_SHELL_CONT_LINES) {
       const seg = codeLines[curIdx];
+      const hds = extractHeredocDelimiters(seg);
+      for (const hd of hds) pendingHeredocs.push(hd);
       const continued = hasTrailingBackslashContinuation(seg);
       const cleanSeg = continued ? seg.replace(/\\\s*$/, '') : seg;
-      const segTokens = tokenizeShellSegment(cleanSeg, curIdx);
-      for (const tk of segTokens) tokens.push(tk);
+      joinedParts.push(cleanSeg);
+      lineNumbers.push(curIdx);
       curIdx++;
       span++;
       if (!continued) break;
     }
     i = curIdx;
 
-    let cmd = [];
-    for (const tk of tokens) {
-      if (tk.sep) {
-        if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
-        cmd = [];
-      } else {
-        cmd.push(tk);
+    const streams = tokenizeShellCommandGroup(joinedParts.join('\n'), lineNumbers);
+    for (const tokens of streams) {
+      let cmd = [];
+      for (const tk of tokens) {
+        if (tk.sep) {
+          if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
+          cmd = [];
+        } else {
+          cmd.push(tk);
+        }
+      }
+      if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
+    }
+
+    for (const hd of pendingHeredocs) {
+      if (i >= codeLines.length) break;
+      if (!heredocIndex) heredocIndex = buildHeredocLineIndex(codeLines);
+      const exactHit = findNextLineIndex(heredocIndex.exact.get(hd.delim), i);
+      const tabHit = hd.stripTabs ? findNextLineIndex(heredocIndex.tabStripped.get(hd.delim), i) : -1;
+      let closeIdx = exactHit;
+      if (tabHit >= 0 && (closeIdx < 0 || tabHit < closeIdx)) closeIdx = tabHit;
+      if (closeIdx >= i) {
+        i = closeIdx + 1;
       }
     }
-    if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
   }
   return hits;
 }
@@ -4222,6 +4521,100 @@ function runSelfTest() {
     assert(
       ollamaDockerSafeInv.red_flags.length === 0 && ollamaDockerSafeInv.entry_points.length > 0,
       `0 FP on loopback/expose-only/no-ports/other-service/hostnet-loopback/var-port Ollama Docker configs (got ${ollamaDockerSafeInv.red_flags.length} flags)`
+    );
+
+    // Parameterized image tags, variable port defaults, shell wrappers, --network none / network_mode: none, and heredoc tracking
+    const ollamaFollowupVulnDir = path.join(tmpCov, 'ollama-followup-vuln');
+    fs.mkdirSync(ollamaFollowupVulnDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ollamaFollowupVulnDir, 'docker-compose.yml'),
+      [
+        'services:',
+        '  ollama_var_tag:',
+        '    image: ollama/ollama:${OLLAMA_DOCKER_TAG-latest}',
+        '    ports:',
+        '      - "11434:11434"',
+        '  ollama_var_defaults:',
+        '    image: ollama/ollama:${TAG:-0.5.4}@sha256:0123456789abcdef',
+        '    ports:',
+        '      - "${OLLAMA_PORT:-11434}:11434"',
+        '      - "${BIND:-0.0.0.0}:11434:11434"',
+        '      - target: "${TARGET:-11434}"',
+        '        host_ip: "${BIND:-0.0.0.0}"',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaFollowupVulnDir, 'wrappers.sh'),
+      [
+        '#!/bin/sh',
+        'ID=$(docker run -d -p 11434:11434 ollama/ollama:${TAG:-latest})',
+        'ID2="$(docker run -d -v "$(pwd)/models:/root/.ollama" -p "${OLLAMA_PORT:-11434}:11434" ollama/ollama:$TAG)"',
+        '(docker run -d -p 11434:11434 ollama/ollama)',
+        'if true; then docker run -d -p 11434:11434 ollama/ollama; fi',
+        'if ! docker run -d -p 11434:11434 ollama/ollama; then exit 1; fi',
+        'time -p docker run -d -p${OLLAMA_PORT-11434}:11434 ollama/ollama',
+        'MASK=$(( 1 << 2 ))',
+        'docker run -d -p 11434:11434 ollama/ollama',
+        'cat <<UNTERMINATED_DELIM',
+        'docker run -d -p 11434:11434 ollama/ollama',
+      ].join('\n') + '\n'
+    );
+    const ollamaFollowupVulnInv = buildInventory(ollamaFollowupVulnDir, { maxEntries: 0, maxRedFlags: 0 });
+    const followupVulnFlags = ollamaFollowupVulnInv.red_flags.filter((rf) => rf.id === 'desktop_ollama_unauthenticated_exposure');
+    assert(
+      followupVulnFlags.length === 12,
+      `flags all 12 parameterized-tag, variable-default, shell-wrapper, and non-heredoc Ollama exposures (got ${followupVulnFlags.length})`
+    );
+
+    const ollamaFollowupSafeDir = path.join(tmpCov, 'ollama-followup-safe');
+    fs.mkdirSync(ollamaFollowupSafeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ollamaFollowupSafeDir, 'docker-compose.yml'),
+      [
+        'services:',
+        '  ollama_safe_defaults:',
+        '    image: ollama/ollama:${OLLAMA_DOCKER_TAG-latest}',
+        '    ports:',
+        '      - "${BIND:-127.0.0.1}:11434:11434"',
+        '      - "${BIND-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"',
+        '      - "${OLLAMA_BIND:-127.0.0.1:11434}:11434"',
+        '      - "${OLLAMA_PORT}:11434"',
+        '      - "${OLLAMA_PORT:?must set}:11434"',
+        '      - "$${OLLAMA_PORT:-11434}:11434"',
+        '      - target: 11434',
+        '        host_ip: "${BIND:-127.0.0.1}"',
+        '  ollama_none_before:',
+        '    image: ollama/ollama:${TAG:-latest}',
+        '    network_mode: none',
+        '    ports:',
+        '      - "11434:11434"',
+        '  ollama_none_after:',
+        '    image: ollama/ollama:latest',
+        '    ports:',
+        '      - "11434:11434"',
+        '    network_mode: none',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(ollamaFollowupSafeDir, 'safe-wrappers.sh'),
+      [
+        '#!/bin/sh',
+        'docker run --network none -p 11434:11434 ollama/ollama',
+        'docker run -p 11434:11434 --net=none ollama/ollama:${TAG:-latest}',
+        'echo \'$(docker run -d -p 11434:11434 ollama/ollama)\'',
+        'ID=$(docker run -d -p "${BIND:-127.0.0.1}:11434:11434" ollama/ollama:${TAG:-latest})',
+        'cat <<\'EOF\'',
+        '  docker run -p 11434:11434 ollama/ollama',
+        'EOF',
+        'cat <<-\'END_HELP\'',
+        '  docker run -p 11434:11434 ollama/ollama',
+        '\tEND_HELP',
+      ].join('\n') + '\n'
+    );
+    const ollamaFollowupSafeInv = buildInventory(ollamaFollowupSafeDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      ollamaFollowupSafeInv.red_flags.length === 0,
+      `0 FP on loopback variable defaults, network_mode: none, --network none, single-quoted cmdsub, and heredoc bodies (got ${ollamaFollowupSafeInv.red_flags.length} flags)`
     );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
