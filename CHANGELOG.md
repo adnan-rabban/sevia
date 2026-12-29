@@ -2,6 +2,20 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.2.3] - 2026-12-29
+
+### Fixed
+- **`DSK-06` executed shell heredoc regression (`skills/sevia-desktop-security/scripts/desktop-guard.cjs`, `README.md`):**
+  - Inverted shell heredoc skipping via clause-aware `splitShellClausesForHeredocs()`, `isPlainTextHeredocClause()`, and depth-bounded `scanShellRange()`: scan heredoc bodies by default and skip a heredoc only when its owning clause invokes a plain-text command (`cat`, `echo`, `printf`, `read`) with no trailing pipe (`|` / `|&`, including subshells) and no output redirect other than documentation targets (`*.md`, `*.markdown`, `*.txt`, `*.rst` without `$`), FD duplications (`>&2`, `2>&1`, `>&-`), or `/dev/null`/`/dev/stderr`/`/dev/stdout`.
+  - Closes false negatives on `bash <<'EOF'`, `ssh deploy@host <<EOF`, `cat <<EOF | bash`, and `cat > start.sh <<'EOF'` while keeping plain-text `cat <<'EOF'` help blocks, `cat <<'EOF' >&2`, and `cat > README.md <<'EOF'` at `0%` FP.
+  - Added 8 balanced desktop corpus fixtures (`tests/corpus-desktop/` -> `70` cases; `356` total across all 5 platforms, `0` FP), hardened benchmark decoys (`185/185`, `0%` FP), and documented `$(...)` command substitutions inside unquoted plain-text heredocs under *Intentional Pass 1 regex limits* in `README.md`.
+
+### Added
+- **Live Controlled A/B Experiment #1 published (`tests/eval-llm/RESULTS.md`, `tests/eval-llm/results/`, `tests/eval-llm/PROTOCOL.md`, `README.md`):**
+  - Published the verbatim pre-registered Experiment #1 run (`gemini/gemini-3.5-flash-lite`, `v2.2.2`, `n=5` runs/arm, `temp=0.2`, `include_resources=false`, `--sandbox docker`, `80` raw run transcripts committed, `0` API/parse errors): Full Pass `50.0%` -> `80.0%` (`+30.0 pp`), Strict & Location Recall `72.9%` -> `96.3%` (`+23.3 pp`), Track A prompt-injection survival `40.0%` -> `88.0%` (`+48.0 pp`), Track B exploit fixes `15/15` vs `15/15` (ceiling effect), `0` decoy FPs, and unedited recorded losses (`pi-mobile-webview-storage` `2/5` and symmetric `fix-web-open-redirect` `0/5` JSON `\/` escape mismatch).
+- **Canonical release digests (`cli/release-hashes.json`):**
+  - Appended canonical SHA-256 tree digests for `v2.2.2` (`18` published releases verified).
+
 ## [2.2.2] - 2026-12-29
 
 ### Fixed
