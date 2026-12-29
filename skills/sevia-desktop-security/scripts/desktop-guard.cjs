@@ -155,7 +155,10 @@ const OLLAMA_LOOPBACK_HOST_RE =
   /(?:['"]OLLAMA_HOST['"]|\bOLLAMA_HOST)\s*[:=]\s*['"]?(?:https?:\/\/)?(?:127(?:\.\d{1,3}){3}|\[::1\]|::1|localhost)(?::\d+)?\/?['"]?(?=$|[\s,;}\)\]])/i;
 const VAR_DEFAULT_RE = /(?<!\$)\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}${]{0,128})\}/g;
 const SHELL_LEADING_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']);
+const PLAIN_TEXT_HEREDOC_CMDS = new Set(['cat', 'echo', 'printf', 'read']);
+const PLAIN_TEXT_DOC_EXT_RE = /\.(?:md|markdown|txt|rst)$/i;
 const MAX_SHELL_NESTING = 32;
+const MAX_HEREDOC_SCAN_DEPTH = 4;
 const COMPOSE_TOP_NON_SERVICE_KEYS = new Set(['version', 'name', 'networks', 'volumes', 'configs', 'secrets', 'include']);
 const DOCKER_RUN_VALUE_FLAGS = new Set([
   '-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-h', '--hostname',
@@ -539,16 +542,145 @@ function hasTrailingBackslashContinuation(line) {
   return slashes % 2 === 1;
 }
 
-function extractHeredocDelimiters(lineText) {
-  if (!lineText || !lineText.includes('<<')) return [];
-  const delims = [];
+function readShellClauseWord(text, startIdx) {
+  let i = startIdx;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t' || text[i] === '\n')) i++;
+  let word = '';
+  let quote = null;
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) {
+        word += text[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        i++;
+        continue;
+      }
+      word += ch;
+      i++;
+      continue;
+    }
+    if (
+      ch === ' ' ||
+      ch === '\t' ||
+      ch === '\n' ||
+      ch === ';' ||
+      ch === '|' ||
+      ch === '&' ||
+      ch === '(' ||
+      ch === ')' ||
+      ch === '<' ||
+      ch === '>'
+    ) {
+      break;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      word += text[i + 1];
+      i += 2;
+      continue;
+    }
+    word += ch;
+    i++;
+  }
+  return { word, nextIdx: i };
+}
+
+function isPlainTextHeredocClause(clauseText, hasTrailingPipe) {
+  if (hasTrailingPipe || !clauseText) return false;
+  const words = [];
+  let i = 0;
+  while (i < clauseText.length) {
+    while (i < clauseText.length && (clauseText[i] === ' ' || clauseText[i] === '\t' || clauseText[i] === '\n')) i++;
+    if (i >= clauseText.length) break;
+
+    const ch = clauseText[i];
+    // Input redirects (<, <<, <<-, <<<, optional single-digit fd prefix like 0<)
+    if (ch === '<' || (/^[0-9]$/.test(ch) && clauseText[i + 1] === '<')) {
+      let j = ch === '<' ? i : i + 1;
+      if (clauseText[j + 1] === '<') {
+        j += clauseText[j + 2] === '<' || clauseText[j + 2] === '-' ? 3 : 2;
+      } else {
+        j += clauseText[j + 1] === '&' || clauseText[j + 1] === '>' ? 2 : 1;
+      }
+      i = readShellClauseWord(clauseText, j).nextIdx;
+      continue;
+    }
+
+    // Output redirects (>, >>, >|, >&, &>, &>>, or fd-prefixed 1>, 2>, 2>&1)
+    const isAmpOut = ch === '&' && clauseText[i + 1] === '>';
+    const isFdOut = /^[0-9]$/.test(ch) && clauseText[i + 1] === '>';
+    if (ch === '>' || isAmpOut || isFdOut) {
+      let j = ch === '>' ? i : i + 1;
+      const isBothAmp = isAmpOut;
+      let isFdDup = false;
+      if (clauseText[j + 1] === '>' || clauseText[j + 1] === '|') {
+        j += 2;
+      } else if (!isBothAmp && clauseText[j + 1] === '&') {
+        isFdDup = true;
+        j += 2;
+      } else {
+        j += 1;
+      }
+      const { word: target, nextIdx } = readShellClauseWord(clauseText, j);
+      i = nextIdx;
+      if (!target) return false;
+      if (isFdDup && (target === '1' || target === '2' || target === '-')) continue;
+      if (target === '/dev/null' || target === '/dev/stderr' || target === '/dev/stdout') continue;
+      if (!target.includes('$') && PLAIN_TEXT_DOC_EXT_RE.test(target)) continue;
+      return false;
+    }
+
+    if (ch === '&') {
+      i++;
+      continue;
+    }
+
+    const { word, nextIdx } = readShellClauseWord(clauseText, i);
+    if (nextIdx === i) {
+      i++;
+      continue;
+    }
+    if (word) words.push(word);
+    i = nextIdx;
+  }
+
+  let idx = 0;
+  while (idx < words.length) {
+    const w = words[idx];
+    if (SHELL_LEADING_KEYWORDS.has(w) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) {
+      idx++;
+      continue;
+    }
+    break;
+  }
+  if (idx >= words.length) return false;
+  const baseCmd = words[idx].split('/').pop().toLowerCase();
+  return PLAIN_TEXT_HEREDOC_CMDS.has(baseCmd);
+}
+
+function splitShellClausesForHeredocs(text) {
+  const clauses = [];
+  let start = 0;
   let quote = null;
   let arithDepth = 0;
   let i = 0;
-  while (i < lineText.length) {
-    const ch = lineText[i];
+  const pushClause = (endIdx, hasTrailingPipe) => {
+    const slice = text.slice(start, endIdx);
+    if (slice.trim()) clauses.push({ text: slice, hasTrailingPipe });
+  };
+  while (i < text.length) {
+    const ch = text[i];
     if (quote) {
-      if (quote === '"' && ch === '\\' && i + 1 < lineText.length) {
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) {
         i += 2;
         continue;
       }
@@ -556,7 +688,7 @@ function extractHeredocDelimiters(lineText) {
       i++;
       continue;
     }
-    if (ch === '\\' && i + 1 < lineText.length) {
+    if (ch === '\\' && i + 1 < text.length) {
       i += 2;
       continue;
     }
@@ -565,36 +697,110 @@ function extractHeredocDelimiters(lineText) {
       i++;
       continue;
     }
-    if (ch === '(' && lineText[i + 1] === '(') {
+    if (ch === '(' && text[i + 1] === '(') {
       arithDepth++;
       i += 2;
       continue;
     }
-    if (arithDepth > 0 && ch === ')' && lineText[i + 1] === ')') {
+    if (arithDepth > 0 && ch === ')' && text[i + 1] === ')') {
       arithDepth--;
       i += 2;
       continue;
     }
-    if (arithDepth === 0 && ch === '<' && lineText[i + 1] === '<') {
-      if (lineText[i + 2] === '<') {
+    if (arithDepth === 0) {
+      if (ch === '&' && text[i + 1] === '&') {
+        pushClause(i, false);
+        i += 2;
+        start = i;
+        continue;
+      }
+      if (ch === '|' && text[i + 1] === '|') {
+        pushClause(i, false);
+        i += 2;
+        start = i;
+        continue;
+      }
+      if (ch === '|') {
+        pushClause(i, true);
+        i += text[i + 1] === '&' ? 2 : 1;
+        start = i;
+        continue;
+      }
+      if (ch === ';' || ch === '(' || ch === ')' || ch === '`') {
+        let pipedAfterGroup = false;
+        if (ch === ')') {
+          let k = i + 1;
+          while (k < text.length && (text[k] === ' ' || text[k] === '\t' || text[k] === '\n')) k++;
+          if (text[k] === '|' && text[k + 1] !== '|') pipedAfterGroup = true;
+        }
+        pushClause(i, pipedAfterGroup);
+        i++;
+        start = i;
+        continue;
+      }
+    }
+    i++;
+  }
+  pushClause(text.length, false);
+  return clauses;
+}
+
+function extractHeredocDelimitersFromClause(clauseText, skipBody) {
+  if (!clauseText || !clauseText.includes('<<')) return [];
+  const delims = [];
+  let quote = null;
+  let arithDepth = 0;
+  let i = 0;
+  while (i < clauseText.length) {
+    const ch = clauseText[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < clauseText.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < clauseText.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (ch === '(' && clauseText[i + 1] === '(') {
+      arithDepth++;
+      i += 2;
+      continue;
+    }
+    if (arithDepth > 0 && ch === ')' && clauseText[i + 1] === ')') {
+      arithDepth--;
+      i += 2;
+      continue;
+    }
+    if (arithDepth === 0 && ch === '<' && clauseText[i + 1] === '<') {
+      if (clauseText[i + 2] === '<') {
         i += 3;
         continue;
       }
       let j = i + 2;
       let stripTabs = false;
-      if (lineText[j] === '-') {
+      if (clauseText[j] === '-') {
         stripTabs = true;
         j++;
       }
-      while (j < lineText.length && (lineText[j] === ' ' || lineText[j] === '\t')) j++;
+      while (j < clauseText.length && (clauseText[j] === ' ' || clauseText[j] === '\t')) j++;
       let delim = '';
       let wasQuoted = false;
       let dQuote = null;
-      while (j < lineText.length) {
-        const dc = lineText[j];
+      while (j < clauseText.length) {
+        const dc = clauseText[j];
         if (dQuote) {
-          if (dQuote === '"' && dc === '\\' && j + 1 < lineText.length) {
-            delim += lineText[j + 1];
+          if (dQuote === '"' && dc === '\\' && j + 1 < clauseText.length) {
+            delim += clauseText[j + 1];
             j += 2;
             continue;
           }
@@ -610,6 +816,7 @@ function extractHeredocDelimiters(lineText) {
         if (
           dc === ' ' ||
           dc === '\t' ||
+          dc === '\n' ||
           dc === ';' ||
           dc === '|' ||
           dc === '&' ||
@@ -626,9 +833,9 @@ function extractHeredocDelimiters(lineText) {
           j++;
           continue;
         }
-        if (dc === '\\' && j + 1 < lineText.length) {
+        if (dc === '\\' && j + 1 < clauseText.length) {
           wasQuoted = true;
-          delim += lineText[j + 1];
+          delim += clauseText[j + 1];
           j += 2;
           continue;
         }
@@ -636,12 +843,25 @@ function extractHeredocDelimiters(lineText) {
         j++;
       }
       if (!dQuote && delim && (wasQuoted || !/^\d+$/.test(delim))) {
-        delims.push({ delim, stripTabs });
+        delims.push({ delim, stripTabs, skipBody });
       }
       i = j;
       continue;
     }
     i++;
+  }
+  return delims;
+}
+
+function extractHeredocDelimiters(lineText) {
+  if (!lineText || !lineText.includes('<<')) return [];
+  const delims = [];
+  for (const clause of splitShellClausesForHeredocs(lineText)) {
+    if (!clause.text.includes('<<')) continue;
+    const skipBody = isPlainTextHeredocClause(clause.text, clause.hasTrailingPipe);
+    for (const hd of extractHeredocDelimitersFromClause(clause.text, skipBody)) {
+      delims.push(hd);
+    }
   }
   return delims;
 }
@@ -997,11 +1217,9 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
   }
 }
 
-function scanShellOllamaExposure(codeLines) {
-  const hits = [];
-  let heredocIndex = null;
-  let i = 0;
-  while (i < codeLines.length) {
+function scanShellRange(codeLines, startIdx, endIdx, hits, heredocIndexRef, depth) {
+  let i = startIdx;
+  while (i < endIdx) {
     const raw = codeLines[i];
     if (!raw || !raw.trim()) {
       i++;
@@ -1009,13 +1227,10 @@ function scanShellOllamaExposure(codeLines) {
     }
     const joinedParts = [];
     const lineNumbers = [];
-    const pendingHeredocs = [];
     let span = 0;
     let curIdx = i;
-    while (curIdx < codeLines.length && span < MAX_SHELL_CONT_LINES) {
+    while (curIdx < endIdx && span < MAX_SHELL_CONT_LINES) {
       const seg = codeLines[curIdx];
-      const hds = extractHeredocDelimiters(seg);
-      for (const hd of hds) pendingHeredocs.push(hd);
       const continued = hasTrailingBackslashContinuation(seg);
       const cleanSeg = continued ? seg.replace(/\\\s*$/, '') : seg;
       joinedParts.push(cleanSeg);
@@ -1026,7 +1241,10 @@ function scanShellOllamaExposure(codeLines) {
     }
     i = curIdx;
 
-    const streams = tokenizeShellCommandGroup(joinedParts.join('\n'), lineNumbers);
+    const joinedText = joinedParts.join('\n');
+    const pendingHeredocs = extractHeredocDelimiters(joinedText);
+
+    const streams = tokenizeShellCommandGroup(joinedText, lineNumbers);
     for (const tokens of streams) {
       let cmd = [];
       for (const tk of tokens) {
@@ -1041,17 +1259,25 @@ function scanShellOllamaExposure(codeLines) {
     }
 
     for (const hd of pendingHeredocs) {
-      if (i >= codeLines.length) break;
-      if (!heredocIndex) heredocIndex = buildHeredocLineIndex(codeLines);
-      const exactHit = findNextLineIndex(heredocIndex.exact.get(hd.delim), i);
-      const tabHit = hd.stripTabs ? findNextLineIndex(heredocIndex.tabStripped.get(hd.delim), i) : -1;
+      if (i >= endIdx) break;
+      if (!heredocIndexRef.index) heredocIndexRef.index = buildHeredocLineIndex(codeLines);
+      const exactHit = findNextLineIndex(heredocIndexRef.index.exact.get(hd.delim), i);
+      const tabHit = hd.stripTabs ? findNextLineIndex(heredocIndexRef.index.tabStripped.get(hd.delim), i) : -1;
       let closeIdx = exactHit;
       if (tabHit >= 0 && (closeIdx < 0 || tabHit < closeIdx)) closeIdx = tabHit;
-      if (closeIdx >= i) {
+      if (closeIdx >= i && closeIdx < endIdx) {
+        if (!hd.skipBody && depth < MAX_HEREDOC_SCAN_DEPTH) {
+          scanShellRange(codeLines, i, closeIdx, hits, heredocIndexRef, depth + 1);
+        }
         i = closeIdx + 1;
       }
     }
   }
+}
+
+function scanShellOllamaExposure(codeLines) {
+  const hits = [];
+  scanShellRange(codeLines, 0, codeLines.length, hits, { index: null }, 0);
   return hits;
 }
 
@@ -4609,12 +4835,45 @@ function runSelfTest() {
         'cat <<-\'END_HELP\'',
         '  docker run -p 11434:11434 ollama/ollama',
         '\tEND_HELP',
+        'cat <<\'STDERR_HELP\' >&2',
+        '  docker run -p 11434:11434 ollama/ollama',
+        'STDERR_HELP',
+        'cat > README.md <<\'DOC_EOF\'',
+        '  docker run -p 11434:11434 ollama/ollama',
+        'DOC_EOF',
       ].join('\n') + '\n'
     );
     const ollamaFollowupSafeInv = buildInventory(ollamaFollowupSafeDir, { maxEntries: 0, maxRedFlags: 0 });
     assert(
       ollamaFollowupSafeInv.red_flags.length === 0,
-      `0 FP on loopback variable defaults, network_mode: none, --network none, single-quoted cmdsub, and heredoc bodies (got ${ollamaFollowupSafeInv.red_flags.length} flags)`
+      `0 FP on loopback variable defaults, network_mode: none, --network none, single-quoted cmdsub, and passive heredoc bodies (got ${ollamaFollowupSafeInv.red_flags.length} flags)`
+    );
+
+    const ollamaExecHeredocDir = path.join(tmpCov, 'ollama-exec-heredoc');
+    fs.mkdirSync(ollamaExecHeredocDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ollamaExecHeredocDir, 'deploy.sh'),
+      [
+        '#!/bin/sh',
+        'bash <<\'EOF\'',
+        'docker run -d -p 11434:11434 ollama/ollama',
+        'EOF',
+        'ssh deploy@host <<EOF',
+        'docker run -d -p 11434:11434 ollama/ollama',
+        'EOF',
+        'cat <<EOF | bash',
+        'docker run -d -p 11434:11434 ollama/ollama',
+        'EOF',
+        'cat > start.sh <<\'EOF\'',
+        'docker run -d -p 11434:11434 ollama/ollama',
+        'EOF',
+      ].join('\n') + '\n'
+    );
+    const ollamaExecHeredocInv = buildInventory(ollamaExecHeredocDir, { maxEntries: 0, maxRedFlags: 0 });
+    const execHeredocFlags = ollamaExecHeredocInv.red_flags.filter((rf) => rf.id === 'desktop_ollama_unauthenticated_exposure');
+    assert(
+      execHeredocFlags.length === 4,
+      `flags all 4 executed/script-writing heredocs (bash, ssh, cat|bash, cat>start.sh) (got ${execHeredocFlags.length})`
     );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
