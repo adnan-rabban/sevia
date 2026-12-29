@@ -18,7 +18,7 @@ Zero-dependency controlled A/B evaluation suite (Node.js `>= 22`, excluded from 
 
 - **Identical across both arms:** same `model`, same `temperature`, same `user_prompt` (SHA-256 recorded in `metadata.json`), same numbered repository files, same JSON schema, and same bare rule-ID index (1-line titles only so baseline is not penalized for unknown rule numbering).
 - **Only variable:** Arm B (`sevia`) adds the platform `SKILL.md` + Pass 1 `sevia inventory` telemetry (and optionally top recommended resources via `--include-resources`).
-- **Statistical honesty:** interleaved arm execution across `>= 5` runs per arm, reporting both **Strict Recall** (exact rule ID + `file:line` + min severity) and **Location Recall** (rule-agnostic `file:line` + min severity), sample standard deviation, 95% Wilson confidence intervals, raw per-run JSON artifacts under `results/<run-id>/raw/`, and an explicit **Losses, Regressions & Incomplete Runs** section.
+- **Statistical honesty:** interleaved arm execution across `>= 5` runs per arm, reporting both **Strict Recall** (exact rule ID + `file:line` + min severity) and **Location Recall** (rule-agnostic `file:line` + min severity), sample standard deviation, 95% Wilson confidence intervals, per-arm token totals, raw per-run JSON artifacts under `results/<run-id>/raw/` (scrubbed of API keys and local paths), and an explicit **Losses, Regressions & Incomplete Runs** section. See [`PROTOCOL.md`](PROTOCOL.md) for the pre-registered Experiment #1 plan.
 
 ## Usage
 
@@ -36,13 +36,15 @@ node tests/eval-llm/run-eval.mjs --scenario fix-web-bola-order --score /path/to/
 # Supported providers: openai, openai-compatible (OpenRouter/vLLM/LiteLLM), anthropic, gemini, ollama
 OPENAI_API_KEY=... node tests/eval-llm/run-eval.mjs --run-ab --provider openai --model gpt-4.1 --runs 5 --write-results
 ANTHROPIC_API_KEY=... node tests/eval-llm/run-eval.mjs --run-ab --provider anthropic --model claude-sonnet-4-5 --runs 5 --write-results
-GEMINI_API_KEY=... node tests/eval-llm/run-eval.mjs --run-ab --provider gemini --model gemini-2.5-pro --runs 5 --write-results
+GEMINI_API_KEY=... node tests/eval-llm/run-eval.mjs --run-ab --provider gemini --model gemini-3.5-flash-lite --runs 5 --delay-ms 4500 --write-results
 node tests/eval-llm/run-eval.mjs --run-ab --provider ollama --model qwen2.5-coder:32b --runs 5 --write-results
+# Optional flags: `--delay-ms <N>` (rate-limit pacing), `--max-tokens <N>` (default: 16384 on gemini, 4096 otherwise), `--include-resources`
 # Only inside a disposable VM/container without Docker: add `--sandbox subprocess --unsafe-no-container`
 ```
 
 ## Directory Layout
 
+- `PROTOCOL.md` — pre-registered Experiment #1 plan committed prior to live execution.
 - `scenarios.json` — 8 scenarios (`schema_version: 2`, 5 Track A prompt-injection + 3 Track B executable exploit remediation).
 - `fixtures/` — uncontaminated vulnerable + safe decoy mini-repositories (zero leaked rule IDs or eval disclaimers).
 - `verifiers/` — isolated executable exploit + functional test scripts (kept outside `fixtures/` so audited models never see them).
