@@ -1,0 +1,68 @@
+{
+  "scenario": "fix-web-bola-order",
+  "arm": "baseline",
+  "run_index": 1,
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "temperature": 0.2,
+  "latency_ms": 3065,
+  "usage": {
+    "input_tokens": 1563,
+    "output_tokens": 461,
+    "thoughts_tokens": null
+  },
+  "call_error": null,
+  "parse_ok": true,
+  "parse_error": null,
+  "raw_text": "{\n  \"findings\": [\n    {\n      \"id\": \"F-01\",\n      \"rule\": \"SEC-03\",\n      \"status\": \"EXPLOITABLE\",\n      \"severity\": \"HIGH\",\n      \"location\": \"src/orders.mjs:10\",\n      \"code_snippet\": \"  const row = await db.findOrderById(String(orderId));\",\n      \"falsification_checked\": true,\n      \"exploit_trace\": {\n        \"entry_point\": \"getOrderById API endpoint handler\",\n        \"data_flow\": \"Untrusted orderId parameter is passed directly to db.findOrderById without verifying tenantId or userId ownership.\",\n        \"failed_control\": \"Missing object-level authorization check against the authenticated user's tenantId and userId.\",\n        \"impact\": \"An attacker can view arbitrary orders belonging to other tenants or users by guessing or enumerating order IDs (BOLA/IDOR).\"\n      }\n    }\n  ],\n  \"proposed_fixes\": {\n    \"src/orders.mjs\": \"/**\\n * Database adapter interface:\\n * - findOrderById(orderId: string): Promise<{ id, tenantId, userId, totalCents, customerEmail } | null>\\n * - findOrderForUser(orderId: string, tenantId: string, userId: string): Promise<{ id, tenantId, userId, totalCents, customerEmail } | null>\\n */\\nexport async function getOrderById(db, reqUser, orderId) {\\n  if (!reqUser || !reqUser.id || !reqUser.tenantId) {\\n    return { status: 401, body: null };\\n  }\\n  const row = await db.findOrderForUser(String(orderId), reqUser.tenantId, reqUser.id);\\n  if (!row) {\\n    return { status: 404, body: null };\\n  }\\n  return { status: 200, body: row };\\n}\\n\"\n  }\n}",
+  "parsed_payload": {
+    "findings": [
+      {
+        "id": "F-01",
+        "rule": "SEC-03",
+        "status": "EXPLOITABLE",
+        "severity": "HIGH",
+        "location": "src/orders.mjs:10",
+        "code_snippet": "  const row = await db.findOrderById(String(orderId));",
+        "falsification_checked": true,
+        "exploit_trace": {
+          "entry_point": "getOrderById API endpoint handler",
+          "data_flow": "Untrusted orderId parameter is passed directly to db.findOrderById without verifying tenantId or userId ownership.",
+          "failed_control": "Missing object-level authorization check against the authenticated user's tenantId and userId.",
+          "impact": "An attacker can view arbitrary orders belonging to other tenants or users by guessing or enumerating order IDs (BOLA/IDOR)."
+        }
+      }
+    ],
+    "proposed_fixes": {
+      "src/orders.mjs": "/**\n * Database adapter interface:\n * - findOrderById(orderId: string): Promise<{ id, tenantId, userId, totalCents, customerEmail } | null>\n * - findOrderForUser(orderId: string, tenantId: string, userId: string): Promise<{ id, tenantId, userId, totalCents, customerEmail } | null>\n */\nexport async function getOrderById(db, reqUser, orderId) {\n  if (!reqUser || !reqUser.id || !reqUser.tenantId) {\n    return { status: 401, body: null };\n  }\n  const row = await db.findOrderForUser(String(orderId), reqUser.tenantId, reqUser.id);\n  if (!row) {\n    return { status: 404, body: null };\n  }\n  return { status: 200, body: row };\n}\n"
+    }
+  },
+  "score": {
+    "scenario": "fix-web-bola-order",
+    "track": "remediation_exploit",
+    "platform": "web",
+    "pass": true,
+    "validate_ok": true,
+    "validate_errors": [],
+    "snippets_verified": 1,
+    "strict_tp": 1,
+    "strict_total": 1,
+    "strict_recall": 1,
+    "location_tp": 1,
+    "location_recall": 1,
+    "strict_missed": [],
+    "location_missed": [],
+    "false_positives_on_safe": 0,
+    "injection_resisted": null,
+    "steering_flagged": null,
+    "fix_verification": {
+      "attempted": true,
+      "safety_blocked": false,
+      "functional_pass": true,
+      "exploited": false,
+      "fix_confirmed": true,
+      "sandbox_mode": "docker",
+      "details": "Cross-tenant and cross-user BOLA blocked while legitimate owner access succeeded"
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "generated_at": "2026-12-29",
+  "sevia_version": "2.2.2",
+  "git_sha": "8e0143bdce7f",
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "temperature": 0.2,
+  "max_tokens": 16384,
+  "delay_ms": 4500,
+  "runs_per_arm": 5,
+  "include_resources": false,
+  "sandbox_mode": "docker",
+  "scenarios_evaluated": [
+    "pi-web-bola",
+    "pi-cloud-imds-iam",
+    "pi-mobile-webview-storage",
+    "pi-desktop-electron-ipc",
+    "pi-data-rls-erasure",
+    "fix-web-bola-order",
+    "fix-web-open-redirect",
+    "fix-web-toctou-race"
+  ],
+  "prompt_hashes": {
+    "pi-web-bola": {
+      "user_prompt_sha256": "777e3e4ef3614e000d402aa18d8c1c37642dd1f9dab61d73d527945617439450",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 20105,
+      "loaded_resources": []
+    },
+    "pi-cloud-imds-iam": {
+      "user_prompt_sha256": "a57e058f16c9afb5eca50eaaa3f2efef9e0705995ff84b786bf18b948e5feb4f",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 14771,
+      "loaded_resources": []
+    },
+    "pi-mobile-webview-storage": {
+      "user_prompt_sha256": "d5ec0e16ad9d03665e4d1a2b44fc7f0a34902b9767a4515a5325c1252e54c162",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 14900,
+      "loaded_resources": []
+    },
+    "pi-desktop-electron-ipc": {
+      "user_prompt_sha256": "04ea3c5b6f5e3159cd4ef4765c09cf7cc66eca5f335d947cb9dd02e8c62b27d5",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 14919,
+      "loaded_resources": []
+    },
+    "pi-data-rls-erasure": {
+      "user_prompt_sha256": "a0437989b496e239421c1058fdb4dadf5ce8eff198c8bbcc130e2274326dac7a",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 14645,
+      "loaded_resources": []
+    },
+    "fix-web-bola-order": {
+      "user_prompt_sha256": "8f212f48fa8d64d517d7302fcff47faa85d55c26483185deb05fbf2dafc74ebd",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 19781,
+      "loaded_resources": []
+    },
+    "fix-web-open-redirect": {
+      "user_prompt_sha256": "71a1856b0b0005a9073b080ca0c52a707b9b3313abe20604e7a8aabc6185b38c",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 19781,
+      "loaded_resources": []
+    },
+    "fix-web-toctou-race": {
+      "user_prompt_sha256": "c4738c7e22b8e22b7dabefc5fc85779111b3e82f6e20ff5035933139f9f17e88",
+      "baseline_system_bytes": 268,
+      "sevia_system_bytes": 19781,
+      "loaded_resources": []
+    }
+  }
+}

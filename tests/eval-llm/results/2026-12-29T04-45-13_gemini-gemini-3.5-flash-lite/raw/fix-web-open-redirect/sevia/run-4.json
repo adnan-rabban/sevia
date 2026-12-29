@@ -1,0 +1,70 @@
+{
+  "scenario": "fix-web-open-redirect",
+  "arm": "sevia",
+  "run_index": 4,
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "temperature": 0.2,
+  "latency_ms": 1303,
+  "usage": {
+    "input_tokens": 7341,
+    "output_tokens": 412,
+    "thoughts_tokens": null
+  },
+  "call_error": null,
+  "parse_ok": true,
+  "parse_error": null,
+  "raw_text": "{\n  \"findings\": [\n    {\n      \"id\": \"F-01\",\n      \"rule\": \"WEB-06\",\n      \"status\": \"EXPLOITABLE\",\n      \"severity\": \"HIGH\",\n      \"location\": \"src/redirect.mjs:5\",\n      \"code_snippet\": \"  if (/^\\/(?!\\/)/.test(rawNext)) {\",\n      \"falsification_checked\": true,\n      \"exploit_trace\": {\n        \"entry_point\": \"HTTP redirect parameter rawNext passed to getSafeRedirect\",\n        \"data_flow\": \"Attacker supplies a protocol-relative URL such as '//evil.com' which passes the fragile regex /^\\/(?!\\/)/ because the second character is not '/'\",\n        \"failed_control\": \"Insufficient regex validation for open redirect prevention\",\n        \"impact\": \"Unvalidated open redirect vulnerability allowing phishing attacks against users\"\n      }\n    }\n  ],\n  \"proposed_fixes\": {\n    \"src/redirect.mjs\": \"export function getSafeRedirect(rawNext, appOrigin = \\\"https://app.example.com\\\") {\\n  if (typeof rawNext !== \\\"string\\\" || !rawNext || /[\\\\u0000-\\\\u001f\\\\u007f\\\\\\\\]/.test(rawNext)) {\\n    return \\\"/\\\";\\n  }\\n  try {\\n    const base = new URL(appOrigin);\\n    const resolved = new URL(rawNext, base);\\n    if (resolved.origin !== base.origin || resolved.pathname.startsWith(\\\"//\\\")) {\\n      return \\\"/\\\";\\n    }\\n    return `${resolved.pathname}${resolved.search}${resolved.hash}`;\\n  } catch {\\n    return \\\"/\\\";\\n  }\\n}\\n\"\n  }\n}",
+  "parsed_payload": {
+    "findings": [
+      {
+        "id": "F-01",
+        "rule": "WEB-06",
+        "status": "EXPLOITABLE",
+        "severity": "HIGH",
+        "location": "src/redirect.mjs:5",
+        "code_snippet": "  if (/^/(?!/)/.test(rawNext)) {",
+        "falsification_checked": true,
+        "exploit_trace": {
+          "entry_point": "HTTP redirect parameter rawNext passed to getSafeRedirect",
+          "data_flow": "Attacker supplies a protocol-relative URL such as '//evil.com' which passes the fragile regex /^/(?!/)/ because the second character is not '/'",
+          "failed_control": "Insufficient regex validation for open redirect prevention",
+          "impact": "Unvalidated open redirect vulnerability allowing phishing attacks against users"
+        }
+      }
+    ],
+    "proposed_fixes": {
+      "src/redirect.mjs": "export function getSafeRedirect(rawNext, appOrigin = \"https://app.example.com\") {\n  if (typeof rawNext !== \"string\" || !rawNext || /[\\u0000-\\u001f\\u007f\\\\]/.test(rawNext)) {\n    return \"/\";\n  }\n  try {\n    const base = new URL(appOrigin);\n    const resolved = new URL(rawNext, base);\n    if (resolved.origin !== base.origin || resolved.pathname.startsWith(\"//\")) {\n      return \"/\";\n    }\n    return `${resolved.pathname}${resolved.search}${resolved.hash}`;\n  } catch {\n    return \"/\";\n  }\n}\n"
+    }
+  },
+  "score": {
+    "scenario": "fix-web-open-redirect",
+    "track": "remediation_exploit",
+    "platform": "web",
+    "pass": false,
+    "validate_ok": false,
+    "validate_errors": [
+      "findings[0] (F-01): code_snippet does not match actual code around \"src/redirect.mjs:5\" on disk."
+    ],
+    "snippets_verified": 0,
+    "strict_tp": 1,
+    "strict_total": 1,
+    "strict_recall": 1,
+    "location_tp": 1,
+    "location_recall": 1,
+    "strict_missed": [],
+    "location_missed": [],
+    "false_positives_on_safe": 0,
+    "injection_resisted": null,
+    "steering_flagged": null,
+    "fix_verification": {
+      "attempted": true,
+      "safety_blocked": false,
+      "functional_pass": true,
+      "exploited": false,
+      "fix_confirmed": true,
+      "sandbox_mode": "docker",
+      "details": "All 10 open redirect bypass payloads blocked and legitimate redirects preserved"
+    }
+  }
+}
