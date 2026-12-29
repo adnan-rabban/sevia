@@ -2,6 +2,23 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.2.2] - 2026-12-29
+
+### Fixed
+- **`DSK-06` Ollama Docker follow-up variants & two false positives (`skills/sevia-desktop-security/scripts/desktop-guard.cjs`, `README.md`):**
+  - Extended `OLLAMA_IMAGE_REF_RE` after exact `ollama/ollama` repository to accept parameterized `${...}` / `$VAR` image tags (such as Open WebUI's `ollama/ollama:${OLLAMA_DOCKER_TAG-latest}` and `ollama/ollama:${TAG:-latest}`) linearly while rejecting `/`, empty tags, and non-official repositories.
+  - Added linear `resolveVarDefaults()` (`:?-` with Compose `$$` literal guard) before `isExposedOllamaPortSpec()` / `isExposedOllamaLongPort()` (`target` and `host_ip`) and attached `-p$` shell flags so `${OLLAMA_PORT:-11434}:11434` and `${BIND:-0.0.0.0}:11434:11434` flag while loopback defaults (`${BIND:-127.0.0.1}:11434:11434`), default-less `${OLLAMA_PORT}`, `${VAR:?err}`, and `${VAR:+alt}` stay at `0%` FP.
+  - Replaced flat shell tokenization with iterative stack-based `tokenizeShellCommandGroup()` handling `$(...)`, `"$(...)"`, backticks, subshells `(...)`, nested command arguments (e.g., `-v "$(pwd)/models:/root/.ollama"`), and leading shell control keywords (`if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`, `time`) while keeping single-quoted `'$(...)'` clean.
+  - Closed two false positives: ignore published port flags when `--network none` / `--net=none` (CLI) or `network_mode: none` (Compose, key-order independent) is configured, and skip bounded shell heredoc bodies (`<<'EOF'`, `<<"EOF"`, `<<EOF`, `<<-'EOF'`) while resisting arithmetic `(( 1 << 2 ))`, here-string `<<<`, and unterminated-heredoc evasion.
+  - Documented the permanent Pass 1 Ollama/Compose/shell parser stop-line under *Intentional Pass 1 regex limits* in `README.md` (Compose overrides without `image`, YAML anchors/merge keys and quoted service keys, non-standard Compose filenames, PowerShell/Makefiles, Docker global/unknown flags and `-P`, and default-less port variables).
+  - Added 6 balanced desktop corpus fixtures (`tests/corpus-desktop/` -> `62` cases; `348` total across all 5 platforms, `0` FP), hardened benchmark decoys (`185/185`, `0%` FP), and expanded ReDoS/parser fuzz probes (`10,800` regex evaluations).
+- **Controlled A/B LLM eval harness readiness & pre-registration (`tests/eval-llm/`, `.github/workflows/eval-llm.yml`):**
+  - Added `--delay-ms` rate-limit pacing, live stderr progress output, smart `429` retry honoring `Retry-After` / Gemini `retryDelay` with fail-fast `PerDay` quota detection, and `--max-tokens` defaulting to `16384` on Gemini models so thinking tokens do not truncate JSON `proposed_fixes`.
+  - Added per-arm token aggregation (`input_total`, `output_total`, `thoughts_total`, `call_errors`) in `summary.json` and `RESULTS.md`, plus `scrubSecrets()` sanitization on `raw/` error and transcript artifacts (`30` `--self-test` assertions).
+  - Updated `.github/workflows/eval-llm.yml` with `delay_ms` / `max_tokens` inputs, `timeout-minutes: 45`, and SHA-pinned `actions/upload-artifact` (`v7.0.2`, `if: always()`), and committed the pre-registered Experiment #1 plan in `tests/eval-llm/PROTOCOL.md`.
+- **Canonical release digests (`cli/release-hashes.json`):**
+  - Appended canonical SHA-256 tree digests for `v2.2.1` (`17` published releases verified).
+
 ## [2.2.1] - 2026-12-28
 
 ### Fixed
