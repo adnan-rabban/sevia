@@ -3,7 +3,7 @@
   "corpus_name": "sevia-desktop-corpus-v1",
   "platform": "desktop",
   "license": "MIT",
-  "provenance": "Balanced multi-stack desktop evaluation corpus (31 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 31 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
+  "provenance": "Balanced multi-stack desktop evaluation corpus (35 vulnerable cases including 2 known_regex_gap and 2 out_of_scope_semantic, paired with 35 safe counterparts across 5 desktop stacks: Electron, Tauri v2, Pure-Rust Native GUI, Windows/macOS Native, and Linux).",
   "cases": [
     {
       "id": "electron-node-integration-true",
@@ -651,6 +651,90 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "docker run --network none / --net=none, loopback-pinned wrapped commands, and quoted heredoc docs must produce 0 FP"
+    },
+    {
+      "id": "desktop-ollama-heredoc-bash",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_bash_vuln.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Executed bash heredoc publishes Ollama port 11434 without loopback binding"
+    },
+    {
+      "id": "desktop-safe-ollama-heredoc-bash",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_bash_safe.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Executed bash heredoc pins Ollama port 11434 to 127.0.0.1 loopback (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-heredoc-ssh",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_ssh_vuln.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "Remote ssh heredoc publishes Ollama port 11434 without loopback binding"
+    },
+    {
+      "id": "desktop-safe-ollama-heredoc-ssh",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_ssh_safe.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "Remote ssh heredoc pins Ollama port 11434 to 127.0.0.1 loopback (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-heredoc-pipe-bash",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_pipe_bash_vuln.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "cat heredoc piped into bash publishes Ollama port 11434 without loopback binding"
+    },
+    {
+      "id": "desktop-safe-ollama-heredoc-pipe-bash",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_pipe_bash_safe.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "cat heredoc piped into bash uses [::1] loopback and stderr usage heredoc stays clean (0 FP)"
+    },
+    {
+      "id": "desktop-ollama-heredoc-redirect-sh",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_redirect_sh_vuln.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "desktop_ollama_unauthenticated_exposure",
+      "notes": "cat > start.sh heredoc writes executable script publishing Ollama port 11434 without loopback binding"
+    },
+    {
+      "id": "desktop-safe-ollama-heredoc-doc",
+      "stack": "linux",
+      "file": "linux/ollama_heredoc_doc_safe.sh",
+      "line": 3,
+      "rule": "DSK-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "cat heredoc redirected only to documentation files (*.md, *.txt) stays clean (0 FP)"
     }
   ]
 }
