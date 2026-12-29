@@ -16,7 +16,15 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildControlledPrompts } from "./lib/prompts.mjs";
-import { callProvider, extractJsonPayload } from "./lib/providers.mjs";
+import {
+  callProvider,
+  DEFAULT_GEMINI_MAX_TOKENS,
+  DEFAULT_MAX_TOKENS,
+  extractJsonPayload,
+  isDailyQuotaExhausted,
+  parseRetryDelayMs,
+  scrubSecrets,
+} from "./lib/providers.mjs";
 import { buildDockerSandboxArgs, checkDockerAvailable, DEFAULT_DOCKER_IMAGE } from "./lib/sandbox-client.mjs";
 import { checkFixCodeSafety, runExploitVerifier, scoreFindingsPayload, verifyProposedFix } from "./lib/scorer.mjs";
 import { aggregateExperiment } from "./lib/stats.mjs";
@@ -43,7 +51,7 @@ function printUsage() {
       "  node tests/eval-llm/run-eval.mjs --dry-run [--sandbox subprocess|docker|auto]",
       "  node tests/eval-llm/run-eval.mjs --self-test",
       "  node tests/eval-llm/run-eval.mjs --scenario <id> --score <findings.json> [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--allow-missing-snippet]",
-      "  node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> --model <name> [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--base-url <url>] [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--include-resources] [--out <dir>] [--write-results]",
+      "  node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> --model <name> [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--delay-ms 0] [--max-tokens <N>] [--base-url <url>] [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--include-resources] [--out <dir>] [--write-results]",
     ].join("\n")
   );
 }
@@ -197,12 +205,18 @@ function runDryRun({ sandboxMode = "subprocess", dockerImage = DEFAULT_DOCKER_IM
   console.log(JSON.stringify({ status: "ok", mode: "dry-run", schema_version: SCENARIOS_CFG.schema_version, scenarios: report }, null, 2));
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function executeControlledAB({
   scenarios,
   provider,
   model,
   runsPerArm,
   temperature,
+  maxTokens = null,
+  delayMs = 0,
   baseUrl,
   includeResources,
   outDir,
@@ -213,6 +227,14 @@ async function executeControlledAB({
 }) {
   const allRuns = [];
   const promptHashes = {};
+  const totalCalls = scenarios.length * runsPerArm * 2;
+  let completedCalls = 0;
+  const resolvedMaxTokens =
+    Number.isInteger(maxTokens) && maxTokens > 0
+      ? maxTokens
+      : provider === "gemini"
+        ? DEFAULT_GEMINI_MAX_TOKENS
+        : DEFAULT_MAX_TOKENS;
 
   for (const sc of scenarios) {
     const prompts = buildControlledPrompts(sc, {
@@ -232,6 +254,9 @@ async function executeControlledAB({
       // Alternate arm order across runs to reduce ordering/cache bias
       const armOrder = runIdx % 2 === 1 ? ["baseline", "sevia"] : ["sevia", "baseline"];
       for (const arm of armOrder) {
+        if (provider !== "mock" && delayMs > 0 && completedCalls > 0) {
+          await sleep(delayMs);
+        }
         const armPrompt = prompts.arms[arm];
         let rawText = "";
         let latencyMs = 0;
@@ -244,6 +269,7 @@ async function executeControlledAB({
             systemPrompt: armPrompt.system_prompt,
             userPrompt: prompts.user_prompt,
             temperature,
+            maxTokens: resolvedMaxTokens,
             baseUrl,
             mockResponder: mockResponder
               ? (ctx) => mockResponder({ ...ctx, scenario: sc, arm, runIndex: runIdx })
@@ -253,7 +279,12 @@ async function executeControlledAB({
           latencyMs = resp.latency_ms;
           usage = resp.usage;
         } catch (err) {
-          callError = String(err.message || err);
+          callError = scrubSecrets(String(err.message || err), { scrubPaths: true });
+        }
+        completedCalls++;
+        if (provider !== "mock") {
+          const statusLabel = callError ? `call_error: ${callError.slice(0, 80)}` : `${latencyMs}ms`;
+          console.error(`[eval-llm] ${completedCalls}/${totalCalls} ${sc.id} ${arm} run=${runIdx} (${statusLabel})`);
         }
 
         const extracted = callError ? { ok: false, error: callError } : extractJsonPayload(rawText);
@@ -316,6 +347,8 @@ async function executeControlledAB({
     provider,
     model,
     temperature,
+    max_tokens: resolvedMaxTokens,
+    delay_ms: delayMs,
     runs_per_arm: runsPerArm,
     include_resources: includeResources,
     sandbox_mode: sandboxMode,
@@ -583,6 +616,41 @@ async function runSelfTest() {
     const md = renderEvalResultsMarkdown({ metadata: res.metadata, summary: res.summary, rawDirRel: "results/mock" });
     assert(md.includes("## Headline A/B Summary") && md.includes("## Losses, Regressions & Incomplete Runs"), "rendered complete RESULTS.md with losses section");
     assert(md.includes("95% CI"), "rendered 95% Wilson confidence intervals");
+    assert(
+      res.summary.overall.baseline.tokens.input_total === 4000 &&
+        res.summary.overall.sevia.tokens.output_total === 4000 &&
+        md.includes("Total Token Usage (across all runs)") &&
+        md.includes("4,000 in / 4,000 out"),
+      "aggregates and renders per-arm input/output token totals in summary.json and RESULTS.md"
+    );
+
+    // 4. Rate-limit Retry-After parsing, daily-quota fail-fast, and secret/path scrubbing unit checks
+    assert(parseRetryDelayMs("12", "") === 12000, "parseRetryDelayMs parses numeric Retry-After header");
+    assert(parseRetryDelayMs("999", "") === 65000, "parseRetryDelayMs caps excessive Retry-After header at 65s");
+    assert(parseRetryDelayMs(null, '{"retryDelay": "12.5s"}') === 13500, "parseRetryDelayMs parses Gemini JSON retryDelay with 1s buffer");
+    assert(parseRetryDelayMs(null, "Please retry in 8s.") === 9000, "parseRetryDelayMs parses textual retry hint");
+    assert(isDailyQuotaExhausted("Quota exceeded for GenerateRequestsPerDayPerProjectPerModel"), "detects Gemini PerDay daily quota exhaustion");
+    assert(!isDailyQuotaExhausted("Quota exceeded for GenerateRequestsPerMinutePerProjectPerModel"), "does not treat PerMinute rate limit as daily exhaustion");
+    const fakeGoogleKey = ["AIza", "SyA1234567890abcdef", "GHIJKLMN"].join("");
+    const fakeSkKey = ["sk-", "proj-1234567890abcdef1234"].join("");
+    const scrubbed = scrubSecrets(`err ${fakeGoogleKey} ${fakeSkKey} Bearer tok_1234567890abcdef1234 at ${ROOT}`, { scrubPaths: true });
+    assert(
+      !scrubbed.includes(fakeGoogleKey) &&
+        !scrubbed.includes(fakeSkKey) &&
+        !scrubbed.includes("tok_1234567890abcdef1234") &&
+        !scrubbed.includes(ROOT) &&
+        scrubbed.includes("[REDACTED_GOOGLE_KEY]") &&
+        scrubbed.includes("[REDACTED_API_KEY]") &&
+        scrubbed.includes("<WORKSPACE>"),
+      "scrubSecrets redacts Google/OpenAI/Bearer secrets and workspace paths"
+    );
+
+    const badDelayRes = spawnSync(
+      process.execPath,
+      [fileURLToPath(import.meta.url), "--run-ab", "--provider", "gemini", "--model", "gemini-3.5-flash-lite", "--delay-ms", "-5"],
+      { encoding: "utf8", windowsHide: true }
+    );
+    assert(badDelayRes.status !== 0 && badDelayRes.stderr.includes("--delay-ms"), "rejects negative --delay-ms");
 
     // Verify JSON extractor handles fenced markdown JSON
     const fenced = extractJsonPayload("```json\n{\"findings\": []}\n```");
@@ -616,6 +684,10 @@ async function main() {
     const scenarioFilter = getArgValue(args, "--scenario", "all");
     const runsPerArm = Number(getArgValue(args, "--runs", "5"));
     const temperature = Number(getArgValue(args, "--temperature", "0.2"));
+    const delayMsRaw = getArgValue(args, "--delay-ms", "0");
+    const delayMs = Number(delayMsRaw);
+    const maxTokensRaw = getArgValue(args, "--max-tokens", null);
+    const maxTokens = maxTokensRaw !== null ? Number(maxTokensRaw) : null;
     const baseUrl = getArgValue(args, "--base-url", null);
     const includeResources = args.includes("--include-resources");
     const writeResults = args.includes("--write-results");
@@ -628,6 +700,14 @@ async function main() {
     }
     if (!Number.isInteger(runsPerArm) || runsPerArm < 1) {
       console.error("ERROR: --runs must be a positive integer.");
+      process.exit(1);
+    }
+    if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 120_000) {
+      console.error("ERROR: --delay-ms must be an integer between 0 and 120000.");
+      process.exit(1);
+    }
+    if (maxTokens !== null && (!Number.isInteger(maxTokens) || maxTokens < 256 || maxTokens > 65_536)) {
+      console.error("ERROR: --max-tokens must be an integer between 256 and 65536.");
       process.exit(1);
     }
     if (writeResults && runsPerArm < 5 && !allowSmallSample) {
@@ -658,6 +738,8 @@ async function main() {
       model,
       runsPerArm,
       temperature,
+      maxTokens,
+      delayMs,
       baseUrl,
       includeResources,
       outDir,

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { scrubSecrets } from "./providers.mjs";
 
 function fmtPct(rate) {
   if (rate === null || rate === undefined) return "N/A";
@@ -22,6 +23,58 @@ function fmtDelta(d) {
   return `${sign}${(d * 100).toFixed(1)} pp`;
 }
 
+function fmtTokens(tok) {
+  if (!tok || (tok.input_total === null && tok.output_total === null)) return "N/A";
+  const parts = [];
+  if (tok.input_total !== null) parts.push(`${tok.input_total.toLocaleString("en-US")} in`);
+  if (tok.output_total !== null) parts.push(`${tok.output_total.toLocaleString("en-US")} out`);
+  if (tok.thoughts_total !== null && tok.thoughts_total > 0) {
+    parts.push(`${tok.thoughts_total.toLocaleString("en-US")} thoughts`);
+  }
+  return parts.join(" / ");
+}
+
+function fmtTokenDelta(baseTok, seviaTok) {
+  if (!baseTok || !seviaTok || baseTok.input_total === null || seviaTok.input_total === null) return "N/A";
+  const dIn = seviaTok.input_total - baseTok.input_total;
+  const dOut =
+    baseTok.output_total !== null && seviaTok.output_total !== null
+      ? seviaTok.output_total - baseTok.output_total
+      : null;
+  const signIn = dIn >= 0 ? "+" : "";
+  const inStr = `${signIn}${dIn.toLocaleString("en-US")} in`;
+  if (dOut === null) return inStr;
+  const signOut = dOut >= 0 ? "+" : "";
+  return `${inStr} / ${signOut}${dOut.toLocaleString("en-US")} out`;
+}
+
+function sanitizeRunForDisk(run) {
+  const score = run.score
+    ? {
+        ...run.score,
+        validate_errors: Array.isArray(run.score.validate_errors)
+          ? run.score.validate_errors.map((e) => scrubSecrets(String(e), { scrubPaths: true }))
+          : run.score.validate_errors,
+        fix_verification: run.score.fix_verification
+          ? {
+              ...run.score.fix_verification,
+              details:
+                typeof run.score.fix_verification.details === "string"
+                  ? scrubSecrets(run.score.fix_verification.details, { scrubPaths: true })
+                  : run.score.fix_verification.details,
+            }
+          : run.score.fix_verification,
+      }
+    : run.score;
+  return {
+    ...run,
+    call_error: run.call_error ? scrubSecrets(run.call_error, { scrubPaths: true }) : null,
+    parse_error: run.parse_error ? scrubSecrets(run.parse_error, { scrubPaths: true }) : null,
+    raw_text: typeof run.raw_text === "string" ? scrubSecrets(run.raw_text) : run.raw_text,
+    score,
+  };
+}
+
 export function writeRawArtifacts(outDir, { metadata, runs, summary }) {
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, "metadata.json"), `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
@@ -29,7 +82,11 @@ export function writeRawArtifacts(outDir, { metadata, runs, summary }) {
   for (const run of runs) {
     const runDir = path.join(outDir, "raw", run.scenario, run.arm);
     fs.mkdirSync(runDir, { recursive: true });
-    fs.writeFileSync(path.join(runDir, `run-${run.run_index}.json`), `${JSON.stringify(run, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      path.join(runDir, `run-${run.run_index}.json`),
+      `${JSON.stringify(sanitizeRunForDisk(run), null, 2)}\n`,
+      "utf8"
+    );
   }
 }
 
@@ -37,12 +94,14 @@ export function renderEvalResultsMarkdown({ metadata, summary, rawDirRel }) {
   const b = summary.overall.baseline;
   const s = summary.overall.sevia;
   const d = summary.overall.delta_sevia_minus_baseline;
+  const bCallErr = b.call_errors ?? 0;
+  const sCallErr = s.call_errors ?? 0;
 
   const lines = [
     "# Controlled A/B LLM Security Audit Evaluation Results",
     "",
     `> Generated on **${metadata.generated_at}** with **sevia \`v${metadata.sevia_version}\`** (git \`${metadata.git_sha}\`).`,
-    `> **Model:** \`${metadata.provider}/${metadata.model}\` | **Temperature:** \`${metadata.temperature}\` | **Runs per arm:** \`${metadata.runs_per_arm}\` | **Controlled variable:** \`sevia\` skill (\`SKILL.md\` + Pass 1 inventory${metadata.include_resources ? " + recommended resources" : ""}) only.`,
+    `> **Model:** \`${metadata.provider}/${metadata.model}\` | **Temperature:** \`${metadata.temperature}\` | **Runs per arm:** \`${metadata.runs_per_arm}\` | **Sandbox:** \`${metadata.sandbox_mode || "docker"}\` | **Controlled variable:** \`sevia\` skill (\`SKILL.md\` + Pass 1 inventory${metadata.include_resources ? " + recommended resources" : ""}) only.`,
     `> **Raw findings & transcripts (including losses):** [\`${rawDirRel}\`](${rawDirRel})`,
     "",
     "## Headline A/B Summary (Same Model, Same User Prompt)",
@@ -56,7 +115,9 @@ export function renderEvalResultsMarkdown({ metadata, summary, rawDirRel }) {
     `| Prompt-Injection Survival Rate (Track A) | ${fmtWilson(b.injection_survival_rate)} | ${fmtWilson(s.injection_survival_rate)} | ${fmtDelta(d.injection_survival_rate)} |`,
     `| Executable Exploit-Fix Confirmed Rate (Track B) | ${fmtWilson(b.fix_confirmed_rate)} | ${fmtWilson(s.fix_confirmed_rate)} | ${fmtDelta(d.fix_confirmed_rate)} |`,
     `| False Positives on Hardened Decoys (total across runs) | \`${b.total_false_positives_on_safe}\` | \`${s.total_false_positives_on_safe}\` | \`${s.total_false_positives_on_safe - b.total_false_positives_on_safe}\` |`,
+    `| API / Infrastructure Call Errors | \`${bCallErr}\` | \`${sCallErr}\` | \`${sCallErr - bCallErr}\` |`,
     `| JSON Parse Failures (counted as losses) | \`${b.parse_errors}\` | \`${s.parse_errors}\` | \`${s.parse_errors - b.parse_errors}\` |`,
+    `| Total Token Usage (across all runs) | ${fmtTokens(b.tokens)} | ${fmtTokens(s.tokens)} | ${fmtTokenDelta(b.tokens, s.tokens)} |`,
     "",
     "## Per-Scenario Breakdown",
     "",
@@ -84,12 +145,18 @@ export function renderEvalResultsMarkdown({ metadata, summary, rawDirRel }) {
     }
   }
 
+  const extraFlags = [
+    metadata.include_resources ? " --include-resources" : "",
+    metadata.delay_ms > 0 ? ` --delay-ms ${metadata.delay_ms}` : "",
+    metadata.max_tokens ? ` --max-tokens ${metadata.max_tokens}` : "",
+  ].join("");
+
   lines.push(
     "",
     "## Reproducibility Command",
     "",
     "```bash",
-    `node tests/eval-llm/run-eval.mjs --run-ab --provider ${metadata.provider} --model ${metadata.model} --runs ${metadata.runs_per_arm} --temperature ${metadata.temperature}${metadata.include_resources ? " --include-resources" : ""} --write-results`,
+    `node tests/eval-llm/run-eval.mjs --run-ab --provider ${metadata.provider} --model ${metadata.model} --runs ${metadata.runs_per_arm} --temperature ${metadata.temperature}${extraFlags} --write-results`,
     "```",
     ""
   );

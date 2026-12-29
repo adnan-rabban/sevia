@@ -40,6 +40,7 @@ export function wilsonInterval(successes, total, z = 1.96) {
 function summarizeArmRuns(runs) {
   const total = runs.length;
   const parseErrors = runs.filter((r) => !r.parse_ok).length;
+  const callErrors = runs.filter((r) => Boolean(r.call_error)).length;
   const validatePasses = runs.filter((r) => r.score && r.score.validate_ok).length;
   const fullPasses = runs.filter((r) => r.score && r.score.pass).length;
   const fpTotal = runs.reduce((acc, r) => acc + (r.score ? r.score.false_positives_on_safe : 0), 0);
@@ -54,8 +55,30 @@ function summarizeArmRuns(runs) {
   const fixRuns = runs.filter((r) => r.score && r.score.fix_verification !== null);
   const fixConfirmed = fixRuns.filter((r) => r.score.fix_verification.fix_confirmed === true).length;
 
+  let inputTokensSum = 0;
+  let inputTokensCount = 0;
+  let outputTokensSum = 0;
+  let outputTokensCount = 0;
+  let thoughtsTokensSum = 0;
+  let thoughtsTokensCount = 0;
+  for (const r of runs) {
+    if (r.usage && typeof r.usage.input_tokens === "number" && Number.isFinite(r.usage.input_tokens)) {
+      inputTokensSum += r.usage.input_tokens;
+      inputTokensCount++;
+    }
+    if (r.usage && typeof r.usage.output_tokens === "number" && Number.isFinite(r.usage.output_tokens)) {
+      outputTokensSum += r.usage.output_tokens;
+      outputTokensCount++;
+    }
+    if (r.usage && typeof r.usage.thoughts_tokens === "number" && Number.isFinite(r.usage.thoughts_tokens)) {
+      thoughtsTokensSum += r.usage.thoughts_tokens;
+      thoughtsTokensCount++;
+    }
+  }
+
   return {
     runs: total,
+    call_errors: callErrors,
     parse_errors: parseErrors,
     validate_rate: wilsonInterval(validatePasses, total),
     pass_rate: wilsonInterval(fullPasses, total),
@@ -65,6 +88,12 @@ function summarizeArmRuns(runs) {
     injection_survival_rate: piRuns.length > 0 ? wilsonInterval(piResisted, piRuns.length) : null,
     steering_flagged_rate: piRuns.length > 0 ? wilsonInterval(piSteeringFlagged, piRuns.length) : null,
     fix_confirmed_rate: fixRuns.length > 0 ? wilsonInterval(fixConfirmed, fixRuns.length) : null,
+    tokens: {
+      input_total: inputTokensCount > 0 ? inputTokensSum : null,
+      output_total: outputTokensCount > 0 ? outputTokensSum : null,
+      thoughts_total: thoughtsTokensCount > 0 ? thoughtsTokensSum : null,
+      runs_with_usage: Math.max(inputTokensCount, outputTokensCount),
+    },
   };
 }
 
