@@ -55,20 +55,25 @@
 
 - **Tell:** Authorizing wire transfers, QRIS/e-wallet payouts, or new payee additions via a client-only boolean biometric prompt without cryptographically binding transaction details (recipient, amount, currency, nonce), or ignoring active screen-sharing/overlay/accessibility risk signals on transfer confirmation screens.
 - **Why:** Mobile banking trojans (Android Accessibility RATs and overlay malware) hijack transfer confirmations by reading balances, drawing fake UI overlays, or clicking "Confirm" automatically. Without cryptographic transaction binding, a compromised client or MitM can swap recipient/amount after biometric approval (`MOB-06`, `MOB-08`, `MOB-15`).
-- **Fix:** Apply all OS overlay/capture controls from `resources/01-android-platform.md` (`FLAG_SECURE`, `SecureFlagPolicy.SecureOn`, `filterTouchesWhenObscured`, `setHideOverlayWindows(true)`, `accessibilityDataSensitive="yes"`, `addScreenRecordingCallback`, and Play Integrity `appAccessRiskVerdict`) and `resources/02-ios-platform.md` (`sceneWillResignActive` blur). Bind every high-value payout with a hardware-backed **`BiometricPrompt.CryptoObject`** / **Secure Enclave `SecAccessControl` (`.biometryCurrentSet`)** signature over the canonical payload `SHA256(payeeId | amountMinorUnits | currency | serverNonce)` verified on the backend (`MOB-08`, `MOB-14`):
+- **Fix:** Apply all OS overlay/capture controls from `resources/01-android-platform.md` (`FLAG_SECURE`, `SecureFlagPolicy.SecureOn`, `filterTouchesWhenObscured`, `setHideOverlayWindows(true)`, `accessibilityDataSensitive="yes"`, `addScreenRecordingCallback`, and Play Integrity `appAccessRiskVerdict`) and `resources/02-ios-platform.md` (`sceneWillResignActive` blur). Bind every high-value payout with a hardware-backed **`BiometricPrompt.CryptoObject`** (`Signature.getInstance("SHA256withECDSA")`) / **Secure Enclave `SecAccessControl` (`.biometryCurrentSet`)** signature over a delimiter-safe canonical payload (length-prefixed or structured JSON/CBOR—never raw unsanitized `|` concatenation) verified on the backend (`MOB-08`, `MOB-14`):
   ```kotlin
-  // Sign canonical transaction digest inside hardware Keystore unlocked by BiometricPrompt.CryptoObject
-  val canonicalPayload = "$payeeId|$amountMinor|$currency|$serverNonce".toByteArray(Charsets.UTF_8)
-  val signature = cryptoObject.signature ?: error("Missing hardware Signature object")
-  signature.update(canonicalPayload)
+  // Sign delimiter-safe canonical JSON payload inside hardware Keystore (SHA256withECDSA)
+  val canonicalJson = org.json.JSONObject()
+      .put("payeeId", payeeId)
+      .put("amountMinor", amountMinor)
+      .put("currency", currency)
+      .put("serverNonce", serverNonce)
+      .toString()
+  val signature = cryptoObject.signature ?: error("Missing SHA256withECDSA hardware Signature")
+  signature.update(canonicalJson.toByteArray(Charsets.UTF_8))
   val signedBytes = signature.sign() // Verified against user's registered public key on backend
   ```
 
-### Step-Up Authentication, PIN Brute-Force Lockout & Session Re-Binding (`MOB-02`, `MOB-06`, `MOB-08`, `MOB-16`, MASVS-AUTH-1/2)
+### Step-Up Auth, PIN Lockout, 3DS/PSP WebView Callbacks & Session Re-Binding (`MOB-02`, `MOB-05`, `MOB-06`, `MOB-08`, `MOB-16`, MASVS-AUTH-1/2)
 
-- **Tell:** Validating wallet PINs against a local hash stored in `SharedPreferences`/SQLite, keeping long-lived wallet sessions unlocked indefinitely in the background, or allowing password/PIN reset flows without revoking existing device-bound keys and push tokens.
-- **Why:** Local PIN hashes are offline-cracked in milliseconds (a 6-digit PIN has only 1 million combinations) or patched out with Frida. Unrevoked sessions let an attacker keep transferring funds even after the user resets credentials (`MOB-06`, `MOB-08`, `MOB-16`).
-- **Fix:** Verify PINs exclusively on the backend with strict per-account exponential lockout (e.g., 5 attempts → temporary lock + step-up KYC/re-auth), enforce short inactivity timeouts locking sensitive wallet views on foreground resume, and on password/PIN change or suspicious device signals revoke all refresh tokens, invalidate device-bound signing keys on the server, and unbind device push tokens (`MOB-06`, `MOB-08`, `MOB-16`).
+- **Tell:** Validating wallet PINs against a local hash stored in `SharedPreferences`/SQLite, marking orders/top-ups paid based on a 3DS/PSP WebView redirect query param (`?status=success`) or `postMessage({ status: "PAID" })` client callback, keeping long-lived wallet sessions unlocked indefinitely in the background, or allowing password/PIN reset flows without revoking existing device-bound keys and push tokens.
+- **Why:** Local PIN hashes are offline-cracked in milliseconds (a 6-digit PIN has only 1 million combinations) or patched out with Frida. Attackers can forge 3DS/PSP WebView redirect URLs or `postMessage` callbacks to credit wallets without paying. Unrevoked sessions let an attacker keep transferring funds even after the user resets credentials (`MOB-05`, `MOB-06`, `MOB-08`, `MOB-16`).
+- **Fix:** Verify PINs exclusively on the backend with strict per-account exponential lockout (e.g., 5 attempts → temporary lock + step-up KYC/re-auth); treat 3DS/PSP WebView redirects and `postMessage` events strictly as UI refresh hints and finalize settlement **only** from signed server-to-server PSP webhooks or backend status queries; enforce short inactivity timeouts locking sensitive wallet views on foreground resume; and on password/PIN change or suspicious device signals revoke all refresh tokens, invalidate device-bound signing keys on the server, and unbind device push tokens (`MOB-05`, `MOB-06`, `MOB-08`, `MOB-16`).
 
 ## Mobile Fintech & KYC Security Checklist
 
@@ -76,5 +81,5 @@
 - [ ] Liveness/PAD checks (ISO/IEC 30107-3) are bound to single-use server challenges and evaluated server-side, rejecting external/virtual cameras (`MOB-06`, `MOB-14`).
 - [ ] Location-sensitive flows combine OS mock telemetry (`Location.isMock()` / `CLLocation.sourceInformation?.isSimulatedBySoftware`) with attested requests and server-side impossible-travel/velocity checks (`MOB-06`, `MOB-14`).
 - [ ] Device binding and promo/KYC anti-abuse use Play Integrity (`Device Recall`, `MEETS_STRONG_INTEGRITY`) / App Attest plus hardware-backed signing keys rather than mutable `ANDROID_ID`/UUIDs (`MOB-06`, `MOB-14`).
-- [ ] High-value transfers pair `01`/`02` overlay/screen-capture/accessibility defenses (`appAccessRiskVerdict`, `FLAG_SECURE`, `setHideOverlayWindows`) with hardware `CryptoObject` / Secure Enclave transaction signing over canonical `payee|amount|currency|nonce` (`MOB-08`, `MOB-15`).
-- [ ] Wallet PINs are verified server-side with strict lockout (never hashed locally), and credential/PIN resets revoke refresh tokens, device signing keys, and push tokens (`MOB-06`, `MOB-08`, `MOB-16`).
+- [ ] High-value transfers pair `01`/`02` overlay/screen-capture/accessibility defenses (`appAccessRiskVerdict`, `FLAG_SECURE`, `setHideOverlayWindows`) with hardware `CryptoObject` (`SHA256withECDSA`) / Secure Enclave signing over delimiter-safe canonical transaction payloads (`MOB-08`, `MOB-15`).
+- [ ] Wallet PINs are verified server-side with strict lockout (never hashed locally), 3DS/PSP WebView callbacks never authorize settlement without backend webhook/API confirmation, and credential/PIN resets revoke refresh tokens, device signing keys, and push tokens (`MOB-05`, `MOB-06`, `MOB-08`, `MOB-16`).

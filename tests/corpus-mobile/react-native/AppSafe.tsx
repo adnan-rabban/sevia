@@ -6,6 +6,8 @@ export function SafePortalView() {
     <WebView
       originWhitelist={['https://app.example.com']}
       allowFileAccess={false} // never allowFileAccess={true}
+      allowFileAccessFromFileURLs={false}
+      allowUniversalAccessFromFileURLs={false}
     />
   );
 }

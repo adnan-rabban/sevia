@@ -9,8 +9,8 @@
 ### Capacitor Native Bridge & HTTP Proxy Elevation (`CVE-2026-103922`, `GHSA-7h4g-wwcm-g79w`, `GHSA-jjx3-p5hf-mvvc`) (`MOB-03`, `MOB-05`, `MOB-12`, MASVS-PLATFORM-2 / CODE-2, CWE-346 / CWE-441)
 
 - **Tell:** Running unpatched `@capacitor/core` / `@capacitor/android` / `@capacitor/ios` releases vulnerable to internal proxy elevation (`CVE-2026-103922`, `GHSA-jjx3-p5hf-mvvc`) or embedded-iframe native bridge bypass (`GHSA-7h4g-wwcm-g79w`), rendering untrusted third-party iframes/widgets or unsanitized links inside the Capacitor WebView, or enabling `CapacitorHttp` globally (`plugins.CapacitorHttp.enabled: true`) without validating target URLs and TLS pinning.
-- **Why:** Under **`CVE-2026-103922`** (`GHSA-rvm3-566m-v7fv`, CVSS `9.3`) and follow-up **`GHSA-jjx3-p5hf-mvvc`** (internal proxy routes and path traversal), Capacitor's WebView navigation guard let links targeting `/_capacitor_http_interceptor_` or internal proxy paths fetch attacker content and execute **at the app's own origin** with full access to `localStorage`, cookies, and native plugins. Under CRITICAL **`GHSA-7h4g-wwcm-g79w`** (`@capacitor/ios` / `@capacitor/android`), embedded cross-origin iframes (ads, widgets, user content) could call the iOS native bridge directly, reach app cookies/media on iOS and Android, and abuse crafted callback IDs to execute scripts inside the main frame. Enabling `CapacitorHttp` also patches `fetch`/`XMLHttpRequest` through native stacks that bypass browser CORS (`MOB-03`, `MOB-05`, `MOB-12`).
-- **Fix:** Upgrade `@capacitor/core`, `@capacitor/android`, and `@capacitor/ios` to current patched lines (past `CVE-2026-103922`, `GHSA-jjx3-p5hf-mvvc`, and `GHSA-7h4g-wwcm-g79w`) and rebuild native binaries. Never embed untrusted third-party `<iframe>` content inside the privileged Capacitor WebView (enforce strict `frame-src 'none'` / `child-src 'none'` CSP), sanitize all user-supplied links, explicitly block frame navigations targeting `/_capacitor_http_interceptor_` in custom `shouldOverrideLoad` hooks, keep `CapacitorHttp.enabled: false` unless strictly needed, and open external URLs in `@capacitor/browser` (`ASWebAuthenticationSession` / Custom Tabs) (`MOB-03`, `MOB-05`, `MOB-12`).
+- **Why:** Under **`CVE-2026-103922`** (`GHSA-rvm3-566m-v7fv`, CVSS `9.3`) and follow-up **`GHSA-jjx3-p5hf-mvvc`** (internal proxy routes and path traversal), Capacitor's WebView navigation guard let links targeting `/_capacitor_http_interceptor_` or internal proxy paths fetch attacker content and execute **at the app's own origin** with full access to `localStorage`, cookies, and native plugins. Under CRITICAL **`GHSA-7h4g-wwcm-g79w`** (`@capacitor/ios` / `@capacitor/android`), embedded cross-origin iframes (ads, widgets, user content) could call the iOS native bridge directly, reach app cookies/media on iOS and Android, and abuse crafted callback IDs to execute scripts inside the main frame. Enabling `CapacitorHttp` also patches `fetch`/`XMLHttpRequest` through native stacks that bypass browser CORS, turning any WebView XSS into **CORS-less SSRF** against loopback, LAN, and corporate intranet endpoints (`MOB-03`, `MOB-05`, `MOB-12`).
+- **Fix:** Upgrade `@capacitor/core`, `@capacitor/android`, and `@capacitor/ios` to current patched lines (past `CVE-2026-103922`, `GHSA-jjx3-p5hf-mvvc`, and `GHSA-7h4g-wwcm-g79w`) and rebuild native binaries. Never embed untrusted third-party `<iframe>` content inside the privileged Capacitor WebView (enforce strict `frame-src 'none'` / `child-src 'none'` CSP), sanitize all user-supplied links, explicitly block frame navigations targeting `/_capacitor_http_interceptor_` in custom `shouldOverrideLoad` hooks, keep `CapacitorHttp.enabled: false` unless strictly needed (and reject loopback/RFC1918 targets if enabled), and open external URLs in `@capacitor/browser` (`ASWebAuthenticationSession` / Custom Tabs) (`MOB-03`, `MOB-05`, `MOB-12`).
 
 ### Hardening `capacitor.config.*` (`cleartext`, `allowNavigation`, `allowMixedContent`, `androidScheme`, App-Bound Domains) (`MOB-03`, `MOB-05`, `MOB-11`, MASVS-NETWORK-1 / PLATFORM-2)
 
@@ -46,10 +46,12 @@
 
 - **Tell:** Custom Android (`@CapacitorPlugin` / `@PluginMethod`) or iOS (`CAPPlugin` / `@objc func`) methods that accept raw file paths, shell commands, SQL strings, or arbitrary intent URIs from `PluginCall` without validation, or expose privileged native actions without checking the calling WebView URL origin.
 - **Why:** If an XSS bug or untrusted navigation reaches the WebView, every registered `@PluginMethod` becomes an immediate native privilege-escalation gadget (arbitrary file read/write, internal intent launch, or credential exfiltration) (`MOB-05`, `MOB-07`).
-- **Fix:** Read `bridge.webView?.url` on the **Android main/UI thread** (`bridge.executeOnMainThread`), parse with `android.net.Uri.parse(...)` (or `URL(string:)` on iOS), and verify exact `scheme`, `host`, and `port` (never prefix `.startsWith()` string checks) before executing privileged plugin methods, enforce strict allowlists and `canonicalPath` containment on file arguments (never accepting raw paths or `..`), never invoke shell interpreters from plugin arguments, and expose only the minimal methods required by the UI (`MOB-05`, `MOB-07`):
+- **Fix:** Read `bridge.webView?.url` on the **Android main/UI thread** (`bridge.executeOnMainThread`), parse with `android.net.Uri.parse(...)` (or `URL(string:)` on iOS), verify exact `scheme`, `userInfo == null`, `host`, and `port` (never prefix `.startsWith()` string checks, and pair with CSP `frame-src 'none'` because `webView.url` reflects only the top-level frame per `GHSA-7h4g-wwcm-g79w`), offload blocking filesystem I/O onto a background executor with `try/catch`, enforce strict allowlists + `target.isFile` + `canonicalPath` containment on file arguments (never accepting raw paths or `..`), never invoke shell interpreters from plugin arguments, and expose only the minimal methods required by the UI (`MOB-05`, `MOB-07`):
   ```kotlin
   @CapacitorPlugin(name = "VaultExport")
   class VaultExportPlugin : Plugin() {
+      private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
       @PluginMethod
       fun readExport(call: PluginCall) {
           val fileName = call.getString("fileName") ?: return call.reject("Missing fileName")
@@ -57,20 +59,28 @@
               call.reject("Invalid file name")
               return
           }
-          // Android WebView.getUrl() MUST be read on the main thread (throws RuntimeException off-thread)
+          // Read WebView.getUrl() on the main thread, then run disk I/O off the UI thread
           bridge.executeOnMainThread {
               val parsed = bridge.webView?.url?.let { android.net.Uri.parse(it) }
-              if (parsed == null || parsed.scheme != "https" || parsed.host != "localhost" || parsed.port != -1) {
+              if (parsed == null || parsed.scheme != "https" || parsed.userInfo != null ||
+                  parsed.host != "localhost" || (parsed.port != -1 && parsed.port != 443)
+              ) {
                   call.reject("Untrusted WebView origin")
                   return@executeOnMainThread
               }
-              val baseDir = File(context.filesDir, "exports").canonicalFile
-              val target = File(baseDir, fileName).canonicalFile
-              if (!target.path.startsWith(baseDir.path + File.separator)) {
-                  call.reject("Path traversal blocked")
-                  return@executeOnMainThread
+              ioExecutor.execute {
+                  try {
+                      val baseDir = File(context.filesDir, "exports").canonicalFile
+                      val target = File(baseDir, fileName).canonicalFile
+                      if (!target.path.startsWith(baseDir.path + File.separator) || !target.isFile) {
+                          call.reject("File unavailable")
+                          return@execute
+                      }
+                      call.resolve(JSObject().put("size", target.length()))
+                  } catch (_: java.io.IOException) {
+                      call.reject("Export read failed")
+                  }
               }
-              call.resolve(JSObject().put("size", target.length()))
           }
       }
   }
@@ -95,20 +105,25 @@
 - **Why:** `@capacitor/preferences` is a thin wrapper over plaintext Android `SharedPreferences` and iOS `UserDefaults`; `localStorage` and `IndexedDB` persist unencrypted inside WebView storage directories and are trivially stolen by any XSS or device backup (`MOB-02`, `MOB-09`, `MOB-16`).
 - **Fix:** Reserve `@capacitor/preferences` for non-sensitive UI flags only. Store tokens in a hardware-backed Keystore/Keychain plugin (such as `@aparajita/capacitor-secure-storage` or a native Keystore/Keychain plugin using `AndroidKeyStore` AES-GCM and iOS Keychain `*ThisDeviceOnly` + fresh-install purge), keep short-lived access tokens in memory, and wipe secure storage, `localStorage`, `CapacitorCookies.clearAllCookies()`, and WebView caches on logout (`MOB-02`, `MOB-09`, `MOB-16`):
   ```ts
-  export async function secureLogout(secureStorage: { clear: () => Promise<void> }): Promise<void> {
-    await secureStorage.clear();
+  export async function secureLogout(
+    secureStorage: { clear: () => Promise<void> },
+    nativeWebViewWipe: { clearAll: () => Promise<void> } // Clears CookieManager/WebStorage (Android) & WKWebsiteDataStore/URLCache (iOS)
+  ): Promise<void> {
     window.localStorage.clear();
     window.sessionStorage.clear();
-    // Trigger native CookieManager / WKWebsiteDataStore cleanup via plugin
-    await CapacitorCookies.clearAllCookies();
+    await Promise.allSettled([
+      secureStorage.clear(),
+      CapacitorCookies.clearAllCookies(),
+      nativeWebViewWipe.clearAll(),
+    ]);
   }
   ```
 
 ### Deep Links (`App.addListener('appUrlOpen')`), OAuth Isolation & Release Bundle Hygiene (`MOB-01`, `MOB-04`, `MOB-10`, `MOB-11`, MASVS-PLATFORM-1 / STORAGE-2)
 
-- **Tell:** Routing `App.addListener('appUrlOpen')` URLs straight into `router.push(url)` or `window.location.href` without scheme/host/path validation, running OAuth login inside the main Capacitor WebView, shipping `.map` source maps or `VITE_*`/`NEXT_PUBLIC_*` server secrets inside `dist/`, or leaving `console.log` token dumps active in release builds.
-- **Why:** Unvalidated `appUrlOpen` handlers turn custom schemes or Universal/App Links into open WebView redirects and arbitrary route triggers. Embedded WebView OAuth breaks anti-phishing isolation and is blocked by major IdPs; bundled `.map` files and env vars inside `webDir` are extracted directly from the APK/IPA (`MOB-01`, `MOB-04`, `MOB-10`, `MOB-11`).
-- **Fix:** Validate `new URL(event.url)` against exact verified App Link / Universal Link HTTPS origins and explicit route allowlists inside `appUrlOpen`; execute OAuth 2.0 + PKCE (`S256`) strictly via a dedicated native **`ASWebAuthenticationSession`** (iOS) / **Android Custom Tabs (`AuthTabIntent`)** OAuth plugin (note: `@capacitor/browser` wraps `SFSafariViewController` on iOS, *not* `ASWebAuthenticationSession`, so do not confuse it with an isolated OAuth session); disable production source maps (`sourcemap: false`), strip `console.*` calls in release bundler config, and never place server secrets in client-prefixed env vars (`MOB-01`, `MOB-04`, `MOB-10`, `MOB-11`).
+- **Tell:** Routing `App.addListener('appUrlOpen')` URLs straight into `router.push(url)` or `window.location.href` without scheme/host/path validation, running OAuth login inside the main Capacitor WebView, using Capacitor live/OTA web-bundle updaters (`@capgo/capacitor-updater`, Appflow, or custom zip updaters) without asymmetric manifest signature verification + rollback/Zip-Slip checks, shipping `.map` source maps or `VITE_*`/`NEXT_PUBLIC_*` server secrets inside `dist/`, or leaving `console.log` token dumps active in release builds.
+- **Why:** Unvalidated `appUrlOpen` handlers turn custom schemes or Universal/App Links into open WebView redirects and arbitrary route triggers. Embedded WebView OAuth breaks anti-phishing isolation and is blocked by major IdPs; unsigned Capacitor OTA zips give any compromised CDN/bucket instant native-bridge XSS across all users (see [`../domains/mobile-superapp-ota.md`](../domains/mobile-superapp-ota.md)); bundled `.map` files and env vars inside `webDir` are extracted directly from the APK/IPA (`MOB-01`, `MOB-04`, `MOB-10`, `MOB-11`).
+- **Fix:** Validate `new URL(event.url)` against exact verified App Link / Universal Link HTTPS origins and explicit route allowlists inside `appUrlOpen`; execute OAuth 2.0 + PKCE (`S256`) strictly via a dedicated native **`ASWebAuthenticationSession`** (iOS) / **Android Custom Tabs (`AuthTabIntent`)** OAuth plugin (note: `@capacitor/browser` wraps `SFSafariViewController` on iOS, *not* `ASWebAuthenticationSession`, so do not confuse it with an isolated OAuth session); enforce binary-pinned Ed25519/ECDSA manifest verification, monotonic version anti-rollback, and Zip-Slip containment on any Capacitor live-update pipeline; disable production source maps (`sourcemap: false`), strip `console.*` calls in release bundler config, and never place server secrets in client-prefixed env vars (`MOB-01`, `MOB-04`, `MOB-10`, `MOB-11`).
 
 ## Ionic / Capacitor Security Checklist
 

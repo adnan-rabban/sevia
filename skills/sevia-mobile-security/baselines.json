@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-26",
+  "last_updated": "2026-12-30",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -19,8 +19,8 @@
       },
       "manual_review_metadata": {
         "os_security_lines": {
-          "last_reviewed": "2026-12-26",
-          "scope": "Android 14-17 active security lines (Android 13 EOL Mar 2026) and iOS 18 (18.7.13+)/26 (26.7.5+)/27 (27.3.1+) active security lines (post-CVE-2026-114015)"
+          "last_reviewed": "2026-12-30",
+          "scope": "Android 14-17 active security lines (Android 13 EOL Mar 2026) and iOS 18 (18.7.13+)/26 (26.7.5+)/27 (27.3.1+) active security lines (post-CVE-2026-114015 BoringSSL & CISA KEV CVE-2026-145459 MobileBackup)"
         }
       }
     },
@@ -31,6 +31,9 @@
         "react_native_webview": "14.0.1",
         "capacitor_core": "9.2.0"
       },
+      "advisory_notes": [
+        "react_native_webview 14.0.1 is an OSV minimum floor only and does not patch CVE-2026-130629 (injectedJavaScriptObject) or CVE-2026-130590 (Android Content-Disposition DoS), which remain unpatched upstream through 17.2.0; apply the code mitigations in resources/stacks/react-native-expo.md."
+      ],
       "audit_command": "npm audit --json"
     },
     "flutter": {

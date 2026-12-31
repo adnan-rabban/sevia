@@ -12,16 +12,21 @@
 - **Why:** Offline-first field and POS devices face high physical loss/theft risk. Unencrypted SQLite databases or hardcoded passphrases yield full customer PII extraction in seconds from disk images or backups (`MOB-02`, `MOB-09`).
 - **Fix:** Generate a high-entropy random DB key on first launch (32 bytes for SQLCipher AES-256; 64 bytes for Realm `encryptionKey`), wrap/store it exclusively in **`AndroidKeyStore` AES-GCM** (Android) or **Keychain `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`** (iOS), enable `PRAGMA cipher_memory_security = ON` in SQLCipher, set `FileProtectionType.complete` + `isExcludedFromBackup = true` on iOS DB files, and exclude the DB directory in Android `data_extraction_rules.xml` (`MOB-02`, `MOB-09`):
   ```kotlin
-  // Android — open SQLCipher database with hardware-unwrapped key and secure memory wiping
-  val dbPassphrase: ByteArray = hardwareKeyVault.unwrapOrCreateDbKey()
-  try {
-      val factory = SupportOpenHelperFactory(dbPassphrase)
-      val db = Room.databaseBuilder(context, FieldDatabase::class.java, "field_vault.db")
+  // Android — load sqlcipher, set cipher_memory_security in preKey, and let SupportOpenHelperFactory clear the passphrase after keying
+  fun openFieldDatabase(context: Context, hardwareKeyVault: HardwareKeyVault): FieldDatabase {
+      System.loadLibrary("sqlcipher")
+      val dbPassphrase: ByteArray = hardwareKeyVault.unwrapOrCreateDbKey()
+      val hook = object : net.zetetic.database.sqlcipher.SQLiteDatabaseHook {
+          override fun preKey(connection: net.zetetic.database.sqlcipher.SQLiteConnection) {
+              connection.execute("PRAGMA cipher_memory_security = ON;", null, null)
+          }
+          override fun postKey(connection: net.zetetic.database.sqlcipher.SQLiteConnection) = Unit
+      }
+      // clearPassphrase = true lets SQLCipher wipe dbPassphrase safely after Room opens (never fill(0) before lazy open!)
+      val factory = net.zetetic.database.sqlcipher.SupportOpenHelperFactory(dbPassphrase, hook, true)
+      return Room.databaseBuilder(context, FieldDatabase::class.java, "field_vault.db")
           .openHelperFactory(factory)
           .build()
-      db.openHelper.writableDatabase.query("PRAGMA cipher_memory_security = ON;").close()
-  } finally {
-      dbPassphrase.fill(0) // Zero raw key material in heap immediately after open
   }
   ```
 
@@ -31,11 +36,12 @@
 - **Why:** Deleting only the main `.db` file leaves uncheckpointed transactions in `-wal`/`-shm` files; leaving the Keystore/Keychain DB key alive lets an attacker or next shift worker on a shared POS/field tablet reopen residual offline data. Active push tokens continue delivering the previous employee's alerts (`MOB-02`, `MOB-09`, `MOB-16`).
 - **Fix:** Close all DB connections cleanly, delete the main DB plus `-wal` and `-shm` files atomically (`context.deleteDatabase(name)` on Android; `FileManager.removeItem` on `.db`, `.db-wal`, `.db-shm` on iOS), destroy the Keystore alias / Keychain DB key (crypto-shredding), clear offline file/media caches and WebView/URLCache data, and unbind FCM/APNs tokens—triggering the exact same atomic wipe upon server-side `401`/`403` revocation or silent-sync wipe directives (`MOB-02`, `MOB-09`, `MOB-16`):
   ```swift
-  // iOS — destroy Keychain keys FIRST (crypto-shredding never aborted by file I/O errors), then wipe DB/WAL/WebView
-  func performSecureWipe(dbURL: URL) async {
+  // iOS — crypto-shred Keychain keys FIRST, then wipe DB/WAL/WebView (@MainActor for WebKit) and unbind APNs
+  @MainActor
+  func performSecureWipe(dbURL: URL, pushService: PushRegistrationService) async {
       // 1. Crypto-shred immediately so any residual encrypted DB/WAL blocks become permanently unreadable
       KeychainStore.deleteAllAppItems()
-      databasePool.close()
+      try? databasePool.close()
       // 2. Best-effort deletion of DB + -wal/-shm files without short-circuiting remaining cleanup
       for suffix in ["", "-wal", "-shm"] {
           let target = URL(fileURLWithPath: dbURL.path + suffix)
@@ -46,6 +52,7 @@
       let allTypes = WKWebsiteDataStore.allWebsiteDataTypes()
       await WKWebsiteDataStore.default().removeData(ofTypes: allTypes, modifiedSince: .distantPast)
       clearOfflineAttachmentDirectory()
+      await pushService.unbindApnsToken()
   }
   ```
 
@@ -81,9 +88,9 @@
 
 ### MDM Managed App Configuration Validation (`RestrictionsManager` & `com.apple.configuration.managed`) (`MOB-03`, `MOB-04`, `MOB-06`, MASVS-PLATFORM-1 / NETWORK-1)
 
-- **Tell:** Reading corporate backend URLs, OAuth endpoints, or security feature flags from Android **`RestrictionsManager`** or iOS **`UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed")`** and applying them blindly—allowing HTTP URLs, untrusted domains, or flags that disable TLS pinning/biometric locks.
-- **Why:** Misconfigured MDM profiles or tampered unmanaged `UserDefaults` (on jailbroken/backup-restored iOS devices) can redirect enterprise auth traffic to an attacker-controlled server or silently disable DLP/TLS guardrails (`MOB-03`, `MOB-04`, `MOB-06`).
-- **Fix:** Enforce HTTPS-only validation and an organization domain allowlist (or signed config payload) on any MDM-supplied API/IdP URL, treat MDM DLP flags as **tightening-only** (never letting managed config downgrade TLS verification, enable cleartext, or bypass auth), re-apply `ACTION_APPLICATION_RESTRICTIONS_CHANGED` / `UserDefaults.didChangeNotification` safely at runtime, and verify device enrollment status via backend MDM/IdP Conditional Access (`MOB-03`, `MOB-04`, `MOB-06`).
+- **Tell:** Reading corporate backend URLs, OAuth endpoints, or security feature flags from Android **`RestrictionsManager`** or iOS **`UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed")`** and applying them blindly—allowing HTTP URLs, untrusted domains, or flags that disable TLS pinning/biometric locks—or exposing enterprise document sharing (`UIActivityViewController` / Android share sheets) across personal profiles without DLP boundaries.
+- **Why:** Misconfigured MDM profiles or tampered unmanaged `UserDefaults` (on jailbroken/backup-restored iOS devices) can redirect enterprise auth traffic to an attacker-controlled server or silently disable DLP/TLS guardrails. Unrestricted share sheets let corporate files exfiltrate out of Android Work Profiles or iOS Managed Open-In containers into unmanaged personal apps (`MOB-03`, `MOB-04`, `MOB-06`, `MOB-07`, `MOB-09`).
+- **Fix:** Enforce HTTPS-only validation and an organization domain allowlist (or signed config payload) on any MDM-supplied API/IdP URL, treat MDM DLP flags as **tightening-only** (never letting managed config downgrade TLS verification, enable cleartext, or bypass auth), honor Android Work Profile cross-profile restrictions (`DISALLOW_CROSS_PROFILE_COPY_PASTE` / `DevicePolicyManager` policy hooks) and iOS Managed Open-In DLP constraints on sensitive document exports, re-apply `ACTION_APPLICATION_RESTRICTIONS_CHANGED` / `UserDefaults.didChangeNotification` safely at runtime, and verify device enrollment status via backend MDM/IdP Conditional Access (`MOB-03`, `MOB-04`, `MOB-06`, `MOB-07`, `MOB-09`).
 
 ## Mobile Offline-First & Enterprise Security Checklist
 

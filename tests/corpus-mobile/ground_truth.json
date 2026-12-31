@@ -3,7 +3,7 @@
   "corpus_name": "sevia-mobile-corpus-v1",
   "platform": "mobile",
   "license": "MIT",
-  "provenance": "Balanced multi-stack mobile evaluation corpus (28 vulnerable cases and 28 safe counterparts across 6 mobile stacks: Android, iOS, React Native/Expo, Flutter, Ionic/Capacitor, and Native FFI).",
+  "provenance": "Balanced multi-stack mobile evaluation corpus (30 vulnerable cases and 30 safe counterparts across 6 mobile stacks: Android, iOS, React Native/Expo, Flutter, Ionic/Capacitor, and Native FFI).",
   "cases": [
     {
       "id": "android-webview-ssl-proceed",
@@ -588,6 +588,48 @@
       "vulnerable": false,
       "expected_tier": "safe_decoy",
       "notes": "<certificates src='user' /> confined strictly inside <debug-overrides> produces 0 FP"
+    },
+    {
+      "id": "android-hostname-verifier-bypass",
+      "stack": "android",
+      "file": "android/hostname_verifier_vuln.kt",
+      "line": 6,
+      "rule": "MOB-03",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "android_hostname_verifier_bypass",
+      "notes": "OkHttp hostnameVerifier { _, _ -> true } disables TLS hostname verification"
+    },
+    {
+      "id": "android-safe-hostname-verifier",
+      "stack": "android",
+      "file": "android/hostname_verifier_safe.kt",
+      "line": 8,
+      "rule": "MOB-03",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "OkHttp hostnameVerifier delegates to HttpsURLConnection.getDefaultHostnameVerifier().verify()"
+    },
+    {
+      "id": "ios-webview-file-access",
+      "stack": "ios",
+      "file": "ios/webview_file_access_vuln.swift",
+      "line": 5,
+      "rule": "MOB-05",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "ios_webview_file_access",
+      "notes": "WKWebView KVC enables private allowUniversalAccessFromFileURLs = true"
+    },
+    {
+      "id": "ios-safe-webview-file-access",
+      "stack": "ios",
+      "file": "ios/webview_file_access_safe.swift",
+      "line": 5,
+      "rule": "MOB-05",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy",
+      "notes": "WKWebView KVC keeps allowUniversalAccessFromFileURLs = false"
     }
   ]
 }

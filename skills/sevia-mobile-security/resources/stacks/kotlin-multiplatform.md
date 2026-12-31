@@ -8,17 +8,22 @@
 
 ### Ktor Client Engine TLS & Pinning Parity (`OkHttp` & `Darwin` vs `CIO` Trap) (`MOB-03`, `MOB-13`, MASVS-NETWORK-1/2)
 
-- **Tell:** Selecting the pure-Kotlin Ktor **`CIO`** engine in `commonMain` for mobile targets while assuming Android `network_security_config.xml` or iOS ATS / `NSPinnedDomains` is enforced, or shipping custom `X509TrustManager` / `handleChallenge` overrides that unconditionally accept untrusted certificates.
-- **Why:** Ktor `CIO` uses its own Kotlin/JVM/Native TLS implementation and **completely bypasses** both Android `network_security_config.xml` and iOS App Transport Security (`NSPinnedDomains`). Conversely, misconfigured custom `OkHttp` or `Darwin` challenge handlers silently disable TLS verification (`MOB-03`, `MOB-13`).
-- **Fix:** Wire platform-native engines via `expect`/`actual`—**`ktor-client-okhttp`** on Android (`androidMain`) and **`ktor-client-darwin`** on iOS (`iosMain`)—and pin dual SPKI SHA-256 hashes (primary + backup) using `okhttp3.CertificatePinner` and `io.ktor.client.engine.darwin.certificates.CertificatePinner` (`MOB-03`, `MOB-13`):
+- **Tell:** Selecting the pure-Kotlin Ktor **`CIO`** engine in `commonMain` for mobile targets while assuming Android `network_security_config.xml` or iOS ATS / `NSPinnedDomains` is enforced, pairing Ktor `DefaultRequest` auth headers with default `followRedirects = true` (leaking `Authorization`/`Cookie` headers across cross-origin redirects), relying solely on unpatched OkHttp `CertificatePinner` (`CVE-2026-129482` / `GHSA-p22c-cv6w-qc6x` trailing-dot hostname bypass `example.com.`), or shipping custom `X509TrustManager` / `handleChallenge` overrides that unconditionally accept untrusted certificates.
+- **Why:** Ktor `CIO` uses its own Kotlin/JVM/Native TLS implementation and **completely bypasses** both Android `network_security_config.xml` and iOS App Transport Security (`NSPinnedDomains`). Ktor's `DefaultRequest` plugin with `followRedirects = true` forwards `Authorization` headers across redirects unless disabled or restricted to same-origin; unpatched OkHttp `CertificatePinner` (`<= 5.5.1`) skips pin checks on trailing-dot hostnames (`CVE-2026-129482`); and misconfigured challenge handlers silently disable TLS verification (`MOB-03`, `MOB-13`).
+- **Fix:** Wire platform-native engines via `expect`/`actual`—**`ktor-client-okhttp`** on Android (`androidMain`, rejecting trailing-dot hosts `host.endsWith(".")` via an OkHttp interceptor alongside `network_security_config.xml`) and **`ktor-client-darwin`** on iOS (`iosMain`)—set `followRedirects = false` (or strip `Authorization`/`Cookie` on cross-origin redirects), and pin dual SPKI SHA-256 hashes (primary + backup) using `okhttp3.CertificatePinner` and `io.ktor.client.engine.darwin.certificates.CertificatePinner` (`MOB-03`, `MOB-13`):
   ```kotlin
   // commonMain
   expect fun createPinnedHttpClient(): HttpClient
 
   // androidMain (ktor-client-okhttp — honors network_security_config.xml + SPKI pins)
   actual fun createPinnedHttpClient(): HttpClient = HttpClient(OkHttp) {
+      followRedirects = false // Prevent cross-origin Authorization header leakage
       engine {
           config {
+              addInterceptor { chain ->
+                  require(!chain.request().url.host.endsWith(".")) { "Trailing-dot host rejected (CVE-2026-129482)" }
+                  chain.proceed(chain.request())
+              }
               certificatePinner(
                   okhttp3.CertificatePinner.Builder()
                       .add("api.example.com", "sha256/PRIMARY_SPKI_BASE64=")
@@ -31,6 +36,7 @@
 
   // iosMain (ktor-client-darwin — honors ATS + Darwin CertificatePinner)
   actual fun createPinnedHttpClient(): HttpClient = HttpClient(Darwin) {
+      followRedirects = false
       engine {
           handleChallenge(
               io.ktor.client.engine.darwin.certificates.CertificatePinner.Builder()
@@ -46,7 +52,7 @@
 
 - **Tell:** Storing OAuth access/refresh tokens, session cookies, or database passphrases in default `multiplatform-settings` (`Settings()`), `SharedPreferences`, or `NSUserDefaults`—or backing Android settings with deprecated `EncryptedSharedPreferences`.
 - **Why:** Default `multiplatform-settings` persists values in plaintext `SharedPreferences` on Android and plaintext `NSUserDefaults` on iOS (which is backed up to iCloud unless excluded). On Android, `androidx.security:security-crypto` (`EncryptedSharedPreferences`) is deprecated due to OEM keyset corruption; on iOS, Keychain items survive app uninstall (`MASTG-KNOW-0057`) (`MOB-02`, `MOB-09`).
-- **Fix:** Restrict plaintext `multiplatform-settings` strictly to non-sensitive UI preferences (theme, locale). Define a dedicated `expect class SecureTokenStore` backed on Android by **`AndroidKeyStore` AES-GCM + Jetpack DataStore/Tink** and on iOS by **`KeychainSettings` / Keychain `SecItemAdd`** using `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` plus a fresh-install `UserDefaults` purge sentinel (`MOB-02`, `MOB-09`):
+- **Fix:** Restrict plaintext `multiplatform-settings` strictly to non-sensitive UI preferences (theme, locale). Define a dedicated `SecureTokenStore` interface (wired via an `expect`/`actual` factory) backed on Android by **`AndroidKeyStore` AES-GCM + Jetpack DataStore/Tink** and on iOS by **`KeychainSettings` / Keychain `SecItemAdd`** using `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` plus a fresh-install `UserDefaults` purge sentinel (`MOB-02`, `MOB-09`):
   ```kotlin
   // commonMain
   interface SecureTokenStore {
@@ -82,8 +88,10 @@
 
   private val ORDER_ID_RE = Regex("^[A-Za-z0-9_-]{8,64}$")
   fun parseVerifiedAppLink(rawUrl: String): DeepLinkTarget? {
-      val uri = io.ktor.http.Url(rawUrl)
-      if (uri.protocol.name != "https" || uri.host != "app.example.com") return null
+      val uri = io.ktor.http.parseUrl(rawUrl) ?: return null // Safe parser (never throws URLParserException)
+      if (uri.protocol.name != "https" || uri.host != "app.example.com" || uri.port != 443 || uri.user != null || uri.password != null) {
+          return null
+      }
       val segments = uri.segments.filter { it.isNotEmpty() }
       if (segments.size == 2 && segments[0] == "orders" && ORDER_ID_RE.matches(segments[1])) {
           return DeepLinkTarget.OrderDetail(segments[1])
@@ -98,9 +106,10 @@
 - **Why:** `BuildKonfig` compiles string constants directly into both the Android `.dex` and iOS Mach-O binary (`strings` extracts them in seconds). Unredacted shared loggers (`Kermit`/`Napier`) write tokens to both Android `logcat` and iOS unified logs (`MOB-01`, `MOB-10`, `MOB-11`).
 - **Fix:** Keep secrets exclusively on the backend (allow only public URLs/publishable IDs in `BuildKonfig`), install a release-only log writer that strips headers/tokens and disables `DEBUG`/`VERBOSE` levels, enable R8 (`isMinifyEnabled = true`) with verified keep rules on Android, strip debug symbols on iOS release `.xcframework` builds, and lock dependencies with `gradle.lockfile` + `Podfile.lock` / `Package.resolved` (`MOB-01`, `MOB-10`, `MOB-11`, `MOB-12`):
   ```kotlin
-  // commonMain — install zero-PII logger in release builds
+  // commonMain — install a redacting LogWriter AND raise min severity in release builds
   fun configureSharedLogging(isRelease: Boolean) {
       if (isRelease) {
+          co.touchlab.kermit.Logger.setLogWriters(RedactingLogWriter()) // Strips Bearer/tokens/PII before emitting
           co.touchlab.kermit.Logger.setMinSeverity(co.touchlab.kermit.Severity.Warn)
       }
   }

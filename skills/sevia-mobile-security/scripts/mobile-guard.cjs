@@ -117,12 +117,25 @@ const ENV_TEMPLATE_RE = /\.(?:example|sample|template|dist)$/i;
 const APP_CONFIG_RE = /^app\.config\.(?:js|ts|mjs|cjs|mts|cts)$/i;
 const CAPACITOR_CONFIG_RE = /^capacitor\.config\.(?:ts|js|mjs|cjs|mts|cts|json)$/i;
 const GRADLE_FILE_RE = /^build\.gradle(?:\.kts)?$/i;
-const KMP_GRADLE_RE = /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library/;
-const INFO_PLIST_RE = /(?:^|-)Info\.plist$/i;
+const KMP_GRADLE_RE =
+  /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library|\balias\s*\(\s*libs\.plugins\.[A-Za-z0-9_.]*kotlinMultiplatform\b/i;
+const ANDROID_GRADLE_RE =
+  /\bcom\.android\.(?:application|library|dynamic-feature|test)\b|\balias\s*\(\s*libs\.plugins\.[A-Za-z0-9_.]*android(?:Application|Library)\b/i;
+const INFO_PLIST_RE = /(?:^|[-_A-Za-z0-9])Info(?:-[A-Za-z0-9_.]+)?\.plist$/i;
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
-const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
+const MACOS_PLIST_CONTENT_RE =
+  /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass|SUFeedURL|SUPublicEDKey|LSUIElement|LSApplicationCategoryType|NSAppleScriptEnabled)\s*<\/key>/i;
 const RES_XML_RE = /(?:^|\/)res\/xml(?:-[a-z0-9-]+)?\/[^/]+\.xml$/i;
 const MACOS_PATH_RE = /(?:^|\/)macos\//i;
+const FLUTTER_DESKTOP_RUNNER_RE = /(?:^|\/)(?:windows|linux)\//i;
+const TAURI_NON_APPLE_RE = /(?:^|\/)src-tauri\//i;
+const TAURI_APPLE_GEN_RE = /(?:^|\/)src-tauri\/gen\/apple\//i;
+const ANDROID_DEBUG_VARIANT_RE = /(?:^|\/)src\/debug\//i;
+const NESTED_BLOCK_COMMENT_EXTS = new Set(['.swift', '.kt', '.kts', '.rs']);
+const HASH_COMMENT_EXTS = new Set(['.sh', '.bash', '.ps1', '.yml', '.yaml', '.properties', '.toml']);
+const TRIPLE_QUOTE_EXTS = new Set(['.kt', '.kts', '.swift', '.java', '.dart']);
+const RUST_MOBILE_FFI_CRATES_RE =
+  /(?:^|\n)\s*(?:flutter_rust_bridge|uniffi|jni|android-activity|ndk|swift-bridge)\s*=/;
 const TEST_DIR_RE =
   /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|androidTest|androidTestDebug|testFixtures|integration_test|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
 const XCODE_TEST_DIR_RE = /(?:^|\/)[A-Za-z0-9_-]+(?:UI)?Tests(?:\/|$)/;
@@ -150,34 +163,67 @@ const RED_FLAGS_NOTE =
 const ENTRY_POINT_PATTERNS = [
   {
     type: 'mobile_storage_or_crypto',
-    regex: /\b(?:AsyncStorage|SharedPreferences|EncryptedSharedPreferences|UserDefaults|FlutterSecureStorage|SecureStore|MMKV|Hive|GetStorage|HydratedBloc|AndroidKeyStore|SecItemAdd|kSecAttrAccessible|FileProtectionType|UIPasteboard|SQLCipher|KeychainSettings|RestrictionsManager|Cipher\.getInstance|keychain-access-groups)\b|\bPRAGMA\s+key\b/i,
+    regex: /\b(?:AsyncStorage|SharedPreferences|EncryptedSharedPreferences|UserDefaults|FlutterSecureStorage|SecureStore|MMKV|Hive|GetStorage|HydratedBloc|AndroidKeyStore|SecItemAdd|kSecAttrAccessible|SecAccessControlCreateWithFlags|biometryCurrentSet|FileProtectionType|UIPasteboard|SQLCipher|KeychainSettings|RestrictionsManager|Cipher\.getInstance|keychain-access-groups)\b|\bPRAGMA\s+key\b/i,
   },
   {
     type: 'mobile_network_or_tls',
-    regex: /\b(?:usesCleartextTraffic|networkSecurityConfig|certificateTransparency|NSAppTransportSecurity|NSAllowsArbitraryLoads|NSAllowsArbitraryLoadsInWebContent|NSExceptionAllowsInsecureHTTPLoads|NSPinnedDomains|badCertificateCallback|ServerTrustAuthResponseAction|X509TrustManager|onReceivedSslError|danger_accept_invalid_certs|danger_accept_invalid_hostnames|CertificatePinner|CapacitorHttp|allowNavigation|allowMixedContent)\b|ktor\.client\.engine\.cio/,
+    regex: /\b(?:usesCleartextTraffic|networkSecurityConfig|certificateTransparency|NSAppTransportSecurity|NSAllowsArbitraryLoads|NSAllowsArbitraryLoadsInWebContent|NSExceptionAllowsInsecureHTTPLoads|NSThirdPartyExceptionAllowsInsecureHTTPLoads|NSPinnedDomains|badCertificateCallback|ServerTrustAuthResponseAction|X509TrustManager|HostnameVerifier|hostnameVerifier|URLCredential|SecTrustEvaluate|onReceivedSslError|danger_accept_invalid_certs|danger_accept_invalid_hostnames|CertificatePinner|CapacitorHttp|allowNavigation|allowMixedContent)\b|ktor\.client\.engine\.cio/,
   },
   {
     type: 'mobile_webview_or_deeplink',
-    regex: /\b(?:WebView|WKWebView|InAppWebView|originWhitelist|allowFileAccess|allowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs|setAllowUniversalAccessFromFileURLs|setWebContentsDebuggingEnabled|injectedJavaScriptObject|JavascriptInterface|addWebMessageListener|WebViewAssetLoader|onShouldStartLoadWithRequest|shouldOverrideUrlLoading|ASWebAuthenticationSession|AuthTabIntent|CustomTabsIntent|CFBundleURLTypes|intent-filter|trustedOrigins|limitsNavigationsToAppBoundDomains|convertFileSrc|CapacitorPlugin)\b|@PluginMethod\b|_capacitor_http_interceptor_/,
+    regex: /\b(?:WebView|WKWebView|InAppWebView|WKUserContentController|addScriptMessageHandler|decidePolicyFor|onOpenURL|continueUserActivity|originWhitelist|allowFileAccess|allowFileAccessFromFileURLs|allowUniversalAccessFromFileURLs|allowContentAccess|setAllowFileAccessFromFileURLs|setAllowUniversalAccessFromFileURLs|setWebContentsDebuggingEnabled|webviewDebuggingEnabled|isInspectable|injectedJavaScriptObject|JavascriptInterface|addWebMessageListener|WebViewAssetLoader|onShouldStartLoadWithRequest|shouldOverrideUrlLoading|ASWebAuthenticationSession|AuthTabIntent|CustomTabsIntent|CFBundleURLTypes|intent-filter|trustedOrigins|limitsNavigationsToAppBoundDomains|convertFileSrc|CapacitorPlugin)\b|Linking\.addEventListener|@PluginMethod\b|_capacitor_http_interceptor_/,
   },
   {
     type: 'mobile_ipc_or_biometric',
-    regex: /\b(?:android:exported|android:allowBackup|BroadcastReceiver|registerReceiver|RECEIVER_EXPORTED|PendingIntent|ContentProvider|FileProvider|OpenableColumns\.DISPLAY_NAME|IntentSanitizer|removeLaunchSecurityProtection|CredentialManager|AppIntent|authenticationPolicy|BiometricPrompt|LAContext|CryptoObject|FLAG_SECURE|PlayIntegrity|StandardIntegrityManager|DCAppAttestService|UNNotificationServiceExtension|FirebaseMessaging|NfcAdapter|ACTION_NDEF_DISCOVERED|BluetoothGatt|isSimulatedBySoftware|CoreML|MLModel|LiteRT)\b|\.isMock\s*\(\s*\)/,
+    regex: /\b(?:android:exported|android:allowBackup|BroadcastReceiver|registerReceiver|RECEIVER_EXPORTED|PendingIntent|ContentProvider|FileProvider|OpenableColumns\.DISPLAY_NAME|IntentSanitizer|removeLaunchSecurityProtection|filterTouchesWhenObscured|setHideOverlayWindows|taskAffinity|CredentialManager|AppIntent|authenticationPolicy|BiometricPrompt|LAContext|CryptoObject|FLAG_SECURE|PlayIntegrity|StandardIntegrityManager|DCAppAttestService|UNNotificationServiceExtension|FirebaseMessaging|NfcAdapter|ACTION_NDEF_DISCOVERED|BluetoothGatt|isSimulatedBySoftware|CoreML|MLModel|LiteRT)\b|\.isMock\s*\(\s*\)/,
   },
   {
     type: 'mobile_native_ffi',
-    regex: /extern\s+"C"|\bJava_[A-Za-z0-9_]+|\b(?:JNI_OnLoad|bincode::deserialize(?:_from)?|flutter_rust_bridge|uniffi|DexClassLoader|PathClassLoader|System\.load(?:Library)?|rustls::crypto::ring|minifyEnabled|isMinifyEnabled|signingConfig|patch_signing_public_key)\b|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\b/,
+    regex: /extern\s+"C"|\bJava_[A-Za-z0-9_]+|\b(?:JNI_OnLoad|bincode::deserialize(?:_from)?|flutter_rust_bridge|uniffi|DexClassLoader|PathClassLoader|InMemoryDexClassLoader|dlopen|System\.load(?:Library)?|rustls::crypto::ring|minifyEnabled|isMinifyEnabled|signingConfig|patch_signing_public_key|ShorebirdUpdater)\b|Updates\.fetchUpdateAsync|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked(?:_mut)?\b/,
   },
 ];
 
-const ANDROID_DEBUG_VARIANT_RES_RE = /(?:^|\/)src\/debug\/res\//i;
+function isNonIosApplePath(posixRel) {
+  return MACOS_PATH_RE.test(posixRel) || (TAURI_NON_APPLE_RE.test(posixRel) && !TAURI_APPLE_GEN_RE.test(posixRel));
+}
+
+function hasUnclosedTernaryBefore(lineText, idx) {
+  const before = lineText.slice(0, idx);
+  let qCount = 0;
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < before.length; i++) {
+    const ch = before[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '?') {
+      const next = before[i + 1];
+      if (next === '.' || next === '?') {
+        i++;
+        continue;
+      }
+      qCount++;
+    } else if (ch === ':' && qCount > 0) {
+      qCount--;
+    }
+  }
+  return qCount > 0;
+}
 
 const RED_FLAG_RULES = [
   {
     id: 'android_cleartext_traffic',
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base) => base === 'AndroidManifest.xml',
+    matchFile: (_ext, base, posixRel) => !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && base === 'AndroidManifest.xml',
     regex: /android:usesCleartextTraffic\s*=\s*["']true["']/,
     message: 'AndroidManifest enables cleartext HTTP traffic (android:usesCleartextTraffic="true")',
   },
@@ -186,7 +232,7 @@ const RED_FLAG_RULES = [
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base, posixRel) =>
-      !ANDROID_DEBUG_VARIANT_RES_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
+      !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
     regex: /\bcleartextTrafficPermitted\s*=\s*["']true["']/,
     message: 'Android network_security_config permits cleartext HTTP traffic (cleartextTrafficPermitted="true")',
   },
@@ -195,9 +241,9 @@ const RED_FLAG_RULES = [
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base, posixRel) =>
-      !ANDROID_DEBUG_VARIANT_RES_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
+      !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
     regex: /\benabled\s*=\s*["']false["']/i,
-    customCheck: (lines, idx, match, ext, base) => checkAndroidNscCtDisabled(lines, idx, match, ext, base),
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkAndroidNscCtDisabled(lines, idx, match, ext, base, fileCtx),
     message: 'Android network_security_config disables Certificate Transparency (<certificateTransparency enabled="false">; keep CT enabled in release builds)',
   },
   {
@@ -205,16 +251,16 @@ const RED_FLAG_RULES = [
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base, posixRel) =>
-      !ANDROID_DEBUG_VARIANT_RES_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
+      !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && (base === 'network_security_config.xml' || RES_XML_RE.test(posixRel)),
     regex: /\bsrc\s*=\s*["']user["']/i,
-    customCheck: (lines, idx, match, ext, base) => checkAndroidNscUserCertOutsideDebug(lines, idx, match, ext, base),
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkAndroidNscUserCertOutsideDebug(lines, idx, match, ext, base, fileCtx),
     message: 'Android network_security_config trusts user-installed CAs (<certificates src="user">) outside <debug-overrides> (enables MitM in release builds)',
   },
   {
     id: 'android_debuggable_true',
     rule: 'MOB-11',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base) => base === 'AndroidManifest.xml',
+    matchFile: (_ext, base, posixRel) => !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && base === 'AndroidManifest.xml',
     regex: /android:debuggable\s*=\s*["']true["']/,
     message: 'AndroidManifest enables android:debuggable="true" (must be false in release builds)',
   },
@@ -231,16 +277,17 @@ const RED_FLAG_RULES = [
     rule: 'MOB-07',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base, posixRel) => base === 'file_paths.xml' || RES_XML_RE.test(posixRel),
-    regex: /<(?:files|cache|external|external-files|external-cache|external-media)-path\b[^>]*\bpath\s*=\s*["'](?:\.|\/)["']/,
-    message: 'FileProvider XML exposes broad "." or "/" root directory (restrict to narrow subdirectory)',
+    regex: /\bpath\s*=\s*["'](?:\s*|\.|\/|\.\/)["']/,
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkAndroidFileProviderBroadPath(lines, idx, match, ext, base, fileCtx),
+    message: 'FileProvider XML exposes broad "", ".", "./", or "/" root directory (restrict to narrow subdirectory)',
   },
   {
     id: 'android_pending_intent_mutable',
     rule: 'MOB-07',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.kt' || ext === '.java',
-    regex: /\bPendingIntent\.FLAG_MUTABLE\b/,
-    message: 'Android PendingIntent uses FLAG_MUTABLE (prefer FLAG_IMMUTABLE unless required with an explicit target Intent)',
+    regex: /\bPendingIntent\.(?:FLAG_MUTABLE|FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT)\b/,
+    message: 'Android PendingIntent uses FLAG_MUTABLE or FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT (prefer FLAG_IMMUTABLE with an explicit target Intent)',
   },
   {
     id: 'android_webview_ssl_proceed',
@@ -248,16 +295,18 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.kt' || ext === '.java',
     regex: /\bonReceivedSslError\b/,
-    nextCodeRegex: /(?:\?\.|\.)proceed\s*\(\s*\)/,
+    nextCodeRegex: /(?:\?\.|\.|::)proceed(?:\s*\(\s*\))?|\bproceed\s*\(\s*\)/,
+    lookaheadMaxLines: 20,
     message: 'Android WebViewClient onReceivedSslError() calls handler.proceed() (disables TLS verification)',
   },
   {
     id: 'android_webview_debug_enabled',
     rule: 'MOB-11',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => ext === '.kt' || ext === '.java',
-    regex: /\bsetWebContentsDebuggingEnabled\s*\(\s*true\s*\)/,
-    message: 'Android WebView enables remote debugging (setWebContentsDebuggingEnabled(true); restrict to debug builds only)',
+    matchFile: (ext) => ext === '.kt' || ext === '.java' || ext === '.dart' || JS_TS_EXTS.has(ext),
+    regex: /\bsetWebContentsDebuggingEnabled\s*\(\s*true\s*\)|\bwebviewDebuggingEnabled\b(?:\s*=\s*\{\s*true\s*\}|\s*:\s*true\b|(?=\s*(?:\/>|>(?:\s*$|\s*<)|\{\.\.\.|\s*$)|\s+[A-Za-z_][A-Za-z0-9_-]*\s*=))/,
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkWebViewDebugEnabled(lines, idx, match, ext, base, fileCtx),
+    message: 'Mobile WebView enables remote debugging (setWebContentsDebuggingEnabled(true) / webviewDebuggingEnabled; restrict to debug builds only)',
   },
   {
     id: 'android_encrypted_prefs_deprecated',
@@ -271,7 +320,7 @@ const RED_FLAG_RULES = [
     id: 'ios_ats_arbitrary_loads',
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base, posixRel) => INFO_PLIST_RE.test(base) && !MACOS_PATH_RE.test(posixRel),
+    matchFile: (_ext, base, posixRel) => INFO_PLIST_RE.test(base) && !isNonIosApplePath(posixRel),
     regex: /<key>\s*NSAllowsArbitraryLoads\s*<\/key>/,
     nextLineRegex: /<true\s*\/>/i,
     message: 'iOS Info.plist disables App Transport Security (NSAllowsArbitraryLoads = true)',
@@ -280,16 +329,16 @@ const RED_FLAG_RULES = [
     id: 'ios_ats_insecure_http_loads',
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base, posixRel) => INFO_PLIST_RE.test(base) && !MACOS_PATH_RE.test(posixRel),
-    regex: /<key>\s*NSExceptionAllowsInsecureHTTPLoads\s*<\/key>/,
+    matchFile: (_ext, base, posixRel) => INFO_PLIST_RE.test(base) && !isNonIosApplePath(posixRel),
+    regex: /<key>\s*NS(?:ThirdParty)?ExceptionAllowsInsecureHTTPLoads\s*<\/key>/,
     nextLineRegex: /<true\s*\/>/i,
-    message: 'iOS Info.plist permits insecure HTTP exception (NSExceptionAllowsInsecureHTTPLoads = true)',
+    message: 'iOS Info.plist permits insecure HTTP exception (NS[ThirdParty]ExceptionAllowsInsecureHTTPLoads = true)',
   },
   {
     id: 'ios_ats_webcontent_loads',
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base, posixRel) => INFO_PLIST_RE.test(base) && !MACOS_PATH_RE.test(posixRel),
+    matchFile: (_ext, base, posixRel) => INFO_PLIST_RE.test(base) && !isNonIosApplePath(posixRel),
     regex: /<key>\s*NSAllowsArbitraryLoadsInWebContent\s*<\/key>/,
     nextLineRegex: /<true\s*\/>/i,
     message: 'iOS Info.plist disables ATS in WebViews (NSAllowsArbitraryLoadsInWebContent = true)',
@@ -298,16 +347,18 @@ const RED_FLAG_RULES = [
     id: 'ios_keychain_accessible_always',
     rule: 'MOB-02',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, _base, posixRel) => (ext === '.swift' || ext === '.m' || ext === '.mm') && !MACOS_PATH_RE.test(posixRel),
-    regex: /\bkSecAttrAccessibleAlways(?:ThisDeviceOnly)?\b/,
-    message: 'iOS Keychain item uses deprecated kSecAttrAccessibleAlways* (use *AfterFirstUnlockThisDeviceOnly or *WhenUnlockedThisDeviceOnly)',
+    matchFile: (ext, _base, posixRel) =>
+      ((ext === '.swift' || ext === '.m' || ext === '.mm') && !isNonIosApplePath(posixRel)) || JS_TS_EXTS.has(ext),
+    regex: /\bkSecAttrAccessibleAlways(?:ThisDeviceOnly)?\b|\b(?:SecureStore|ACCESSIBLE)\.ALWAYS(?:_THIS_DEVICE_ONLY)?\b/,
+    message: 'iOS Keychain item uses deprecated Always accessibility (kSecAttrAccessibleAlways* / SecureStore.ALWAYS* / ACCESSIBLE.ALWAYS*; use AfterFirstUnlockThisDeviceOnly or WhenUnlockedThisDeviceOnly)',
   },
   {
     id: 'flutter_bad_cert_callback_true',
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.dart',
-    regex: /badCertificateCallback\s*=\s*\([^)]*\)\s*=>\s*true\b/,
+    regex: /\bbadCertificateCallback\s*=/,
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkFlutterBadCertCallbackTrue(lines, idx, match, ext, base, fileCtx),
     message: 'Flutter HttpClient badCertificateCallback unconditionally returns true (disables TLS verification)',
   },
   {
@@ -331,18 +382,17 @@ const RED_FLAG_RULES = [
     rule: 'MOB-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /originWhitelist\s*(?:=\s*\{|:)\s*\[/,
-    nextCodeRegex: /['"]\*['"]/,
-    lookaheadStopRegex: /\]/,
-    lookaheadMaxLines: 12,
-    message: 'React Native WebView allows wildcard originWhitelist (["*"])',
+    regex: /\boriginWhitelist\s*(?:=\s*\{|:)/,
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkRnWildcardOrigin(lines, idx, match, ext, base, fileCtx),
+    message: 'React Native WebView allows wildcard originWhitelist (["*"] / ["*://*"] / ["http://*"] / ["file://*"])',
   },
   {
     id: 'rn_webview_allow_file_access',
     rule: 'MOB-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\ballow(?:Universal|File)Access(?:FromFileURLs)?(?:\s*=\s*\{\s*true\s*\}|\s*:\s*true\b|(?=\s*(?:\/>|>(?:\s*$|\s*<)|[A-Za-z_][A-Za-z0-9_-]*\s*=)))/,
+    regex: /\ballow(?:Universal|File)Access(?:FromFileURLs)?\b(?:\s*=\s*\{\s*true\s*\}|\s*:\s*true\b|(?=\s*(?:\/>|>(?:\s*$|\s*<)|\{\.\.\.|\s*$)|\s+[A-Za-z_][A-Za-z0-9_-]*\s*=))/,
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkRnJsxBoolOrProp(lines, idx, match, ext, base, fileCtx),
     message: 'React Native WebView enables local/universal file URL access',
   },
   {
@@ -355,16 +405,20 @@ const RED_FLAG_RULES = [
       base === 'eas.json' ||
       APP_CONFIG_RE.test(base) ||
       (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
-    regex: /\bEXPO_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|DATABASE_URL|AUTH_TOKEN)[A-Z0-9_]*\b/,
+    regex: /\bEXPO_PUBLIC_(?:[A-Z0-9_]*_)?(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|DATABASE_URL|POSTGRES_URL|DB_URL|MONGODB_URI|REDIS_URL|AUTH_TOKEN|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY)(?:_[A-Z0-9_]+)?\b/,
+    customCheck: (_lines, _idx, match) =>
+      !/_(?:URL|PATH|ROUTE|PAGE|LINK|MIN|MAX|LEN|LENGTH|REGEX|PATTERN|POLICY|RULES|HINT|LABEL|TITLE|TEXT|ENABLED|DISABLED|HEADER|PARAM|FIELD|ERROR|MSG|MESSAGE)$/.test(
+        match[0]
+      ) || /_(?:DATABASE|POSTGRES|DB|REDIS)_URL$/.test(match[0]),
     message: 'Sensitive secret name exposed under client-bundled EXPO_PUBLIC_* prefix',
   },
   {
     id: 'android_webview_universal_file_access',
     rule: 'MOB-05',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => ext === '.kt' || ext === '.java',
-    regex: /(?:setAllow(?:Universal|File)Access(?:FromFileURLs)?\s*\(\s*true\s*\)|\ballow(?:Universal|File)Access(?:FromFileURLs)?\s*=\s*true\b)/,
-    message: 'Android WebView enables file/universal access from file:// URLs',
+    matchFile: (ext) => ext === '.kt' || ext === '.java' || ext === '.dart',
+    regex: /(?:setAllow(?:Universal|File)Access(?:FromFileURLs)?\s*\(\s*true\s*\)|\ballow(?:Universal|File)Access(?:FromFileURLs)?\s*(?:=|:)\s*true\b)/,
+    message: 'Android/Flutter WebView enables file/universal access from file:// URLs',
   },
   {
     id: 'rust_ffi_tls_invalid_certs',
@@ -379,7 +433,7 @@ const RED_FLAG_RULES = [
     rule: 'MOB-11',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\bbincode::deserialize(?:_from)?\s*(?:::<[^(\n]+>)?\s*\(/,
+    regex: /\bbincode::deserialize(?:_from)?\s*(?:::<[^(\n]{1,256}>)?\s*\(/,
     message: 'Unbounded bincode::deserialize() on mobile FFI boundary (bincode is unmaintained per RUSTSEC-2025-0141; migrate to bounded postcard/prost or checked rkyv, or enforce with_limit on legacy code)',
   },
   {
@@ -387,7 +441,7 @@ const RED_FLAG_RULES = [
     rule: 'MOB-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\brustls::crypto::ring::default_provider\s*\(/,
+    regex: /\b(?:rustls::crypto::)?ring::default_provider\s*\(/,
     message: 'Rust mobile FFI selects deprecated rustls ring crypto provider (lacks hybrid PQC; triage as HARDENING toward aws-lc-rs)',
   },
   {
@@ -395,25 +449,25 @@ const RED_FLAG_RULES = [
     rule: 'MOB-11',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\s*(?:::<[^(\n]+>)?\s*\(/,
+    regex: /\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked(?:_mut)?\s*(?:::<[^(\n]{1,256}>)?\s*\(/,
     message: 'Unchecked rkyv deserialization on mobile FFI boundary (use checked rkyv::access / from_bytes with bytecheck)',
   },
   {
     id: 'android_allow_backup_true',
     rule: 'MOB-09',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base) => base === 'AndroidManifest.xml',
+    matchFile: (_ext, base, posixRel) => !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && base === 'AndroidManifest.xml',
     regex: /\bandroid:allowBackup\s*=\s*["']true["']/,
-    customCheck: (lines, idx, match, ext, base) => checkAndroidAllowBackupTrue(lines, idx, match, ext, base),
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkAndroidAllowBackupTrue(lines, idx, match, ext, base, fileCtx),
     message: 'AndroidManifest sets android:allowBackup="true" without android:dataExtractionRules or android:fullBackupContent exclusions',
   },
   {
     id: 'android_exported_unguarded_component',
     rule: 'MOB-07',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base) => base === 'AndroidManifest.xml',
+    matchFile: (_ext, base, posixRel) => !ANDROID_DEBUG_VARIANT_RE.test(posixRel) && base === 'AndroidManifest.xml',
     regex: /\bandroid:exported\s*=\s*["']true["']/,
-    customCheck: (lines, idx, match, ext, base) => checkAndroidExportedUnguarded(lines, idx, match, ext, base),
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkAndroidExportedUnguarded(lines, idx, match, ext, base, fileCtx),
     message: 'AndroidManifest exports <service>, <receiver>, or <provider> (android:exported="true") without android:permission protection',
   },
   {
@@ -421,9 +475,10 @@ const RED_FLAG_RULES = [
     rule: 'MOB-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => CAPACITOR_CONFIG_RE.test(base),
-    regex: /(?:"cleartext"|'cleartext'|\bcleartext)\s*:\s*true\b|(?:"allowMixedContent"|'allowMixedContent'|\ballowMixedContent)\s*:\s*true\b|(?:"allowNavigation"|'allowNavigation'|\ballowNavigation)\s*:\s*\[/,
-    customCheck: (lines, idx, match, ext, base) => checkCapacitorInsecureConfig(lines, idx, match, ext, base),
-    message: 'Capacitor config enables insecure WebView server setting (cleartext: true, allowMixedContent: true, or wildcard allowNavigation; MOB-03/MOB-05)',
+    regex:
+      /(?:"cleartext"|'cleartext'|\bcleartext)\s*:\s*true\b|(?:"allowMixedContent"|'allowMixedContent'|\ballowMixedContent)\s*:\s*true\b|(?:"androidScheme"|'androidScheme'|\bandroidScheme)\s*:\s*['"]http['"]|(?:"allowNavigation"|'allowNavigation'|\ballowNavigation)\s*:\s*\[/,
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkCapacitorInsecureConfig(lines, idx, match, ext, base, fileCtx),
+    message: 'Capacitor config enables insecure WebView server setting (cleartext: true, androidScheme: http, allowMixedContent: true, or wildcard allowNavigation; MOB-03/MOB-05)',
   },
   {
     id: 'android_dynamic_receiver_exported',
@@ -431,7 +486,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.kt' || ext === '.java',
     regex: /\bRECEIVER_EXPORTED\b/,
-    customCheck: (lines, idx, match, ext, base) => checkAndroidDynamicReceiverExported(lines, idx, match, ext, base),
+    customCheck: (lines, idx, match, ext, base, fileCtx) => checkAndroidDynamicReceiverExported(lines, idx, match, ext, base, fileCtx),
     message: 'Android dynamic BroadcastReceiver registered with RECEIVER_EXPORTED without a broadcastPermission (prefer RECEIVER_NOT_EXPORTED or enforce a signature permission)',
   },
   {
@@ -446,23 +501,28 @@ const RED_FLAG_RULES = [
     id: 'mobile_weak_aes_ecb',
     rule: 'MOB-02',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => ext === '.kt' || ext === '.java',
-    regex: /\bCipher\.getInstance\s*\(\s*"AES(?:\/ECB(?:\/[^"]*)?)?"\s*(?:,|\))/i,
-    message: 'Android Cipher.getInstance uses AES/ECB or bare "AES" (defaults to ECB without integrity; use AES/GCM/NoPadding)',
+    matchFile: (ext, _base, posixRel) =>
+      ext === '.kt' ||
+      ext === '.java' ||
+      ext === '.dart' ||
+      ((ext === '.swift' || ext === '.m' || ext === '.mm') && !isNonIosApplePath(posixRel)),
+    regex:
+      /\bCipher\.getInstance\s*\(\s*"(?:AES(?:\/ECB(?:\/[^"\n]{0,64})?)?|DES(?:ede)?(?:\/[^"\n]{0,64})?|RC4|ARCFOUR)"\s*(?:,|\))|\bkCCOptionECBMode\b|\bAESMode\.ecb\b/i,
+    message: 'Mobile app uses weak/ECB cipher (AES/ECB, bare "AES", DES/RC4, kCCOptionECBMode, or AESMode.ecb; use AES-GCM or ChaCha20-Poly1305)',
   },
   {
     id: 'android_webview_allow_content_access',
     rule: 'MOB-05',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => ext === '.kt' || ext === '.java',
-    regex: /(?:setAllowContentAccess\s*\(\s*true\s*\)|\ballowContentAccess\s*=\s*true\b)/,
-    message: 'Android WebView explicitly enables content:// provider access (setAllowContentAccess(true); disable unless required and restricted)',
+    matchFile: (ext) => ext === '.kt' || ext === '.java' || ext === '.dart',
+    regex: /(?:setAllowContentAccess\s*\(\s*true\s*\)|\ballowContentAccess\s*(?:=|:)\s*true\b)/,
+    message: 'Android/Flutter WebView explicitly enables content:// provider access (setAllowContentAccess(true); disable unless required and restricted)',
   },
   {
     id: 'ios_entitlements_get_task_allow',
     rule: 'MOB-11',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, _base, posixRel) => ext === '.entitlements' && !MACOS_PATH_RE.test(posixRel),
+    matchFile: (ext, _base, posixRel) => ext === '.entitlements' && !isNonIosApplePath(posixRel),
     regex: /<key>\s*get-task-allow\s*<\/key>/,
     nextLineRegex: /<true\s*\/>/i,
     message: 'iOS entitlements file sets get-task-allow = true (allows debugger attachment; verify release distribution strips it)',
@@ -473,10 +533,33 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => base === 'app.json' || APP_CONFIG_RE.test(base),
     regex:
-      /(?:"NSAllowsArbitraryLoads"|'NSAllowsArbitraryLoads'|\bNSAllowsArbitraryLoads)\s*:\s*true\b|(?:"usesCleartextTraffic"|'usesCleartextTraffic'|\busesCleartextTraffic)\s*:\s*true\b/,
-    message: 'Expo CNG app.json/app.config enables NSAllowsArbitraryLoads or usesCleartextTraffic (disables iOS ATS or Android cleartext protection)',
+      /(?:"NS(?:AllowsArbitraryLoads(?:InWebContent)?|(?:ThirdParty)?ExceptionAllowsInsecureHTTPLoads)"|'NS(?:AllowsArbitraryLoads(?:InWebContent)?|(?:ThirdParty)?ExceptionAllowsInsecureHTTPLoads)'|\bNS(?:AllowsArbitraryLoads(?:InWebContent)?|(?:ThirdParty)?ExceptionAllowsInsecureHTTPLoads))\s*:\s*true\b|(?:"usesCleartextTraffic"|'usesCleartextTraffic'|\busesCleartextTraffic)\s*:\s*true\b/,
+    message: 'Expo CNG app.json/app.config enables ATS exception or usesCleartextTraffic (disables iOS ATS or Android cleartext protection)',
+  },
+  {
+    id: 'android_hostname_verifier_bypass',
+    rule: 'MOB-03',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.kt' || ext === '.java',
+    regex:
+      /\b(?:ALLOW_ALL_HOSTNAME_VERIFIER|NoopHostnameVerifier)\b|\bhostnameVerifier\s*(?:\(\s*)?\{\s*(?:[A-Za-z0-9_]+\s*,\s*[A-Za-z0-9_]+\s*->\s*)?true\s*\}/,
+    message: 'Android TLS client disables hostname verification (ALLOW_ALL_HOSTNAME_VERIFIER / NoopHostnameVerifier / hostnameVerifier { true })',
+  },
+  {
+    id: 'ios_webview_file_access',
+    rule: 'MOB-05',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext, _base, posixRel) => (ext === '.swift' || ext === '.m' || ext === '.mm') && !isNonIosApplePath(posixRel),
+    regex:
+      /\bsetValue\s*\(\s*true\s*,\s*forKey\s*:\s*"allow(?:Universal|File)AccessFromFileURLs"\s*\)|\bsetValue\s*:\s*@(?:YES|true)\s+forKey\s*:\s*@"allow(?:Universal|File)AccessFromFileURLs"/,
+    message: 'iOS WKWebView enables private KVC file/universal access from file:// URLs (allowFileAccessFromFileURLs / allowUniversalAccessFromFileURLs)',
   },
 ];
+
+for (const rf of RED_FLAG_RULES) {
+  const flags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
+  rf._globalRegex = new RegExp(rf.regex.source, flags);
+}
 
 const OS_PROTECTED_BROADCAST_ACTIONS = new Set([
   'android.appwidget.action.APPWIDGET_UPDATE',
@@ -489,32 +572,37 @@ const OS_PROTECTED_BROADCAST_ACTIONS = new Set([
   'android.intent.action.LOCKED_BOOT_COMPLETED',
   'android.intent.action.MY_PACKAGE_REPLACED',
   'android.intent.action.PACKAGE_REPLACED',
+  'android.intent.action.PACKAGE_ADDED',
+  'android.intent.action.PACKAGE_REMOVED',
+  'android.intent.action.PACKAGE_FULLY_REMOVED',
+  'android.intent.action.PACKAGE_CHANGED',
+  'android.intent.action.PACKAGE_DATA_CLEARED',
+  'android.intent.action.USER_PRESENT',
   'android.intent.action.TIME_SET',
   'android.intent.action.TIMEZONE_CHANGED',
   'android.intent.action.LOCALE_CHANGED',
   'android.intent.action.ACTION_POWER_CONNECTED',
   'android.intent.action.ACTION_POWER_DISCONNECTED',
+  'android.intent.action.BATTERY_LOW',
+  'android.intent.action.BATTERY_OKAY',
+  'android.net.conn.CONNECTIVITY_CHANGE',
+  'android.app.action.NEXT_ALARM_CLOCK_CHANGED',
   'android.intent.action.ACTION_SHUTDOWN',
   'android.intent.action.REBOOT',
   'android.app.action.DEVICE_ADMIN_ENABLED',
 ]);
 
-function findEnclosingXmlStartTag(lines, idx, attrCol, ext, base, maxBack = 25, maxFwd = 25) {
-  const startLine = Math.max(0, idx - maxBack);
-  const endLine = Math.min(lines.length - 1, idx + maxFwd);
-  const parts = [];
-  let targetPos = 0;
-  for (let k = startLine; k <= endLine; k++) {
-    const clean = lines[k].length > MAX_LINE_LENGTH ? '' : stripInlineComment(lines[k], ext, base);
-    if (k < idx) targetPos += clean.length + 1;
-    else if (k === idx) targetPos += attrCol;
-    parts.push(clean);
-  }
-  const win = parts.join('\n');
+function getCleanLine(lines, k, ext, base, fileCtx) {
+  if (fileCtx && fileCtx.cleanLines) return fileCtx.cleanLines[k] || '';
+  return lines[k].length > MAX_LINE_LENGTH ? '' : stripInlineComment(lines[k], ext, base);
+}
+
+function parseSingleLineXmlStartTags(curClean) {
+  const tags = [];
   let quote = null;
   let tagStart = -1;
-  for (let i = 0; i < targetPos && i < win.length; i++) {
-    const ch = win[i];
+  for (let i = 0; i < curClean.length; i++) {
+    const ch = curClean[i];
     if (quote) {
       if (ch === quote) quote = null;
       continue;
@@ -524,16 +612,123 @@ function findEnclosingXmlStartTag(lines, idx, attrCol, ext, base, maxBack = 25, 
       continue;
     }
     if (ch === '<') {
-      const next = win[i + 1];
+      const next = curClean[i + 1];
       if (next && /[A-Za-z_]/.test(next)) tagStart = i;
       else tagStart = -1;
     } else if (ch === '>') {
-      tagStart = -1;
+      if (tagStart >= 0) {
+        const tagText = curClean.slice(tagStart, i + 1);
+        const nameMatch = /^<([A-Za-z_][A-Za-z0-9_.:-]*)\b/.exec(tagText);
+        if (nameMatch) {
+          tags.push({
+            start: tagStart,
+            end: i,
+            tagName: nameMatch[1],
+            tagText,
+            selfClosing: /\/>\s*$/.test(tagText),
+          });
+        }
+        tagStart = -1;
+      }
+    }
+  }
+  return tags;
+}
+
+function findEnclosingXmlStartTag(lines, idx, attrCol, ext, base, maxBack = 40, maxFwd = 40, fileCtx = null) {
+  const MAX_WIN_CHARS = 16384;
+  const curClean = getCleanLine(lines, idx, ext, base, fileCtx);
+  // Fast path: index single-line tags once per line to avoid O(M*L) rescanning on wide manifest lines
+  let lineTags;
+  if (fileCtx && fileCtx.singleLineXmlTags) {
+    lineTags = fileCtx.singleLineXmlTags.get(idx);
+    if (!lineTags) {
+      lineTags = parseSingleLineXmlStartTags(curClean);
+      fileCtx.singleLineXmlTags.set(idx, lineTags);
+    }
+  } else {
+    lineTags = parseSingleLineXmlStartTags(curClean);
+  }
+  for (let t = 0; t < lineTags.length; t++) {
+    const item = lineTags[t];
+    if (attrCol >= item.start && attrCol <= item.end) {
+      let win = curClean;
+      if (item.tagName === 'receiver' && !item.selfClosing) {
+        const fwdKey = `fwd:${idx}:${maxFwd}`;
+        if (fileCtx && fileCtx.xmlWinCache && fileCtx.xmlWinCache.has(fwdKey)) {
+          win = fileCtx.xmlWinCache.get(fwdKey);
+        } else {
+          const endLine = Math.min(lines.length - 1, idx + maxFwd);
+          const fwdParts = [curClean];
+          let fwdLen = curClean.length;
+          for (let k = idx + 1; k <= endLine; k++) {
+            const clean = getCleanLine(lines, k, ext, base, fileCtx);
+            if (fwdLen + clean.length + 1 > MAX_WIN_CHARS) break;
+            fwdParts.push(clean);
+            fwdLen += clean.length + 1;
+          }
+          win = fwdParts.join('\n');
+          if (fileCtx && fileCtx.xmlWinCache) fileCtx.xmlWinCache.set(fwdKey, win);
+        }
+      }
+      return {
+        tagName: item.tagName,
+        tagText: item.tagText,
+        selfClosing: item.selfClosing,
+        win,
+        tagEnd: item.end,
+        targetPos: attrCol,
+      };
+    }
+    if (item.start > attrCol) break;
+  }
+
+  const winKey = `win:${idx}:${maxBack}:${maxFwd}`;
+  let cachedWin = fileCtx && fileCtx.xmlWinCache ? fileCtx.xmlWinCache.get(winKey) : null;
+  if (!cachedWin) {
+    const startLine = Math.max(0, idx - maxBack);
+    const endLine = Math.min(lines.length - 1, idx + maxFwd);
+    const backParts = [];
+    let backLen = 0;
+    for (let k = idx - 1; k >= startLine; k--) {
+      const clean = getCleanLine(lines, k, ext, base, fileCtx);
+      if (backLen + clean.length + 1 > MAX_WIN_CHARS / 2) break;
+      backParts.push(clean);
+      backLen += clean.length + 1;
+    }
+    backParts.reverse();
+    const fwdParts = [curClean];
+    let fwdLen = curClean.length;
+    for (let k = idx + 1; k <= endLine; k++) {
+      const clean = getCleanLine(lines, k, ext, base, fileCtx);
+      if (fwdLen + clean.length + 1 > MAX_WIN_CHARS) break;
+      fwdParts.push(clean);
+      fwdLen += clean.length + 1;
+    }
+    const win = backParts.length > 0 ? `${backParts.join('\n')}\n${fwdParts.join('\n')}` : fwdParts.join('\n');
+    cachedWin = { win, backLen };
+    if (fileCtx && fileCtx.xmlWinCache) fileCtx.xmlWinCache.set(winKey, cachedWin);
+  }
+  const { win, backLen } = cachedWin;
+  const targetPos = backLen + attrCol;
+  // Scan backward locally from targetPos to avoid O(M*W) rescanning across repeated matches on a single line
+  let tagStart = -1;
+  for (let i = targetPos - 1; i >= 0; i--) {
+    const ch = win[i];
+    if (ch === '>') break;
+    if (ch === '<') {
+      const next = win[i + 1];
+      if (next && /[A-Za-z_]/.test(next)) {
+        tagStart = i;
+        break;
+      }
+      break;
     }
   }
   if (tagStart < 0) return null;
+  let quote = null;
   let tagEnd = -1;
-  for (let i = targetPos; i < win.length; i++) {
+  for (let i = tagStart; i < win.length; i++) {
     const ch = win[i];
     if (quote) {
       if (ch === quote) quote = null;
@@ -544,8 +739,11 @@ function findEnclosingXmlStartTag(lines, idx, attrCol, ext, base, maxBack = 25, 
       continue;
     }
     if (ch === '>') {
-      tagEnd = i;
-      break;
+      if (i >= targetPos) {
+        tagEnd = i;
+        break;
+      }
+      return null;
     }
   }
   if (tagEnd < 0) return null;
@@ -558,11 +756,18 @@ function findEnclosingXmlStartTag(lines, idx, attrCol, ext, base, maxBack = 25, 
     selfClosing: /\/>\s*$/.test(tagText),
     win,
     tagEnd,
+    targetPos,
   };
 }
 
-function checkAndroidAllowBackupTrue(lines, idx, match, ext, base) {
-  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base);
+function checkAndroidFileProviderBroadPath(lines, idx, match, ext, base, fileCtx) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base, 12, 12, fileCtx);
+  if (!tag) return false;
+  return /^(?:files|cache|external|external-files|external-cache|external-media)-path$/.test(tag.tagName);
+}
+
+function checkAndroidAllowBackupTrue(lines, idx, match, ext, base, fileCtx) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base, 40, 40, fileCtx);
   if (!tag || tag.tagName !== 'application') return false;
   if (/\bandroid:(?:dataExtractionRules|fullBackupContent)\s*=\s*["'][^"']+["']/.test(tag.tagText)) {
     return false;
@@ -570,32 +775,206 @@ function checkAndroidAllowBackupTrue(lines, idx, match, ext, base) {
   return true;
 }
 
-function checkAndroidNscCtDisabled(lines, idx, match, ext, base) {
-  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base);
+function checkAndroidNscCtDisabled(lines, idx, match, ext, base, fileCtx) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base, 20, 20, fileCtx);
   return Boolean(tag && tag.tagName === 'certificateTransparency');
 }
 
-function lastRegexMatchIndex(text, re) {
-  let last = -1;
-  let m;
-  while ((m = re.exec(text)) !== null) last = m.index;
-  return last;
+function computeNscDebugOverridesState(lines, ext, base, fileCtx) {
+  if (fileCtx && fileCtx.nscDebugDepth) return fileCtx.nscDebugDepth;
+  const depthByLine = new Array(lines.length);
+  let depth = 0;
+  let inTag = false;
+  let tagBuf = '';
+  let quote = null;
+  for (let k = 0; k < lines.length; k++) {
+    const clean = getCleanLine(lines, k, ext, base, fileCtx);
+    const transitions = [];
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (!inTag) {
+        if (ch === '<') {
+          inTag = true;
+          tagBuf = '<';
+          quote = null;
+        }
+        continue;
+      }
+      if (tagBuf.length < 512) tagBuf += ch;
+      if (quote) {
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === '>') {
+        inTag = false;
+        const t = tagBuf;
+        tagBuf = '';
+        if (/^<debug-overrides(?:\s|>)/i.test(t) && !/\/\s*>$/.test(t)) {
+          depth++;
+          transitions.push({ col: i, depth });
+        } else if (/^<\/debug-overrides\s*>$/i.test(t)) {
+          depth = Math.max(0, depth - 1);
+          transitions.push({ col: i, depth });
+        }
+      }
+    }
+    depthByLine[k] = { startDepth: transitions.length > 0 ? (depthByLine[k - 1]?.endDepth ?? 0) : depth, endDepth: depth, transitions };
+  }
+  if (fileCtx) fileCtx.nscDebugDepth = depthByLine;
+  return depthByLine;
 }
 
-function checkAndroidNscUserCertOutsideDebug(lines, idx, match, ext, base) {
-  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base);
+function checkAndroidNscUserCertOutsideDebug(lines, idx, match, ext, base, fileCtx) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base, 20, 20, fileCtx);
   if (!tag || tag.tagName !== 'certificates') return false;
-  for (let k = idx; k >= 0; k--) {
-    if (lines[k].length > MAX_LINE_LENGTH) continue;
-    const raw = stripInlineComment(lines[k], ext, base);
-    const segment = k === idx ? raw.slice(0, match.index) : raw;
-    const lastOpen = lastRegexMatchIndex(segment, /<debug-overrides(?:\s[^>]*)?(?<!\/)>/gi);
-    const lastClose = lastRegexMatchIndex(segment, /<\/debug-overrides\s*>/gi);
-    if (lastOpen >= 0 || lastClose >= 0) {
-      return lastClose > lastOpen;
+  const states = computeNscDebugOverridesState(lines, ext, base, fileCtx);
+  const st = states[idx];
+  let curDepth = st ? st.startDepth : 0;
+  if (st && st.transitions.length > 0) {
+    for (const tr of st.transitions) {
+      if (tr.col < match.index) curDepth = tr.depth;
+      else break;
     }
   }
+  return curDepth === 0;
+}
+
+function isInsideUnclosedJsxElement(lines, idx, attrCol, ext, base, fileCtx) {
+  const startLine = Math.max(0, idx - 15);
+  let buf = '';
+  for (let k = startLine; k < idx; k++) {
+    buf += getCleanLine(lines, k, ext, base, fileCtx) + '\n';
+  }
+  buf += getCleanLine(lines, idx, ext, base, fileCtx).slice(0, attrCol);
+  const openIdx = buf.lastIndexOf('<');
+  if (openIdx < 0) return false;
+  const afterOpen = buf.slice(openIdx);
+  if (!/^<[A-Z][A-Za-z0-9_.]*(?:\s|$)/.test(afterOpen)) return false;
+  let quote = null;
+  let braceDepth = 0;
+  let escaped = false;
+  for (let i = 1; i < afterOpen.length; i++) {
+    const ch = afterOpen[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '>' && braceDepth === 0) return false;
+  }
+  return braceDepth === 0 && !quote;
+}
+
+function checkRnJsxBoolOrProp(lines, idx, match, ext, base, fileCtx) {
+  const clean = getCleanLine(lines, idx, ext, base, fileCtx);
+  const matched = match[0];
+  if (/:/.test(matched)) {
+    if (hasUnclosedTernaryBefore(clean, match.index)) return false;
+    return true;
+  }
+  if (/=/.test(matched)) return true;
+  // Bare boolean shorthand (e.g., <WebView allowFileAccess /> or Prettier multi-line <WebView\n allowFileAccess\n />)
+  return isInsideUnclosedJsxElement(lines, idx, match.index, ext, base, fileCtx);
+}
+
+function checkWebViewDebugEnabled(lines, idx, match, ext, base, fileCtx) {
+  if (match[0].startsWith('setWebContentsDebuggingEnabled')) return true;
+  if (!JS_TS_EXTS.has(ext)) return false;
+  return checkRnJsxBoolOrProp(lines, idx, match, ext, base, fileCtx);
+}
+
+function checkFlutterBadCertCallbackTrue(lines, idx, match, ext, base, fileCtx) {
+  const endLine = Math.min(lines.length - 1, idx + 6);
+  const parts = [getCleanLine(lines, idx, ext, base, fileCtx).slice(match.index + match[0].length)];
+  for (let k = idx + 1; k <= endLine; k++) {
+    parts.push(getCleanLine(lines, k, ext, base, fileCtx));
+  }
+  const tail = parts.join('\n');
+  // Case 1: arrow function `(...) => true` (single or multi-line)
+  if (/^\s*\([^)\n]{0,256}\)\s*=>\s*true\b/.test(tail)) return true;
+  // Case 2: block body `(...) { return true; }` with NO conditional or verification logic
+  const blockMatch = /^\s*\([^)\n]{0,256}\)\s*\{/.exec(tail);
+  if (!blockMatch) return false;
+  let depth = 1;
+  let quote = null;
+  let escaped = false;
+  let closeIdx = -1;
+  for (let i = blockMatch[0].length; i < tail.length; i++) {
+    const ch = tail[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (closeIdx < 0) return false;
+  const body = tail.slice(blockMatch[0].length, closeIdx);
+  if (!/\breturn\s+true\s*;/.test(body)) return false;
+  if (/\b(?:if|switch|else|for|while|try|return\s+false)\b|\?|==|!=/.test(body)) return false;
   return true;
+}
+
+function checkRnWildcardOrigin(lines, idx, match, ext, base, fileCtx) {
+  const endLine = Math.min(lines.length - 1, idx + 12);
+  const parts = [getCleanLine(lines, idx, ext, base, fileCtx).slice(match.index + match[0].length)];
+  for (let k = idx + 1; k <= endLine; k++) {
+    parts.push(getCleanLine(lines, k, ext, base, fileCtx));
+  }
+  const tail = parts.join('\n');
+  const openBracket = tail.search(/\[/);
+  if (openBracket < 0) return false;
+  if (tail.slice(0, openBracket).trim() !== '') return false;
+  let quote = null;
+  let escaped = false;
+  let depth = 0;
+  let closeBracket = -1;
+  for (let i = openBracket; i < tail.length; i++) {
+    const ch = tail[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') depth++;
+    else if (ch === ']') {
+      depth--;
+      if (depth === 0) {
+        closeBracket = i;
+        break;
+      }
+    }
+  }
+  const inner = closeBracket >= 0 ? tail.slice(openBracket + 1, closeBracket) : tail.slice(openBracket + 1);
+  return /['"`](?:\*|\*:\/\/\*|(?:http|file):\/\/\*)['"`]/.test(inner);
 }
 
 function splitTopLevelCallArgs(argText) {
@@ -639,31 +1018,71 @@ function splitTopLevelCallArgs(argText) {
   return args;
 }
 
-function checkAndroidDynamicReceiverExported(lines, idx, match, ext, base) {
-  const startLine = Math.max(0, idx - 8);
-  const endLine = Math.min(lines.length - 1, idx + 2);
-  const parts = [];
-  let targetPos = 0;
-  for (let k = startLine; k <= endLine; k++) {
-    const clean = lines[k].length > MAX_LINE_LENGTH ? '' : stripInlineComment(lines[k], ext, base);
-    if (k < idx) targetPos += clean.length + 1;
-    else if (k === idx) targetPos += match.index;
-    parts.push(clean);
+function isNonEmptyPermissionExpr(expr) {
+  const trimmed = String(expr || '').trim();
+  if (!trimmed || trimmed === 'null' || trimmed === '""' || trimmed === "''") return false;
+  return true;
+}
+
+function checkAndroidDynamicReceiverExported(lines, idx, match, ext, base, fileCtx) {
+  const MAX_WIN_CHARS = 16384;
+  let cached = fileCtx && fileCtx.dynRxWinCache ? fileCtx.dynRxWinCache.get(idx) : undefined;
+  if (cached === undefined) {
+    const startLine = Math.max(0, idx - 8);
+    const endLine = Math.min(lines.length - 1, idx + 6);
+    let hasRegCall = false;
+    for (let k = startLine; k <= idx; k++) {
+      if (getCleanLine(lines, k, ext, base, fileCtx).includes('registerReceiver')) {
+        hasRegCall = true;
+        break;
+      }
+    }
+    if (!hasRegCall) {
+      cached = null;
+    } else {
+      const parts = [];
+      let lineBaseOffset = 0;
+      let totalLen = 0;
+      for (let k = startLine; k <= endLine; k++) {
+        const clean = getCleanLine(lines, k, ext, base, fileCtx);
+        if (totalLen + clean.length + 1 > MAX_WIN_CHARS && k > idx) break;
+        if (k < idx) lineBaseOffset += clean.length + 1;
+        parts.push(clean);
+        totalLen += clean.length + 1;
+      }
+      cached = { win: parts.join('\n'), lineBaseOffset };
+    }
+    if (fileCtx && fileCtx.dynRxWinCache) fileCtx.dynRxWinCache.set(idx, cached);
   }
-  const win = parts.join('\n');
-  const before = win.slice(0, targetPos);
-  const callRe = /\b(ContextCompat\s*\.\s*)?registerReceiver\s*\(/g;
+  if (!cached) return false;
+  const { win, lineBaseOffset } = cached;
+  const targetPos = lineBaseOffset + match.index;
+  // Locate the nearest preceding registerReceiver( call backwards from targetPos (O(distance), never O(M*W))
   let lastCall = null;
-  let m;
-  while ((m = callRe.exec(before)) !== null) {
-    lastCall = { isCompat: Boolean(m[1]), openParen: m.index + m[0].length - 1 };
+  let searchPos = targetPos;
+  while (searchPos >= 0) {
+    const pos = win.lastIndexOf('registerReceiver', searchPos);
+    if (pos < 0) break;
+    const prevCh = pos > 0 ? win[pos - 1] : '';
+    if (!/[A-Za-z0-9_$]/.test(prevCh)) {
+      const after = win.slice(pos + 16, pos + 32);
+      const openM = /^\s*\(/.exec(after);
+      if (openM) {
+        const prefix = win.slice(Math.max(0, pos - 24), pos);
+        const isCompat = /\bContextCompat\s*\.\s*$/.test(prefix);
+        lastCall = { isCompat, openParen: pos + 16 + openM[0].length - 1 };
+        break;
+      }
+    }
+    searchPos = pos - 1;
   }
   if (!lastCall) return false;
   let depth = 0;
   let quote = null;
   let escaped = false;
   let closeParen = -1;
-  for (let i = lastCall.openParen; i < win.length; i++) {
+  const scanLimit = Math.min(win.length, lastCall.openParen + 4096);
+  for (let i = lastCall.openParen; i < scanLimit; i++) {
     const ch = win[i];
     if (quote) {
       if (escaped) escaped = false;
@@ -685,20 +1104,22 @@ function checkAndroidDynamicReceiverExported(lines, idx, match, ext, base) {
     }
   }
   if (closeParen >= 0 && closeParen < targetPos) return false;
-  const argsSlice = closeParen >= 0 ? win.slice(lastCall.openParen + 1, closeParen) : win.slice(lastCall.openParen + 1);
-  if (/\bbroadcastPermission\s*=\s*(?!null\b)/.test(argsSlice)) return false;
+  const argsSlice = closeParen >= 0 ? win.slice(lastCall.openParen + 1, closeParen) : win.slice(lastCall.openParen + 1, scanLimit);
+  const namedPermMatch = /\bbroadcastPermission\s*=\s*([^,)\n]+)/.exec(argsSlice);
+  if (namedPermMatch && isNonEmptyPermissionExpr(namedPermMatch[1])) return false;
   const args = splitTopLevelCallArgs(argsSlice);
-  const permIdx = lastCall.isCompat ? 3 : 2;
-  const guardedLen = lastCall.isCompat ? 6 : 5;
+  // Static-imported ContextCompat.registerReceiver(ctx, rx, filter, perm, handler, flags) has 6 args even without prefix
+  const isSixArgCompat = lastCall.isCompat || args.length >= 6;
+  const permIdx = isSixArgCompat ? 3 : 2;
+  const guardedLen = isSixArgCompat ? 6 : 5;
   if (args.length >= guardedLen) {
-    const permArg = args[permIdx] || '';
-    if (permArg && permArg !== 'null') return false;
+    if (isNonEmptyPermissionExpr(args[permIdx])) return false;
   }
   return true;
 }
 
-function checkAndroidExportedUnguarded(lines, idx, match, ext, base) {
-  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base, 25, 45);
+function checkAndroidExportedUnguarded(lines, idx, match, ext, base, fileCtx) {
+  const tag = findEnclosingXmlStartTag(lines, idx, match.index, ext, base, 25, 45, fileCtx);
   if (!tag) return false;
   if (tag.tagName !== 'service' && tag.tagName !== 'receiver' && tag.tagName !== 'provider') {
     return false;
@@ -719,7 +1140,7 @@ function checkAndroidExportedUnguarded(lines, idx, match, ext, base) {
     const tail = tag.win.slice(tag.tagEnd + 1, tag.tagEnd + 4097);
     const closeIdx = tail.search(/<\/receiver\s*>/);
     const body = closeIdx >= 0 ? tail.slice(0, closeIdx) : tail;
-    const actionRe = /<action\b[^>]*\bandroid:name\s*=\s*["']([^"']+)["']/g;
+    const actionRe = /<action\b[^>\n]{0,512}\bandroid:name\s*=\s*["']([^"']+)["']/g;
     const actions = [];
     let am;
     while ((am = actionRe.exec(body)) !== null) {
@@ -732,20 +1153,41 @@ function checkAndroidExportedUnguarded(lines, idx, match, ext, base) {
   return true;
 }
 
-function checkCapacitorInsecureConfig(lines, idx, match, ext, base) {
+function checkCapacitorInsecureConfig(lines, idx, match, ext, base, fileCtx) {
   if (!match[0].endsWith('[')) return true;
-  return matchesCodeLookahead(
-    lines,
-    idx,
-    match,
-    {
-      nextCodeRegex: /['"](?:\*|\*:\/\/\*|https?:\/\/\*{1,2})['"]/,
-      lookaheadStopRegex: /\]/,
-      lookaheadMaxLines: 12,
-    },
-    ext,
-    base
-  );
+  const endLine = Math.min(lines.length - 1, idx + 12);
+  const parts = [getCleanLine(lines, idx, ext, base, fileCtx).slice(match.index + match[0].length)];
+  for (let k = idx + 1; k <= endLine; k++) {
+    parts.push(getCleanLine(lines, k, ext, base, fileCtx));
+  }
+  const tail = parts.join('\n');
+  let quote = null;
+  let escaped = false;
+  let depth = 1;
+  let closeIdx = -1;
+  for (let i = 0; i < tail.length; i++) {
+    const ch = tail[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') depth++;
+    else if (ch === ']') {
+      depth--;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  const inner = closeIdx >= 0 ? tail.slice(0, closeIdx) : tail;
+  return /['"`](?:\*{1,2}|\*:\/\/\*{1,2}|https?:\/\/\*{1,2})['"`]/.test(inner);
 }
 
 function stripDelimitedComment(text, openToken, closeToken) {
@@ -800,20 +1242,70 @@ function readJsRegexLiteralEnd(src, startIdx, budgetRef = null) {
   return -1;
 }
 
+function stripXmlInlineComments(text) {
+  if (!text.includes('<!--')) return text;
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < text.length) {
+    if (quote) {
+      out += text[i];
+      if (text[i] === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (text.startsWith('<![CDATA[', i)) {
+      const cdataEnd = text.indexOf(']]>', i + 9);
+      if (cdataEnd < 0) {
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, cdataEnd + 3);
+      i = cdataEnd + 3;
+      continue;
+    }
+    if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4);
+      if (end < 0) break;
+      out += ' ';
+      i = end + 3;
+      continue;
+    }
+    if (text[i] === '"' || text[i] === "'") {
+      quote = text[i];
+      out += text[i];
+      i++;
+      continue;
+    }
+    out += text[i];
+    i++;
+  }
+  return out;
+}
+
+function readRawHashStringEnd(src, startIdx, isRust) {
+  // Rust: r"...", r#"..."# ; Swift: #"..."#, ##"..."##
+  let j = isRust ? startIdx + 1 : startIdx;
+  let hashes = 0;
+  while (j < src.length && src[j] === '#') {
+    hashes++;
+    j++;
+  }
+  if (!isRust && hashes === 0) return -1;
+  if (j >= src.length || src[j] !== '"') return -1;
+  // Skip Swift #"""..."""# here (handled by triple-quote path)
+  if (!isRust && src.startsWith('"""', j)) return -1;
+  const closeToken = '"' + '#'.repeat(hashes);
+  const end = src.indexOf(closeToken, j + 1);
+  return end >= 0 ? end + closeToken.length : src.length;
+}
+
 function stripInlineComment(lineText, ext, base = '') {
   if (ext === '.bat' || ext === '.cmd') {
     const trimmed = lineText.trim();
     return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed) ? '' : lineText;
   }
-  if (
-    ext === '.sh' ||
-    ext === '.bash' ||
-    ext === '.ps1' ||
-    base.startsWith('.env') ||
-    base === 'pubspec.yaml' ||
-    base === 'shorebird.yaml' ||
-    base === 'CMakeLists.txt'
-  ) {
+  if (HASH_COMMENT_EXTS.has(ext) || base.startsWith('.env') || base === 'CMakeLists.txt') {
     if (!lineText.includes('#')) return lineText;
     let quote = null;
     let escaped = false;
@@ -829,13 +1321,13 @@ function stripInlineComment(lineText, ext, base = '') {
         quote = ch;
         continue;
       }
-      if (ch === '#') return lineText.slice(0, i);
+      if (ch === '#' && (i === 0 || /\s/.test(lineText[i - 1]))) return lineText.slice(0, i);
     }
     return lineText;
   }
 
   if (XML_COMMENT_EXTS.has(ext)) {
-    return stripDelimitedComment(lineText, '<!--', '-->');
+    return stripXmlInlineComments(lineText);
   }
 
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
@@ -846,6 +1338,8 @@ function stripInlineComment(lineText, ext, base = '') {
   let escaped = false;
   const supportsJsRegex = JS_TS_EXTS.has(ext);
   const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  const nestedBlock = NESTED_BLOCK_COMMENT_EXTS.has(ext);
+  const supportsTripleQuote = TRIPLE_QUOTE_EXTS.has(ext);
   let prevTokenType = 'op';
   const regexBudget = { remaining: lineText.length };
   for (let i = 0; i < lineText.length; i++) {
@@ -860,6 +1354,59 @@ function stripInlineComment(lineText, ext, base = '') {
       }
       continue;
     }
+    // Dart raw string r'...' / r"..." (no backslash escaping)
+    if (ext === '.dart' && ch === 'r' && (lineText[i + 1] === "'" || lineText[i + 1] === '"') && (i === 0 || !/[A-Za-z0-9_$]/.test(lineText[i - 1]))) {
+      const rq = lineText[i + 1];
+      const triple = lineText.startsWith(rq.repeat(3), i + 1);
+      const delim = triple ? rq.repeat(3) : rq;
+      const closeIdx = lineText.indexOf(delim, i + 1 + delim.length);
+      if (closeIdx < 0) {
+        out.push(lineText.slice(i));
+        break;
+      }
+      out.push(lineText.slice(i, closeIdx + delim.length));
+      i = closeIdx + delim.length - 1;
+      continue;
+    }
+    // Rust raw strings r"..." / r#"..."# and Swift extended strings #"..."#
+    if (
+      (ext === '.rs' && ch === 'r' && (lineText[i + 1] === '"' || lineText[i + 1] === '#') && (i === 0 || !/[A-Za-z0-9_]/.test(lineText[i - 1]))) ||
+      (ext === '.swift' && ch === '#')
+    ) {
+      const rawEnd = readRawHashStringEnd(lineText, i, ext === '.rs');
+      if (rawEnd > i) {
+        out.push(lineText.slice(i, rawEnd));
+        i = rawEnd - 1;
+        continue;
+      }
+    }
+    // Kotlin/Swift/Java/Dart triple-quoted strings """...""" (and Dart '''...''')
+    if (supportsTripleQuote && ((ch === '"' && lineText.startsWith('"""', i)) || (ext === '.dart' && ch === "'" && lineText.startsWith("'''", i)))) {
+      const delim = ch.repeat(3);
+      const isRawTriple = ext === '.kt' || ext === '.kts';
+      let j = i + 3;
+      let tEsc = false;
+      while (j < lineText.length) {
+        if (!isRawTriple && tEsc) {
+          tEsc = false;
+          j++;
+          continue;
+        }
+        if (!isRawTriple && lineText[j] === '\\') {
+          tEsc = true;
+          j++;
+          continue;
+        }
+        if (lineText.startsWith(delim, j)) {
+          j += 3;
+          break;
+        }
+        j++;
+      }
+      out.push(lineText.slice(i, j));
+      i = j - 1;
+      continue;
+    }
     if (ch === '"' || ch === '`') {
       quote = ch;
       out.push(ch);
@@ -872,8 +1419,34 @@ function stripInlineComment(lineText, ext, base = '') {
       out.push(ch);
       continue;
     }
-    if (ch === '/' && lineText[i + 1] === '/') break;
+    if (ch === '/' && lineText[i + 1] === '/') {
+      if (isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(lineText.slice(Math.max(0, i - 16), i))) {
+        out.push('//');
+        i++;
+        continue;
+      }
+      break;
+    }
     if (ch === '/' && lineText[i + 1] === '*') {
+      if (nestedBlock) {
+        let depth = 1;
+        let j = i + 2;
+        while (j < lineText.length && depth > 0) {
+          if (lineText[j] === '/' && lineText[j + 1] === '*') {
+            depth++;
+            j += 2;
+          } else if (lineText[j] === '*' && lineText[j + 1] === '/') {
+            depth--;
+            j += 2;
+          } else {
+            j++;
+          }
+        }
+        if (depth > 0) break;
+        out.push(' ');
+        i = j - 1;
+        continue;
+      }
       const end = lineText.indexOf('*/', i + 2);
       if (end < 0) break;
       out.push(' ');
@@ -908,6 +1481,7 @@ function stripInlineComment(lineText, ext, base = '') {
 
 function maskMultilineXmlComments(lines) {
   let inXmlComment = false;
+  let inCdata = false;
   return lines.map((lineText) => {
     if (lineText.length > MAX_LINE_LENGTH) {
       if (inXmlComment) {
@@ -918,11 +1492,16 @@ function maskMultilineXmlComments(lines) {
         }
         return '';
       }
+      if (inCdata) {
+        const end = lineText.indexOf(']]>');
+        if (end >= 0) inCdata = false;
+      }
       return lineText;
     }
-    if (!inXmlComment && !lineText.includes('<!--')) return lineText;
+    if (!inXmlComment && !inCdata && !lineText.includes('<!--') && !lineText.includes('<![CDATA[')) return lineText;
     const out = [];
     let i = 0;
+    let quote = null;
     while (i < lineText.length) {
       if (inXmlComment) {
         const end = lineText.indexOf('-->', i);
@@ -932,10 +1511,36 @@ function maskMultilineXmlComments(lines) {
         i = end + 3;
         continue;
       }
+      if (inCdata) {
+        const end = lineText.indexOf(']]>', i);
+        if (end < 0) {
+          out.push(lineText.slice(i));
+          break;
+        }
+        inCdata = false;
+        out.push(lineText.slice(i, end + 3));
+        i = end + 3;
+        continue;
+      }
+      if (quote) {
+        out.push(lineText[i]);
+        if (lineText[i] === quote) quote = null;
+        i++;
+        continue;
+      }
+      if (lineText.startsWith('<![CDATA[', i)) {
+        inCdata = true;
+        out.push('<![CDATA[');
+        i += 9;
+        continue;
+      }
       if (lineText.startsWith('<!--', i)) {
         inXmlComment = true;
         i += 4;
         continue;
+      }
+      if (lineText[i] === '"' || lineText[i] === "'") {
+        quote = lineText[i];
       }
       out.push(lineText[i]);
       i++;
@@ -945,50 +1550,150 @@ function maskMultilineXmlComments(lines) {
 }
 
 function maskMultilineBlockComments(lines, ext) {
-  let inBlock = false;
+  let blockDepth = 0;
   let inBacktick = false;
+  let tripleDelim = null; // '"""', "'''", or '#"""' etc.
+  let rawHashClose = null; // '"#' etc. for multiline Rust r#"... "# or Swift #"... "#
   const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
+  const supportsJsRegex = JS_TS_EXTS.has(ext);
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  const nestedBlock = NESTED_BLOCK_COMMENT_EXTS.has(ext);
+  const supportsTripleQuote = TRIPLE_QUOTE_EXTS.has(ext);
   return lines.map((lineText) => {
+    const startedInBacktick = inBacktick;
     if (lineText.length > MAX_LINE_LENGTH) {
-      if (inBlock) {
+      if (blockDepth > 0) {
         const end = lineText.indexOf('*/');
         if (end >= 0) {
-          inBlock = false;
-          return lineText.slice(end + 2);
+          blockDepth = Math.max(0, blockDepth - 1);
+          return blockDepth === 0 ? lineText.slice(end + 2) : '';
         }
         return '';
       }
       if (inBacktick && lineText.includes('`')) inBacktick = false;
+      if (tripleDelim && lineText.includes(tripleDelim)) tripleDelim = null;
+      if (rawHashClose && lineText.includes(rawHashClose)) rawHashClose = null;
       return lineText;
     }
-    if (!inBlock && !inBacktick && !lineText.includes('/*') && !(supportsBacktick && lineText.includes('`'))) {
+    if (
+      blockDepth === 0 &&
+      !inBacktick &&
+      !tripleDelim &&
+      !rawHashClose &&
+      !lineText.includes('/*') &&
+      !(supportsBacktick && lineText.includes('`')) &&
+      !(supportsTripleQuote && (lineText.includes('"""') || (ext === '.dart' && lineText.includes("'''")))) &&
+      !(ext === '.rs' && lineText.includes('r#')) &&
+      !(ext === '.swift' && lineText.includes('#"'))
+    ) {
       return lineText;
     }
     const out = [];
     let quote = null;
     let escaped = false;
+    let prevTokenType = 'op';
+    const regexBudget = { remaining: lineText.length };
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
-      if (inBlock) {
-        if (ch === '*' && lineText[i + 1] === '/') {
-          inBlock = false;
-          out.push(' ');
+      if (blockDepth > 0) {
+        if (nestedBlock && ch === '/' && lineText[i + 1] === '*') {
+          blockDepth++;
+          i++;
+        } else if (ch === '*' && lineText[i + 1] === '/') {
+          blockDepth--;
+          if (blockDepth === 0) out.push(' ');
           i++;
         }
+        continue;
+      }
+      if (tripleDelim) {
+        if (lineText.startsWith(tripleDelim, i)) {
+          out.push(tripleDelim);
+          i += tripleDelim.length - 1;
+          tripleDelim = null;
+          continue;
+        }
+        out.push(ch);
+        if (ext !== '.kt' && ext !== '.kts' && ch === '\\' && i + 1 < lineText.length) {
+          out.push(lineText[i + 1]);
+          i++;
+        }
+        continue;
+      }
+      if (rawHashClose) {
+        if (lineText.startsWith(rawHashClose, i)) {
+          out.push(rawHashClose);
+          i += rawHashClose.length - 1;
+          rawHashClose = null;
+          continue;
+        }
+        out.push(ch);
         continue;
       }
       if (inBacktick) {
         out.push(ch);
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
-        else if (ch === '`') inBacktick = false;
+        else if (ch === '`') {
+          inBacktick = false;
+          prevTokenType = 'value';
+        }
         continue;
       }
       if (quote) {
         out.push(ch);
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
-        else if (ch === quote) quote = null;
+        else if (ch === quote) {
+          quote = null;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
+      // Rust raw strings r#"..."# (may span multiple lines) and Swift extended strings #"..."# / #"""..."""#
+      if (
+        (ext === '.rs' && ch === 'r' && (lineText[i + 1] === '"' || lineText[i + 1] === '#') && (i === 0 || !/[A-Za-z0-9_]/.test(lineText[i - 1]))) ||
+        (ext === '.swift' && ch === '#')
+      ) {
+        let j = ext === '.rs' ? i + 1 : i;
+        let hashes = 0;
+        while (j < lineText.length && lineText[j] === '#') {
+          hashes++;
+          j++;
+        }
+        if ((ext === '.rs' || hashes > 0) && lineText[j] === '"') {
+          if (ext === '.swift' && lineText.startsWith('"""', j)) {
+            const closeTok = '"""' + '#'.repeat(hashes);
+            out.push(lineText.slice(i, j + 3));
+            i = j + 2;
+            tripleDelim = closeTok;
+            continue;
+          }
+          const closeTok = '"' + '#'.repeat(hashes);
+          out.push(lineText.slice(i, j + 1));
+          i = j;
+          rawHashClose = closeTok;
+          continue;
+        }
+      }
+      // Kotlin/Swift/Java/Dart triple-quoted strings
+      if (supportsTripleQuote && ((ch === '"' && lineText.startsWith('"""', i)) || (ext === '.dart' && ch === "'" && lineText.startsWith("'''", i)))) {
+        const delim = ch.repeat(3);
+        out.push(delim);
+        i += 2;
+        tripleDelim = delim;
+        continue;
+      }
+      // Dart raw single-line string r'...' / r"..."
+      if (ext === '.dart' && ch === 'r' && (lineText[i + 1] === "'" || lineText[i + 1] === '"') && (i === 0 || !/[A-Za-z0-9_$]/.test(lineText[i - 1]))) {
+        const rq = lineText[i + 1];
+        const closeIdx = lineText.indexOf(rq, i + 2);
+        if (closeIdx < 0) {
+          out.push(lineText.slice(i));
+          break;
+        }
+        out.push(lineText.slice(i, closeIdx + 1));
+        i = closeIdx;
         continue;
       }
       if (ch === '"') {
@@ -1009,14 +1714,43 @@ function maskMultilineBlockComments(lines, ext) {
         continue;
       }
       if (ch === '/' && lineText[i + 1] === '/') {
+        if (startedInBacktick && !(isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(lineText.slice(Math.max(0, i - 16), i)))) {
+          break;
+        }
+        if (isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(lineText.slice(Math.max(0, i - 16), i))) {
+          out.push('//');
+          i++;
+          continue;
+        }
         out.push(lineText.slice(i));
         break;
       }
       if (ch === '/' && lineText[i + 1] === '*') {
-        inBlock = true;
+        blockDepth = 1;
         out.push(' ');
         i++;
         continue;
+      }
+      if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+        const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
+        if (reEnd > i) {
+          out.push(lineText.slice(i, reEnd));
+          i = reEnd - 1;
+          prevTokenType = 'value';
+          continue;
+        }
+      }
+      if (supportsJsRegex && /[A-Za-z0-9_$]/.test(ch)) {
+        let end = i + 1;
+        while (end < lineText.length && /[A-Za-z0-9_$]/.test(lineText[end])) end++;
+        const word = lineText.slice(i, end);
+        out.push(word);
+        prevTokenType = JS_REGEX_PREV_KEYWORDS.has(word) ? 'op' : 'value';
+        i = end - 1;
+        continue;
+      }
+      if (supportsJsRegex && !/\s/.test(ch)) {
+        prevTokenType = ch === ')' || ch === ']' || ch === '}' ? 'value' : 'op';
       }
       out.push(ch);
     }
@@ -1033,16 +1767,9 @@ function maskFileComments(rawLines, ext) {
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
+  if (ext === '.json') return false;
   if (ext === '.bat' || ext === '.cmd') return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed);
-  if (
-    ext === '.sh' ||
-    ext === '.bash' ||
-    ext === '.ps1' ||
-    base.startsWith('.env') ||
-    base === 'pubspec.yaml' ||
-    base === 'shorebird.yaml' ||
-    base === 'CMakeLists.txt'
-  ) {
+  if (HASH_COMMENT_EXTS.has(ext) || base.startsWith('.env') || base === 'CMakeLists.txt') {
     return trimmed.startsWith('#');
   }
   if (XML_COMMENT_EXTS.has(ext)) {
@@ -1053,8 +1780,8 @@ function isCommentLine(lineText, ext, base = '') {
   return false;
 }
 
-function matchesNextLine(lines, idx, keyMatch, nextLineRegex, ext, base) {
-  const cleanCurrent = stripInlineComment(lines[idx], ext, base);
+function matchesNextLine(lines, idx, keyMatch, nextLineRegex, ext, base, fileCtx = null) {
+  const cleanCurrent = getCleanLine(lines, idx, ext, base, fileCtx);
   const afterKey = cleanCurrent.slice(keyMatch.index + keyMatch[0].length);
   const hasFollowingKey = /<key\b/i.test(afterKey);
   const sameLineTail = afterKey.split(/<key\b/i)[0];
@@ -1062,10 +1789,10 @@ function matchesNextLine(lines, idx, keyMatch, nextLineRegex, ext, base) {
   if (nextLineRegex.test(sameLineTail)) return true;
   if (hasFollowingKey || /<(?:string|integer|real|data|date|dict|array)\b/i.test(sameLineTail)) return false;
 
-  for (let look = idx + 1; look < Math.min(lines.length, idx + 6); look++) {
+  for (let look = idx + 1; look < Math.min(lines.length, idx + 31); look++) {
     if (lines[look].length > MAX_LINE_LENGTH) continue;
-    const candidate = stripInlineComment(lines[look], ext, base).trim();
-    if (!candidate || isCommentLine(lines[look], ext, base)) continue;
+    const candidate = getCleanLine(lines, look, ext, base, fileCtx).trim();
+    if (!candidate) continue;
     if (/<key\b/i.test(candidate) || /<false\s*\/>/i.test(candidate)) return false;
     return nextLineRegex.test(candidate);
   }
@@ -1336,7 +2063,7 @@ function safeReadText(filePath) {
   try {
     const stat = fs.statSync(filePath);
     if (stat.size > MAX_FILE_BYTES) return null;
-    return fs.readFileSync(filePath, 'utf8');
+    return fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -1365,6 +2092,10 @@ function isExpoAppConfigFile(filePath, fileCache) {
   return /\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(raw);
 }
 
+function isMacosOnlyXcodePbxproj(raw) {
+  return Boolean(raw && /\bSDKROOT\s*=\s*macosx\b/.test(raw) && !/\bSDKROOT\s*=\s*iphoneos\b/.test(raw));
+}
+
 function detectStacks(files, fileCache, resolvedRoot) {
   const stacks = new Set();
   const baseNames = new Set(files.map((f) => path.basename(f)));
@@ -1374,29 +2105,76 @@ function detectStacks(files, fileCache, resolvedRoot) {
     rel: toPosixPath(path.relative(resolvedRoot, f)),
   }));
 
+  const hasFlutter = baseNames.has('pubspec.yaml') || files.some((f) => f.endsWith('.dart'));
+  if (hasFlutter) {
+    stacks.add('flutter');
+  }
+
+  let hasAndroidGradle = false;
+  let hasKmpGradle = false;
+  for (const gradlePath of files.filter((f) => GRADLE_FILE_RE.test(path.basename(f)) || path.basename(f) === 'libs.versions.toml')) {
+    const raw = fileCache.get(gradlePath) ?? safeReadText(gradlePath);
+    if (raw !== null) fileCache.set(gradlePath, raw);
+    if (!raw) continue;
+    if (KMP_GRADLE_RE.test(raw)) hasKmpGradle = true;
+    if (ANDROID_GRADLE_RE.test(raw)) hasAndroidGradle = true;
+  }
+
   if (
     baseNames.has('AndroidManifest.xml') ||
     baseNames.has('network_security_config.xml') ||
+    hasAndroidGradle ||
     files.some((f) => f.endsWith('.kt')) ||
     relEntries.some((e) => /(?:^|\/)android\//i.test(e.rel))
   ) {
     stacks.add('android');
   }
 
-  const nonMacEntries = relEntries.filter((e) => !MACOS_PATH_RE.test(e.rel));
-  if (
+  const nonMacEntries = relEntries.filter((e) => !isNonIosApplePath(e.rel));
+  let hasMacosRootPlist = false;
+  let hasIosPlist = false;
+  let hasMacosOnlyXcode = false;
+  let hasIosXcode = false;
+  let hasIosSwiftPm = false;
+  for (const e of nonMacEntries) {
+    if (INFO_PLIST_RE.test(e.base)) {
+      const raw = fileCache.get(e.full) ?? safeReadText(e.full);
+      if (raw !== null) fileCache.set(e.full, raw);
+      if (raw && isMacosPlistContent(raw)) hasMacosRootPlist = true;
+      else hasIosPlist = true;
+    } else if (e.base === 'project.pbxproj' && /\.xcodeproj\//i.test(e.rel)) {
+      const raw = fileCache.get(e.full) ?? safeReadText(e.full);
+      if (raw !== null) fileCache.set(e.full, raw);
+      if (raw && isMacosOnlyXcodePbxproj(raw)) hasMacosOnlyXcode = true;
+      else hasIosXcode = true;
+    } else if (e.base === 'Package.swift') {
+      const raw = fileCache.get(e.full) ?? safeReadText(e.full);
+      if (raw !== null) fileCache.set(e.full, raw);
+      if (raw && /\.iOS\s*\(|\bUIKit\b/.test(raw)) hasIosSwiftPm = true;
+    }
+  }
+  const hasExplicitIosMarker =
+    hasIosPlist ||
+    hasIosXcode ||
+    hasIosSwiftPm ||
     nonMacEntries.some(
       (e) =>
-        INFO_PLIST_RE.test(e.base) ||
         e.base === 'PrivacyInfo.xcprivacy' ||
         e.base === 'Podfile' ||
-        e.base === 'Package.swift' ||
-        e.base.endsWith('.swift') ||
-        e.base.endsWith('.m') ||
-        e.base.endsWith('.mm') ||
         /(?:^|\/)ios\//i.test(e.rel) ||
-        /\.xcodeproj\//i.test(e.rel)
-    )
+        TAURI_APPLE_GEN_RE.test(e.rel)
+    );
+  const isRootMacosOnlyApp = (hasMacosRootPlist || hasMacosOnlyXcode) && !hasExplicitIosMarker;
+  if (
+    hasExplicitIosMarker ||
+    (!isRootMacosOnlyApp &&
+      nonMacEntries.some(
+        (e) =>
+          e.base.endsWith('.swift') ||
+          e.base.endsWith('.m') ||
+          e.base.endsWith('.mm') ||
+          /\.xcodeproj\//i.test(e.rel)
+      ))
   ) {
     stacks.add('ios');
   }
@@ -1427,17 +2205,6 @@ function detectStacks(files, fileCache, resolvedRoot) {
   const hasKmpDirs =
     relEntries.some((e) => /(?:^|\/)commonMain\//i.test(e.rel)) &&
     relEntries.some((e) => /(?:^|\/)(?:androidMain|iosMain)\//i.test(e.rel));
-  let hasKmpGradle = false;
-  if (!hasKmpDirs) {
-    for (const gradlePath of files.filter((f) => GRADLE_FILE_RE.test(path.basename(f)))) {
-      const raw = fileCache.get(gradlePath) ?? safeReadText(gradlePath);
-      if (raw !== null) fileCache.set(gradlePath, raw);
-      if (raw && KMP_GRADLE_RE.test(raw)) {
-        hasKmpGradle = true;
-        break;
-      }
-    }
-  }
   if (hasKmpDirs || hasKmpGradle) {
     stacks.add('kotlin_multiplatform');
   }
@@ -1454,14 +2221,31 @@ function detectStacks(files, fileCache, resolvedRoot) {
     stacks.add('react_native_expo');
   }
 
-  if (baseNames.has('pubspec.yaml') || files.some((f) => f.endsWith('.dart'))) {
-    stacks.add('flutter');
+  let hasRustMobileCargo = false;
+  for (const cargoPath of files.filter((f) => path.basename(f) === 'Cargo.toml')) {
+    const raw = fileCache.get(cargoPath) ?? safeReadText(cargoPath);
+    if (raw !== null) fileCache.set(cargoPath, raw);
+    if (raw && RUST_MOBILE_FFI_CRATES_RE.test(raw)) {
+      hasRustMobileCargo = true;
+      break;
+    }
   }
-
+  const nativeFfiEntries = relEntries.filter((e) => {
+    if (hasFlutter && FLUTTER_DESKTOP_RUNNER_RE.test(e.rel)) return false;
+    if (MACOS_PATH_RE.test(e.rel)) return false;
+    return true;
+  });
   if (
-    baseNames.has('CMakeLists.txt') ||
-    baseNames.has('Android.mk') ||
-    files.some((f) => f.endsWith('.rs') || f.endsWith('.c') || f.endsWith('.cpp'))
+    hasRustMobileCargo ||
+    nativeFfiEntries.some(
+      (e) =>
+        e.base === 'CMakeLists.txt' ||
+        e.base === 'Android.mk' ||
+        e.base.endsWith('.rs') ||
+        e.base.endsWith('.c') ||
+        e.base.endsWith('.cpp') ||
+        e.base.endsWith('.mm')
+    )
   ) {
     stacks.add('native_ffi');
   }
@@ -1476,14 +2260,18 @@ function detectStacks(files, fileCache, resolvedRoot) {
   return [...stacks].sort();
 }
 
-function isMobileManifest(base, posixRel, filePath, fileCache) {
+function isMobileManifest(base, posixRel, filePath, fileCache, hasFlutter = false) {
+  if (hasFlutter && base === 'CMakeLists.txt' && FLUTTER_DESKTOP_RUNNER_RE.test(posixRel)) {
+    return false;
+  }
   if (
     base === 'AndroidManifest.xml' ||
     base === 'network_security_config.xml' ||
     base === 'file_paths.xml' ||
     ((INFO_PLIST_RE.test(base) || base === 'PrivacyInfo.xcprivacy' || base.toLowerCase().endsWith('.entitlements')) &&
-      !MACOS_PATH_RE.test(posixRel)) ||
+      !isNonIosApplePath(posixRel)) ||
     GRADLE_FILE_RE.test(base) ||
+    base === 'libs.versions.toml' ||
     base === 'eas.json' ||
     base === 'pubspec.yaml' ||
     base === 'shorebird.yaml' ||
@@ -1491,6 +2279,11 @@ function isMobileManifest(base, posixRel, filePath, fileCache) {
     CAPACITOR_CONFIG_RE.test(base) ||
     RES_XML_RE.test(posixRel)
   ) {
+    if (INFO_PLIST_RE.test(base) && filePath) {
+      const raw = fileCache.get(filePath) ?? safeReadText(filePath);
+      if (raw !== null) fileCache.set(filePath, raw);
+      if (raw && isMacosPlistContent(raw)) return false;
+    }
     return true;
   }
   if (base === 'app.json') {
@@ -1599,7 +2392,7 @@ function selectPrioritizedRedFlags(redFlags, maxRedFlags) {
   return selected;
 }
 
-function computeRecommendedResources(stacks) {
+function computeRecommendedResources(stacks, domainSignals = null) {
   const rec = [];
   const add = (p) => {
     if (!rec.includes(p)) rec.push(p);
@@ -1611,8 +2404,16 @@ function computeRecommendedResources(stacks) {
   if (stacks.includes('kotlin_multiplatform')) add('resources/stacks/kotlin-multiplatform.md');
   if (stacks.includes('ionic_capacitor')) add('resources/stacks/ionic-capacitor.md');
   if (stacks.includes('native_ffi') || stacks.includes('tauri_mobile')) add('resources/stacks/native-ffi-rust-cpp.md');
+  const domains = domainSignals instanceof Set ? domainSignals : new Set(Array.isArray(domainSignals) ? domainSignals : []);
+  if (domains.has('fintech_kyc')) add('resources/domains/mobile-fintech-kyc.md');
+  if (domains.has('offline_enterprise')) add('resources/domains/mobile-offline-enterprise.md');
+  if (domains.has('superapp_ota')) add('resources/domains/mobile-superapp-ota.md');
   return rec;
 }
+
+const DOMAIN_FINTECH_RE = /\b(?:isSimulatedBySoftware|appAccessRiskVerdict|DeviceRecall|ISO\/IEC\s*30107)\b|\.isMock\s*\(\s*\)/;
+const DOMAIN_OFFLINE_ENT_RE = /\b(?:SQLCipher|PRAGMA\s+cipher_memory_security|RestrictionsManager|com\.apple\.configuration\.managed)\b/i;
+const DOMAIN_SUPERAPP_OTA_RE = /\b(?:patch_signing_public_key|ShorebirdUpdater|dispatchMiniAppCall)\b/;
 
 const DIAGNOSTIC_CALL_EXTS = new Set([
   '.ts',
@@ -1646,7 +2447,7 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
 ]);
 
 const DIAGNOSTIC_CALL_RE =
-  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError|StateError|FormatException|ArgumentError|UnsupportedError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|Timber\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint|fatalError|preconditionFailure|assertionFailure|print|println|error)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
 
 const JS_REGEX_PREFIX_CHARS = new Set([
   '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '~', '^', '+', '-', '*', '%', '<', '>',
@@ -1879,14 +2680,71 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
         }
         if (ch === '"' || (ch === "'" && !isRust)) {
           const quote = ch;
+          const isDartRaw = ext === '.dart' && pos > 0 && lineText[pos - 1] === 'r' && (pos === 1 || !/[A-Za-z0-9_$]/.test(lineText[pos - 2]));
+          const isKotlinTriple = (ext === '.kt' || ext === '.kts') && quote === '"' && lineText.startsWith('"""', pos);
+          const isKotlin = ext === '.kt' || ext === '.kts';
+          const isSwift = ext === '.swift';
           const isPyFString =
             isPy &&
             pos > 0 &&
             /(?:^|[^A-Za-z0-9_])(?:[rRuUbB]?[fF]|[fF][rR])$/.test(lineText.slice(Math.max(0, pos - 3), pos));
+          if (isKotlinTriple) {
+            let j = pos + 3;
+            let ktBrace = 0;
+            while (j < lineText.length) {
+              if (ktBrace > 0) {
+                if (lineText[j] === '{') ktBrace++;
+                else if (lineText[j] === '}') ktBrace--;
+                j++;
+                continue;
+              }
+              if (lineText[j] === '$' && lineText[j + 1] === '{') {
+                ktBrace = 1;
+                j += 2;
+                continue;
+              }
+              if (lineText.startsWith('"""', j)) {
+                j += 3;
+                break;
+              }
+              if (diagDepth === 1) chars[j] = ' ';
+              j++;
+            }
+            pos = j;
+            continue;
+          }
           let j = pos + 1;
           let pyBrace = 0;
+          let ktBrace = 0;
+          let swiftParen = 0;
           while (j < lineText.length) {
             const c = lineText[j];
+            if (isKotlin && quote === '"') {
+              if (ktBrace > 0) {
+                if (c === '{') ktBrace++;
+                else if (c === '}') ktBrace--;
+                j++;
+                continue;
+              }
+              if (c === '$' && lineText[j + 1] === '{') {
+                ktBrace = 1;
+                j += 2;
+                continue;
+              }
+            }
+            if (isSwift && quote === '"') {
+              if (swiftParen > 0) {
+                if (c === '(') swiftParen++;
+                else if (c === ')') swiftParen--;
+                j++;
+                continue;
+              }
+              if (c === '\\' && lineText[j + 1] === '(') {
+                swiftParen = 1;
+                j += 2;
+                continue;
+              }
+            }
             if (isPyFString) {
               if (pyBrace > 0) {
                 if (c === '{') pyBrace++;
@@ -1908,7 +2766,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
                 continue;
               }
             }
-            if (c === '\\' && j + 1 < lineText.length) {
+            if (!isDartRaw && c === '\\' && j + 1 < lineText.length) {
               if (diagDepth === 1) {
                 chars[j] = ' ';
                 chars[j + 1] = ' ';
@@ -2015,6 +2873,8 @@ function buildInventory(targetDir = '.', options = {}) {
   const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles, coverageTracker);
   const fileCache = new Map();
   const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
+  const hasFlutter = stacks.includes('flutter');
+  const domainSignals = new Set();
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
@@ -2027,6 +2887,11 @@ function buildInventory(targetDir = '.', options = {}) {
     const safeRel = sanitizeOutputPath(posixRel);
     const isTestFile = !includeTests && isTestOrFixturePath(posixRel, base);
 
+    if (!isTestFile) {
+      if (base === 'shorebird.yaml') domainSignals.add('superapp_ota');
+      if (base === 'Fastfile') domainSignals.add('offline_enterprise');
+    }
+
     if (isBinaryCredentialFile(ext)) {
       if (isTestFile) {
         recordSkippedFile(coverageTracker, posixRel, 'test_or_fixture');
@@ -2038,13 +2903,13 @@ function buildInventory(targetDir = '.', options = {}) {
       continue;
     }
 
-    if (!isTestFile && isMobileManifest(base, posixRel, filePath, fileCache)) {
+    if (!isTestFile && isMobileManifest(base, posixRel, filePath, fileCache, hasFlutter)) {
       entryPoints.push({ file: safeRel, line: 1, categories: ['mobile_manifest_or_config'] });
     } else if (!isTestFile && isSensitiveCredentialFile(ext, base)) {
       entryPoints.push({ file: safeRel, line: 1, categories: ['committed_credential_file'] });
     }
 
-    const isCrossOsMacApple = MACOS_PATH_RE.test(posixRel) && APPLE_MOBILE_EXTS.has(ext);
+    const isCrossOsMacApple = isNonIosApplePath(posixRel) && APPLE_MOBILE_EXTS.has(ext);
     const isCandidate = !isCrossOsMacApple && (CODE_EXTS.has(ext) || isRedFlagCandidateFile(ext, base, posixRel));
     const scanCode = !isCrossOsMacApple && !isTestFile && (CODE_EXTS.has(ext) || base === 'shorebird.yaml');
     let applicableRedFlags = [];
@@ -2081,13 +2946,17 @@ function buildInventory(targetDir = '.', options = {}) {
 
     const rawLines = content.split(/\r?\n/);
     const lines = maskFileComments(rawLines, ext);
-    const codeLines = maskDiagnosticLines(
-      lines.map((lineText) => {
-        if (lineText.length > MAX_LINE_LENGTH) return '';
-        return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
-      }),
-      ext
-    );
+    const strippedLines = lines.map((lineText) => {
+      if (lineText.length > MAX_LINE_LENGTH) return '';
+      return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
+    });
+    const codeLines = maskDiagnosticLines(strippedLines, ext);
+    const fileCtx = {
+      cleanLines: strippedLines,
+      singleLineXmlTags: new Map(),
+      xmlWinCache: new Map(),
+      dynRxWinCache: new Map(),
+    };
     lines.forEach((lineText, idx) => {
       if (lineText.length > MAX_LINE_LENGTH) {
         skippedOverlongLines++;
@@ -2097,6 +2966,9 @@ function buildInventory(targetDir = '.', options = {}) {
       if (!cleanLine.trim()) return;
 
       if (scanCode) {
+        if (DOMAIN_FINTECH_RE.test(cleanLine)) domainSignals.add('fintech_kyc');
+        if (DOMAIN_OFFLINE_ENT_RE.test(cleanLine)) domainSignals.add('offline_enterprise');
+        if (DOMAIN_SUPERAPP_OTA_RE.test(cleanLine)) domainSignals.add('superapp_ota');
         const matched = [];
         for (const pat of ENTRY_POINT_PATTERNS) {
           if (pat.regex.test(cleanLine)) matched.push(pat.type);
@@ -2108,14 +2980,14 @@ function buildInventory(targetDir = '.', options = {}) {
 
       if (applicableRedFlags.length > 0) {
         for (const rf of applicableRedFlags) {
-          const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
-          const lineRe = new RegExp(rf.regex.source, matchFlags);
+          const lineRe = rf._globalRegex;
+          lineRe.lastIndex = 0;
           let matchedRule = false;
           let match;
           while ((match = lineRe.exec(cleanLine)) !== null) {
             if (
-              (!rf.customCheck || rf.customCheck(lines, idx, match, ext, base)) &&
-              (!rf.nextLineRegex || matchesNextLine(lines, idx, match, rf.nextLineRegex, ext, base)) &&
+              (!rf.customCheck || rf.customCheck(lines, idx, match, ext, base, fileCtx)) &&
+              (!rf.nextLineRegex || matchesNextLine(lines, idx, match, rf.nextLineRegex, ext, base, fileCtx)) &&
               (!rf.nextCodeRegex || matchesCodeLookahead(codeLines, idx, match, rf, ext, base))
             ) {
               matchedRule = true;
@@ -2159,7 +3031,7 @@ function buildInventory(targetDir = '.', options = {}) {
     paths_are_untrusted_data: true,
     target: sanitizeOutputPath(resolvedRoot),
     detected_stacks: stacks,
-    recommended_resources: computeRecommendedResources(stacks),
+    recommended_resources: computeRecommendedResources(stacks, domainSignals),
     total_files_walked: allFiles.length,
     total_files_scanned: coverageTracker.scannedFiles,
     coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
@@ -2218,6 +3090,13 @@ function isValidMobileRule(rule) {
   return num >= 1 && num <= 16;
 }
 
+function isPathWithin(targetPath, rootPath) {
+  const normTarget = process.platform === 'win32' || process.platform === 'darwin' ? targetPath.toLowerCase() : targetPath;
+  const normRoot = process.platform === 'win32' || process.platform === 'darwin' ? rootPath.toLowerCase() : rootPath;
+  const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+  return normTarget === normRoot || normTarget.startsWith(prefix);
+}
+
 function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(trimmed);
@@ -2239,9 +3118,8 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `invalid --root directory "${rootDir}".`;
   }
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const fullPath = path.resolve(realRoot, relFile);
-  if (fullPath !== realRoot && !fullPath.startsWith(rootPrefix)) {
+  if (!isPathWithin(fullPath, realRoot)) {
     return `location "${location}" escapes --root directory.`;
   }
   let realTarget;
@@ -2250,7 +3128,7 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `location "${location}" references a file that does not exist under --root.`;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
+  if (!isPathWithin(realTarget, realRoot)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
   try {
@@ -2293,16 +3171,29 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const snippetLineCount = Math.max(1, snippetTrimmed.split(/\r?\n/).length);
     const startIdx = lineNum - 1;
     const endIdx = Math.min(cached.rawLines.length - 1, lineNum - 1 + snippetLineCount - 1);
-    const sourceSlice =
-      options.rejectCommentLine && cached.maskedLines !== null
-        ? cached.maskedLines.slice(startIdx, endIdx + 1)
-        : cached.rawLines.slice(startIdx, endIdx + 1);
-    const comparableSlice = options.rejectCommentLine
-      ? sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
-      : sourceSlice;
-    const windowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
+    const rawSlice = cached.rawLines.slice(startIdx, endIdx + 1);
+    const rawWindowNorm = rawSlice.join('\n').trim().replace(/\s+/g, ' ');
     const snippetNorm = snippetTrimmed.replace(/\s+/g, ' ');
-    if (!windowNorm.includes(snippetNorm)) {
+    if (options.rejectCommentLine) {
+      const sourceSlice = cached.maskedLines !== null ? cached.maskedLines.slice(startIdx, endIdx + 1) : rawSlice;
+      const comparableSlice = sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)));
+      const codeWindowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
+      const snippetRawLines = snippetTrimmed.split(/\r?\n/);
+      const snippetMasked = maskFileComments(snippetRawLines, ext);
+      const snippetCodeNorm = snippetMasked
+        .map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
+        .join('\n')
+        .trim()
+        .replace(/\s+/g, ' ');
+      if (snippetCodeNorm.replace(/\s+/g, '').length < MIN_CODE_SNIPPET_CHARS) {
+        return `code_snippet does not match actual code around "${location}" on disk.`;
+      }
+      const matchesVerbatim = rawWindowNorm.includes(snippetNorm) && codeWindowNorm.includes(snippetCodeNorm);
+      const matchesCodeOnly = codeWindowNorm.includes(snippetNorm);
+      if (!matchesVerbatim && !matchesCodeOnly) {
+        return `code_snippet does not match actual code around "${location}" on disk.`;
+      }
+    } else if (!rawWindowNorm.includes(snippetNorm)) {
       return `code_snippet does not match actual code around "${location}" on disk.`;
     }
   }
@@ -2517,6 +3408,7 @@ function runSelfTest() {
         'let attr = kSecAttrAccessibleAlwaysThisDeviceOnly',
         'struct PayIntent: AppIntent { static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication }',
         'UIPasteboard.general.string = recoveryCode',
+        'config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")',
       ].join('\n') + '\n',
       'macos/Runner/Info.plist':
         '<dict>\n  <key>NSAllowsArbitraryLoads</key>\n  <true/>\n</dict>\n',
@@ -2562,6 +3454,7 @@ function runSelfTest() {
         'ContextCompat.registerReceiver(ctx, syncRx, IntentFilter("com.example.SYNC"), ContextCompat.RECEIVER_EXPORTED)',
         'ctx.registerReceiver(safeRx, IntentFilter("com.example.SAFE"), Context.RECEIVER_NOT_EXPORTED)',
         'ctx.registerReceiver(permRx, IntentFilter("com.example.PERM"), "com.example.SEND_PERM", null, Context.RECEIVER_EXPORTED)',
+        'val client = OkHttpClient.Builder().hostnameVerifier { _, _ -> true }.build()',
       ].join('\n') + '\n',
       'rust/src/lib.rs': [
         'pub extern "C" fn Java_com_example_app_NativeLib_initTls() {}',
@@ -2627,9 +3520,9 @@ function runSelfTest() {
       'excludes macos/Runner/Info.plist from iOS ATS red flags'
     );
     assert(inv.paths_are_untrusted_data === true, 'inventory marks paths_are_untrusted_data');
-    assert(inv.total_red_flags === 36, `expected exact 36 red_flags (got ${inv.total_red_flags})`);
+    assert(inv.total_red_flags === 38, `expected exact 38 red_flags (got ${inv.total_red_flags})`);
     assert(inv.red_flags_skipped_test_files === 4, `skips all 4 mobile test files by default (got ${inv.red_flags_skipped_test_files})`);
-    assert(invWithTests.total_red_flags === 40, `scans all 4 test files when includeTests=true (got ${invWithTests.total_red_flags})`);
+    assert(invWithTests.total_red_flags === 42, `scans all 4 test files when includeTests=true (got ${invWithTests.total_red_flags})`);
     assert(
       inv.red_flags.filter((rf) => rf.id === 'android_dynamic_receiver_exported' && rf.rule === 'MOB-07').length === 1,
       'flags unguarded ContextCompat.registerReceiver(..., RECEIVER_EXPORTED) under MOB-07 without FP on RECEIVER_NOT_EXPORTED or permission-guarded overload'
@@ -3131,6 +4024,202 @@ function runSelfTest() {
         mobileStacksKmpInv.recommended_resources.includes('resources/stacks/kotlin-multiplatform.md'),
       'detects kotlin_multiplatform stack and recommends resources/stacks/kotlin-multiplatform.md'
     );
+
+    // Parser, FP closure, bypass closure, stack parity, domain recommendations & verbatim comment snippet validation
+    const hardenDir = path.join(tmpCov, 'mobile-hardening');
+    fs.mkdirSync(path.join(hardenDir, 'android', 'app', 'src', 'debug'), { recursive: true });
+    fs.mkdirSync(path.join(hardenDir, 'android', 'app', 'src', 'main', 'res', 'xml'), { recursive: true });
+    fs.mkdirSync(path.join(hardenDir, 'ios', 'App'), { recursive: true });
+    fs.mkdirSync(path.join(hardenDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(hardenDir, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(hardenDir, 'rust', 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(hardenDir, 'android', 'app', 'src', 'debug', 'AndroidManifest.xml'),
+      '<manifest><application android:usesCleartextTraffic="true" android:debuggable="true" android:allowBackup="true"><service android:name=".Dbg" android:exported="true" /></application></manifest>\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'android', 'app', 'src', 'main', 'res', 'xml', 'network_security_config.xml'),
+      '<network-security-config>\n  <debug-overrides\n    xmlns:android="http://schemas.android.com/apk/res/android">\n    <trust-anchors><certificates src="user" /></trust-anchors>\n  </debug-overrides>\n</network-security-config>\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'android', 'app', 'src', 'main', 'res', 'xml', 'file_paths.xml'),
+      '<paths>\n  <cache-path\n    name="all"\n    path="./" />\n  <files-path name="empty" path="" />\n</paths>\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+      '<manifest><meta-data><![CDATA[ <!-- ]]></meta-data><application android:usesCleartextTraffic="true" /></manifest>\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'ios', 'App', 'Nested.swift'),
+      '/* outer\n/* inner */\nlet a = kSecAttrAccessibleAlways\n*/\nfatalError("Never use kSecAttrAccessibleAlways")\nos_log("v=\\(kSecAttrAccessibleAlways)")\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'android', 'Nested.kt'),
+      [
+        '/* outer /* inner */ val c = Cipher.getInstance("AES/ECB/PKCS5Padding") */',
+        'val g = """',
+        '/*',
+        '"""',
+        'val c2 = Cipher.getInstance("AES/ECB/PKCS5Padding")',
+        'Log.d("T", "c=${Cipher.getInstance("AES/ECB/PKCS5Padding")}")',
+        'ctx.registerReceiver(rx, f, "", null, Context.RECEIVER_EXPORTED)',
+        'registerReceiver(ctx, rx, f, null, null, RECEIVER_EXPORTED)',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'lib', 'Raw.dart'),
+      [
+        "final p = r'C:\\dir\\'; // ServerTrustAuthResponseAction.PROCEED",
+        'print("Never use ServerTrustAuthResponseAction.PROCEED");',
+        'client.badCertificateCallback = (cert, host, port) {',
+        '  return true;',
+        '};',
+        'client.badCertificateCallback = (cert, host, port) {',
+        '  if (verifyPin(cert)) return true;',
+        '  return false;',
+        '};',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'src', 'Views.tsx'),
+      [
+        'const x = cond ? allowFileAccess : true;',
+        'const minLen = process.env.EXPO_PUBLIC_PASSWORD_MIN_LENGTH;',
+        'const forgot = process.env.EXPO_PUBLIC_FORGOT_PASSWORD_URL;',
+        'const pwless = process.env.EXPO_PUBLIC_PASSWORDLESS_ENABLED;',
+        'const aiKey = process.env.EXPO_PUBLIC_OPENAI_API_KEY;',
+        'const s = `\nhello\n`; // process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY',
+        'const re = /[/*]/;',
+        'const leaked = process.env.EXPO_PUBLIC_REDIS_URL;',
+        '<><Text>https://example.com</Text><WebView allowFileAccess /></>',
+        '<WebView',
+        '  allowFileAccess',
+        '  javaScriptEnabled={true}',
+        '/>',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(hardenDir, 'rust', 'src', 'raw.rs'),
+      'let s = r#"hello "/*" world"#;\nlet _ = ring::default_provider();\nlet _ = rkyv::access_unchecked_mut::<Msg>(&mut buf);\n'
+    );
+    fs.writeFileSync(path.join(hardenDir, 'gradle.properties'), '# org.gradle.debug=true\norg.gradle.daemon=true\n');
+    const hardenInv = buildInventory(hardenDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      !hardenInv.red_flags.some((rf) => rf.file.includes('/src/debug/')),
+      'skips android src/debug/AndroidManifest.xml overlay to avoid debug-variant FPs'
+    );
+    assert(
+      !hardenInv.red_flags.some((rf) => rf.file.endsWith('network_security_config.xml')),
+      'handles multiline <debug-overrides> tag in network_security_config.xml with 0 FP'
+    );
+    assert(
+      hardenInv.red_flags.filter((rf) => rf.id === 'android_fileprovider_broad_path').length === 2,
+      'detects multiline FileProvider path="./" and empty path=""'
+    );
+    assert(
+      hardenInv.red_flags.some((rf) => rf.file === 'android/app/src/main/AndroidManifest.xml' && rf.id === 'android_cleartext_traffic'),
+      'CDATA containing <!-- does not blind subsequent XML attributes in AndroidManifest.xml'
+    );
+    assert(
+      hardenInv.red_flags.filter((rf) => rf.file === 'ios/App/Nested.swift').length === 1 &&
+        hardenInv.red_flags.some((rf) => rf.file === 'ios/App/Nested.swift' && rf.line === 6),
+      'handles nested Swift block comments and fatalError() with 0 FP while catching os_log interpolation sink'
+    );
+    assert(
+      hardenInv.red_flags.filter((rf) => rf.file === 'android/Nested.kt' && rf.id === 'mobile_weak_aes_ecb').length === 2 &&
+        hardenInv.red_flags.filter((rf) => rf.file === 'android/Nested.kt' && rf.id === 'android_dynamic_receiver_exported').length === 2,
+      'handles Kotlin nested comments, triple-quote /* non-blinding, ${...} log interpolation, empty-string permission, and 6-arg static registerReceiver'
+    );
+    assert(
+      hardenInv.red_flags.filter((rf) => rf.file === 'lib/Raw.dart').length === 1 &&
+        hardenInv.red_flags.some((rf) => rf.file === 'lib/Raw.dart' && rf.id === 'flutter_bad_cert_callback_true' && rf.line === 3),
+      'handles Dart raw string trailing //, print() masking, block-body badCertificateCallback TP, and pin-checked block 0 FP'
+    );
+    assert(
+      hardenInv.red_flags.filter((rf) => rf.file === 'src/Views.tsx' && rf.id === 'expo_public_secret_name').length === 2 &&
+        hardenInv.red_flags.filter((rf) => rf.file === 'src/Views.tsx' && rf.id === 'rn_webview_allow_file_access').length === 2,
+      'closes EXPO_PUBLIC non-secret FPs, ternary allowFileAccess FP, multiline backtick // FP, regex /[/*]/ blinding, JSX https:// truncation, and Prettier multiline JSX shorthand'
+    );
+    assert(
+      hardenInv.red_flags.some((rf) => rf.file === 'rust/src/raw.rs' && rf.id === 'rust_ffi_rustls_ring') &&
+        hardenInv.red_flags.some((rf) => rf.file === 'rust/src/raw.rs' && rf.id === 'rust_ffi_rkyv_unchecked'),
+      'handles Rust raw string /* non-blinding, imported ring::default_provider(), and rkyv *_unchecked_mut()'
+    );
+
+    // Verbatim comment-bearing EXPLOITABLE snippet validation + gradle.properties # comment rejection
+    fs.writeFileSync(path.join(hardenDir, 'ios', 'App', 'Snippet.swift'), 'let attr = kSecAttrAccessibleAlways // legacy note\n');
+    const verbatimOk = validateFindings(
+      mkFinding({
+        rule: 'MOB-02',
+        location: 'ios/App/Snippet.swift:1',
+        code_snippet: 'let attr = kSecAttrAccessibleAlways // legacy note',
+      }),
+      { rootDir: hardenDir, requireSnippet: true }
+    );
+    assert(verbatimOk.valid, 'accepts verbatim EXPLOITABLE code_snippet containing trailing inline comment');
+    const fabricatedComment = validateFindings(
+      mkFinding({
+        rule: 'MOB-02',
+        location: 'ios/App/Snippet.swift:1',
+        code_snippet: 'let attr = kSecAttrAccessibleAlways // fabricated',
+      }),
+      { rootDir: hardenDir, requireSnippet: true }
+    );
+    assert(!fabricatedComment.valid, 'rejects EXPLOITABLE code_snippet with fabricated trailing comment');
+    const gradleCommentFail = validateFindings(
+      mkFinding({ rule: 'MOB-11', location: 'gradle.properties:1' }),
+      { rootDir: hardenDir }
+    );
+    assert(!gradleCommentFail.valid, 'rejects EXPLOITABLE location on # comment line in gradle.properties');
+
+    // Flutter desktop runners excluded from native_ffi; root macOS & Tauri plist excluded from ios; BOM package.json & Gradle catalog KMP detected; domain recommendations emitted
+    const flDeskDir = path.join(tmpCov, 'flutter-desk-clean');
+    fs.mkdirSync(path.join(flDeskDir, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(flDeskDir, 'windows', 'runner'), { recursive: true });
+    fs.mkdirSync(path.join(flDeskDir, 'linux'), { recursive: true });
+    fs.writeFileSync(path.join(flDeskDir, 'pubspec.yaml'), 'name: app\ndependencies:\n  flutter:\n    sdk: flutter\n');
+    fs.writeFileSync(path.join(flDeskDir, 'lib', 'main.dart'), 'void main() {}\n');
+    fs.writeFileSync(path.join(flDeskDir, 'windows', 'CMakeLists.txt'), 'cmake_minimum_required(VERSION 3.14)\n');
+    fs.writeFileSync(path.join(flDeskDir, 'windows', 'runner', 'main.cpp'), 'int main() { return 0; }\n');
+    fs.writeFileSync(path.join(flDeskDir, 'linux', 'CMakeLists.txt'), 'cmake_minimum_required(VERSION 3.10)\n');
+    const flDeskInv = buildInventory(flDeskDir);
+    assert(
+      flDeskInv.detected_stacks.includes('flutter') && !flDeskInv.detected_stacks.includes('native_ffi'),
+      'does not misclassify Flutter desktop windows/linux runner CMake/C++ files as native_ffi'
+    );
+
+    const macTauriDir = path.join(tmpCov, 'mac-tauri-clean');
+    fs.mkdirSync(path.join(macTauriDir, 'src-tauri'), { recursive: true });
+    fs.writeFileSync(path.join(macTauriDir, 'src-tauri', 'tauri.conf.json'), '{"identifier":"com.example.desk"}\n');
+    fs.writeFileSync(
+      path.join(macTauriDir, 'src-tauri', 'Info.plist'),
+      '<dict><key>NSAllowsArbitraryLoads</key><true/></dict>\n'
+    );
+    const macTauriInv = buildInventory(macTauriDir);
+    assert(
+      !macTauriInv.detected_stacks.includes('ios') && macTauriInv.total_red_flags === 0,
+      'excludes desktop src-tauri/Info.plist (outside gen/apple/) from iOS stack and ATS red flags'
+    );
+
+    const catalogDomDir = path.join(tmpCov, 'catalog-domain');
+    fs.mkdirSync(path.join(catalogDomDir, 'gradle'), { recursive: true });
+    fs.mkdirSync(path.join(catalogDomDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(catalogDomDir, 'package.json'), '\uFEFF{"dependencies":{"expo":"^58.0.0"}}\n');
+    fs.writeFileSync(
+      path.join(catalogDomDir, 'gradle', 'libs.versions.toml'),
+      '[plugins]\nkotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version = "2.1.0" }\n'
+    );
+    fs.writeFileSync(path.join(catalogDomDir, 'shorebird.yaml'), 'app_id: demo\npatch_verification: strict\n');
+    fs.writeFileSync(path.join(catalogDomDir, 'src', 'Vault.kt'), 'val ok = location.isMock()\n// SQLCipher below\nval db = SQLCipher()\n');
+    const catalogDomInv = buildInventory(catalogDomDir);
+    assert(
+      catalogDomInv.detected_stacks.includes('react_native_expo') &&
+        catalogDomInv.detected_stacks.includes('kotlin_multiplatform') &&
+        catalogDomInv.recommended_resources.includes('resources/domains/mobile-superapp-ota.md') &&
+        catalogDomInv.recommended_resources.includes('resources/domains/mobile-offline-enterprise.md') &&
+        catalogDomInv.recommended_resources.includes('resources/domains/mobile-fintech-kyc.md'),
+      'handles BOM package.json, Gradle libs.versions.toml KMP detection, and emits matching mobile domain recommended_resources'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
@@ -3167,42 +4256,39 @@ if (require.main === module) {
         includeTests = true;
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
-      } else if (arg === '--max-entries') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--max-entries' || arg.startsWith('--max-entries=')) {
+        const nextVal = arg.startsWith('--max-entries=') ? arg.slice('--max-entries='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.startsWith('--max-entries=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-entries.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
+        if (!/^\d+$/.test(nextVal.trim()) || !Number.isSafeInteger(Number(nextVal.trim()))) {
           console.error('Invalid --max-entries value (expected non-negative integer).');
           process.exit(1);
         }
-        maxEntries = parsed;
-      } else if (arg === '--max-red-flags') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxEntries = Number(nextVal.trim());
+      } else if (arg === '--max-red-flags' || arg.startsWith('--max-red-flags=')) {
+        const nextVal = arg.startsWith('--max-red-flags=') ? arg.slice('--max-red-flags='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.startsWith('--max-red-flags=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-red-flags.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
+        if (!/^\d+$/.test(nextVal.trim()) || !Number.isSafeInteger(Number(nextVal.trim()))) {
           console.error('Invalid --max-red-flags value (expected non-negative integer).');
           process.exit(1);
         }
-        maxRedFlags = parsed;
-      } else if (arg === '--max-files') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxRedFlags = Number(nextVal.trim());
+      } else if (arg === '--max-files' || arg.startsWith('--max-files=')) {
+        const nextVal = arg.startsWith('--max-files=') ? arg.slice('--max-files='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.startsWith('--max-files=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-files.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
+        if (!/^\d+$/.test(nextVal.trim()) || !Number.isSafeInteger(Number(nextVal.trim()))) {
           console.error('Invalid --max-files value (expected non-negative integer).');
           process.exit(1);
         }
-        maxFiles = parsed;
+        maxFiles = Number(nextVal.trim());
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
@@ -3245,9 +4331,9 @@ if (require.main === module) {
         requireRoot = false;
       } else if (arg === '--require-snippet') {
         requireSnippet = true;
-      } else if (arg === '--root') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--root' || arg.startsWith('--root=')) {
+        const nextVal = arg.startsWith('--root=') ? arg.slice('--root='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.startsWith('--root=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --root.');
           process.exit(1);
         }

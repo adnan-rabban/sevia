@@ -10,12 +10,21 @@
 
 - **Tell:** Exposing a single global native JS bridge (`@JavascriptInterface`, `WKScriptMessageHandler`, or `window.HostBridge`) to all embedded partner mini-apps, allowing any loaded page to invoke host payment, contact-list, location, or session-token methods without per-mini-app origin and capability checks.
 - **Why:** If a single third-party partner mini-app is compromised or navigated to an untrusted URL via an open redirect, an unscoped host bridge turns a partner XSS into full host super-app account takeover and unauthorized native API execution (`MOB-05`, `MOB-07`).
-- **Fix:** Bind every mini-app container to an immutable `miniAppId`, exact allowlisted HTTPS origin, and server-signed capability manifest (`allowedMethods`, `allowedDomains`). Enforce the capability check **inside the native host router** on every message using the WebView's actual verified `securityOrigin` / `sourceOrigin` (never trusting a `miniAppId` sent by JavaScript), and reject unknown method names or malformed schemas (`MOB-05`, `MOB-07`):
+- **Fix:** Bind every mini-app container to an immutable `miniAppId`, exact allowlisted HTTPS host, and server-signed capability manifest (`allowedMethods`, `allowedDomains`). Enforce `isMainFrame`, `https` scheme, `userInfo == null`, exact host + standard port (`-1` or `443`), and capability checks **inside the native host router** on every message using the WebView's actual verified `securityOrigin` / `sourceOrigin` (never trusting a `miniAppId` sent by JavaScript), partition native file-bridge access strictly inside `canonicalPath` subdirectories scoped per `miniAppId` (`miniAppsDir/<miniAppId>/`), and reject unknown method names or malformed schemas (`MOB-05`, `MOB-07`):
   ```kotlin
-  // Android — native host mini-app bridge dispatcher with origin + capability ACL
-  fun dispatchMiniAppCall(expectedOrigin: String, allowedCaps: Set<String>, origin: Uri, method: String, payload: JSONObject): Boolean {
-      val actualOrigin = "${origin.scheme}://${origin.host}" + if (origin.port > 0) ":${origin.port}" else ""
-      if (actualOrigin != expectedOrigin) return false
+  // Android — native host mini-app bridge dispatcher with main-frame, origin & capability ACL
+  fun dispatchMiniAppCall(
+      expectedHost: String,
+      allowedCaps: Set<String>,
+      origin: Uri,
+      isMainFrame: Boolean,
+      method: String,
+      payload: JSONObject
+  ): Boolean {
+      if (!isMainFrame || origin.scheme != "https" || origin.userInfo != null) return false
+      val host = origin.host?.lowercase(java.util.Locale.ROOT) ?: return false
+      if (host != expectedHost.lowercase(java.util.Locale.ROOT)) return false
+      if (origin.port != -1 && origin.port != 443) return false
       if (method !in allowedCaps) return false // Reject host-only methods like getHostSession / signTransfer
       return executeAllowlistedMethod(method, payload)
   }
@@ -51,10 +60,11 @@
 - **Why:** Relying on transport TLS alone fails if the CDN, S3 bucket, or release API is compromised. Without a monotonic version/epoch check, an attacker can replay an older signed bundle containing a patched vulnerability (rollback attack). Extracting `.zip` bundles without path-containment checks enables Zip Slip (`CWE-22`), and writable code files fail Android 14+/17+ read-only DCL enforcement (`MOB-11`, `MOB-12`).
 - **Fix:** Sign a canonical update manifest containing `{ bundleId, versionCode, minHostVersion, sha256, expiresAt }` offline using **Ed25519 or ECDSA P-256** against a public key pinned inside the compiled app binary. Verify the manifest signature **and** downloaded artifact SHA-256 **before** extracting (with Zip Slip `canonicalPath` containment), enforce strictly monotonic `versionCode > installedVersionCode` (anti-rollback), store executable files in app-private storage marked **`setReadOnly()`** (Android 14+/17+), and reject expired manifests (`MOB-11`, `MOB-12`):
   ```swift
-  // iOS — verify Ed25519 signature, decode manifest fields (bundleId/version/expiry), & check SHA-256
+  // iOS — verify Ed25519 signature, bundleId, minHostVersion, monotonic rollback, server time & SHA-256
   struct SignedManifest: Decodable {
       let bundleId: String
       let versionCode: Int
+      let minHostVersion: Int
       let sha256Hex: String
       let expiresAt: Date
   }
@@ -65,6 +75,8 @@
       bundleBytes: Data,
       expectedBundleId: String,
       installedVersion: Int,
+      currentHostVersion: Int,
+      serverNow: Date, // Authenticated server Date header (never trust mutable device wall clock alone)
       pinnedPubKey: Curve25519.Signing.PublicKey
   ) -> Bool {
       let decoder = JSONDecoder()
@@ -72,8 +84,9 @@
       guard pinnedPubKey.isValidSignature(signature, for: manifestBytes),
             let manifest = try? decoder.decode(SignedManifest.self, from: manifestBytes),
             manifest.bundleId == expectedBundleId,
+            currentHostVersion >= manifest.minHostVersion,
             manifest.versionCode > installedVersion,
-            manifest.expiresAt > Date() else { return false }
+            manifest.expiresAt > serverNow else { return false }
       let digestHex = SHA256.hash(data: bundleBytes).map { String(format: "%02x", $0) }.joined()
       return digestHex.caseInsensitiveCompare(manifest.sha256Hex) == .orderedSame
   }
