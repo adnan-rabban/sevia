@@ -19,7 +19,7 @@
 
 - **Tell:** Setting `acl = "public-read"` / `"public-read-write"` / `"authenticated-read"` on S3 buckets, omitting `aws_s3_bucket_public_access_block` (or setting any of its 4 booleans to `false`), granting GCP `allUsers` or `allAuthenticatedUsers` on GCS/IAM bindings without `public_access_prevention = "enforced"`, or setting `allow_nested_items_to_be_public = true` on Azure Storage accounts.
 - **Why:** Misconfigured bucket ACLs and policies remain a leading cause of mass customer PII, backup, and credential exfiltration (`T1530`, `CWE-284`). Even `authenticated-read` on S3 means *any* authenticated AWS account worldwide, not just your organization.
-- **Fix:** Enable account- and bucket-level S3 Public Access Blocks (all 4 booleans `true`), enforce bucket-owner-enforced object ownership (disabling legacy ACLs), attach a bucket policy denying `aws:SecureTransport == false`, set GCP `uniform_bucket_level_access = true` + `public_access_prevention = "enforced"`, and set Azure `allow_nested_items_to_be_public = false`, `https_traffic_only_enabled = true`, and `min_tls_version = "TLS1_2"` (`CLD-03`):
+- **Fix:** Enable account- and bucket-level S3 Public Access Blocks (all 4 booleans `true`), enforce bucket-owner-enforced object ownership (disabling legacy ACLs), attach a bucket policy denying `aws:SecureTransport == false`, pair writer IAM policies with `s3:ResourceAccount` / `aws:ResourceOrgID` against bucket squatting, set GCP `uniform_bucket_level_access = true` + `public_access_prevention = "enforced"`, and set Azure `allow_nested_items_to_be_public = false`, `shared_access_key_enabled = false`, `https_traffic_only_enabled = true`, and `min_tls_version = "TLS1_2"` (`CLD-03`):
   ```hcl
   resource "aws_s3_bucket_public_access_block" "exports" {
     bucket                  = aws_s3_bucket.exports.id
@@ -46,6 +46,12 @@
 - **Tell:** Provisioning AWS RDS/Aurora with `storage_encrypted = false`, EBS/EFS volumes with `encrypted = false`, or unencrypted snapshots/storage accounts, or disabling TLS (`require_secure_transport` / `rds.force_ssl`) on database connections.
 - **Why:** Unencrypted volumes, snapshots, and replicas leak sensitive customer rows if snapshots are mis-shared or disk media is compromised, violating CIS and compliance baselines (`CWE-311`, `CWE-319`).
 - **Fix:** Enforce encryption at rest with KMS CMEK (`storage_encrypted = true`, `encrypted = true`), enable account-wide EBS default encryption (`aws_ebs_encryption_by_default`), and require TLS 1.2+ on all managed database endpoints (`CLD-03`).
+
+### Mutable or Public Cloud Container Registries (ECR, Artifact Registry, ACR) (`CLD-03`, `CLD-12`)
+
+- **Tell:** Provisioning AWS ECR repositories with default `image_tag_mutability = "MUTABLE"` or without KMS encryption / scan-on-push, exposing public ECR/Artifact Registry/ACR repositories for private images, or leaving Azure Container Registry with `admin_enabled = true` (static shared admin password) or `anonymous_pull_enabled = true`.
+- **Why:** Mutable tags allow an attacker with push permissions to silently overwrite a deployed release tag (such as `v1.4.2`) so autoscaling nodes pull backdoored code without any Git commit (`SLSA v1.2`, `CWE-494`); ACR shared admin credentials bypass Entra ID RBAC and audit attribution (`CLD-03`, `CLD-12`).
+- **Fix:** Set AWS ECR `image_tag_mutability = "IMMUTABLE"`, KMS encryption (`encryption_type = "KMS"`), and Inspector/scan-on-push; disable Azure ACR `admin_enabled = false` and `anonymous_pull_enabled = false` with Private Link + Entra RBAC; and lock GCP Artifact Registry to private IAM + VPC Service Controls (`CLD-03`, `CLD-12`).
 
 ### Security Groups, VPC Firewalls & NSGs Exposing Admin/Database Ports to `0.0.0.0/0` (`CLD-04`)
 
@@ -117,7 +123,7 @@
 ## Network, Storage & Telemetry Verification Checklist
 
 - [ ] Every S3/GCS/Azure storage bucket blocks public access (`aws_s3_bucket_public_access_block`, `public_access_prevention = "enforced"`, `allow_nested_items_to_be_public = false`) and requires TLS 1.2+ (`CLD-03`).
-- [ ] All databases, block volumes, snapshots, and buckets enable encryption at rest (`storage_encrypted = true` / `encrypted = true`) with KMS CMEK (`CLD-03`).
+- [ ] All databases, block volumes, snapshots, buckets, and container registries enable KMS CMEK encryption (`storage_encrypted = true` / `encrypted = true`), immutable image tags (ECR `IMMUTABLE`), and private auth (ACR `admin_enabled = false`, `anonymous_pull_enabled = false`) (`CLD-03`, `CLD-12`).
 - [ ] Zero Security Groups, VPC Firewalls, or NSGs expose ports `22`, `3389`, `5432`, `3306`, `6379`, `27017`, `9200`, `2375`, or `6443` to `0.0.0.0/0` or `::/0` (`CLD-04`).
 - [ ] Managed databases set `publicly_accessible = false`, Kubernetes API endpoints are private or CIDR-restricted, and serverless Function URLs/triggers enforce `AWS_IAM`/authenticated invokers (or CloudFront + WAF + signed webhook auth) with strict async event validation (`CLD-04`).
 - [ ] Sensitive VPC subnets route cloud API calls via PrivateLink / Private Service Connect / Azure Private Link with scoped endpoint policies, edge origins enforce CloudFront OAC + VPC Origin / prefix-list + `X-Origin-Verify` anti-bypass, and DNS Firewall filters workload egress (`CLD-03`, `CLD-04`).

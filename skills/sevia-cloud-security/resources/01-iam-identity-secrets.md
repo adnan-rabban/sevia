@@ -34,7 +34,7 @@
 
 - **Tell:** Creating IAM users with long-lived `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, exporting GCP JSON service account key files (`google_service_account_key`), storing Azure Service Principal client secrets inside CI/Kubernetes variables, or configuring GitHub OIDC trust policies with overly broad `token.actions.githubusercontent.com:sub` wildcards (`repo:org/*`, `repo:org/repo:*`, or `"*"`).
 - **Why:** Static cloud keys do not expire automatically, leak routinely through CI logs, container layers, git history, or third-party action compromises, and lack workload-bound claims (`T1078.004`, `CWE-798`). Wildcard OIDC `sub` claims allow any sandbox repo or untrusted feature branch in the organization to assume production deploy roles; relying solely on mutable repository names without GitHub's immutable numeric `repository_owner_id` / `repository_id` claims also permits cross-account takeover if a repo or org is renamed and re-registered.
-- **Fix:** Replace static keys with short-lived OIDC federation—**AWS IAM OIDC / EKS Pod Identity / IRSA**, **GCP Workload Identity Federation**, or **Azure Managed Identity / Federated Identity Credentials**—binding the trust policy with `StringEquals` to exact repository + protected branch/environment (preferring immutable `repository_owner_id` / `repository_id` where supported) or exact Kubernetes namespace + ServiceAccount (`CLD-01`):
+- **Fix:** Replace static keys with short-lived OIDC federation—**AWS IAM OIDC / EKS Pod Identity / IRSA**, **GCP Workload Identity Federation**, or **Azure Managed Identity / Federated Identity Credentials**—binding the trust policy with `StringEquals` to exact repository + protected branch/environment or exact Kubernetes namespace + ServiceAccount. Note that AWS IAM OIDC conditions expose only `:aud` and `:sub` (customize GitHub's OIDC `sub` template to embed immutable `repository_owner_id`/`repository_id` when repo-rename risk applies, whereas GCP WIF evaluates `assertion.repository_owner_id` and `assertion.repository_id` natively) (`CLD-01`):
   ```hcl
   data "aws_iam_policy_document" "gha_oidc_trust" {
     statement {
@@ -63,11 +63,17 @@
 - **Why:** In multi-tenant SaaS or AWS service integrations, another customer of the same vendor can supply your Role ARN and trick the vendor into assuming your role (**confused deputy**, `CWE-441` / `CWE-284`).
 - **Fix:** Require a cryptographically random tenant-specific `sts:ExternalId` on third-party cross-account roles and `aws:SourceAccount` + `aws:SourceArn` on AWS service principals (`CLD-01`).
 
+### Wildcard Resource-Based Policies (`Principal: "*"`) & S3 Bucket Squatting (`CLD-01`, `CLD-03`)
+
+- **Tell:** Attaching resource-based policies with `Principal: "*"` (or `Principal: { AWS: "*" }`) without `aws:PrincipalOrgID`, `aws:SourceAccount`, or `aws:SourceArn` conditions on SQS queues, SNS topics, ECR repositories, Lambda permissions, or Secrets Manager secrets; or writing to predictable S3 bucket names without checking `s3:ResourceAccount` / `aws:ResourceOrgID`.
+- **Why:** Unconstrained `Principal: "*"` on non-S3 services lets any external AWS account read queue messages, invoke internal Lambdas, push/pull container images, or enumerate secrets (`CWE-284`); predictable S3 bucket names deleted or pre-registered by an attacker allow silent cross-account data exfiltration (**bucket squatting**).
+- **Fix:** Always constrain resource-based policies to explicit account/role ARNs or `aws:PrincipalOrgID` + `aws:SourceAccount`, and enforce `s3:ResourceAccount` (or `aws:ResourceOrgID`) on IAM write/backup policies and AWS SDK `ExpectedBucketOwner` calls (`CLD-01`, `CLD-03`).
+
 ### AWS IMDSv1 & Unprotected Instance Metadata Credential Theft (`CLD-02`)
 
 - **Tell:** Launching EC2 instances, Auto Scaling Launch Templates, or EKS worker nodes with `metadata_options { http_tokens = "optional" }` (IMDSv1 enabled) or `http_put_response_hop_limit = 2` on non-containerized/unhardened hosts, or omitting `disable-legacy-endpoints = "true"` on GKE/GCE nodes.
 - **Why:** Any single GET-based SSRF, reverse-proxy misconfiguration, or compromised container reaching `http://169.254.169.254/latest/meta-data/iam/security-credentials/` harvests the node's temporary IAM credentials in one request without custom headers (`T1552.005`, `CWE-918`).
-- **Fix:** Mandate IMDSv2 (`http_tokens = "required"` and `http_put_response_hop_limit = 1`) across all EC2/Launch Templates/EKS node groups (with account-level EC2 IMDSv2 defaults enabled), set `disable-legacy-endpoints = "true"` on GCP/GKE, and block pod egress to `169.254.169.254/32` when using EKS Pod Identity / GKE Workload Identity (`CLD-02`):
+- **Fix:** Mandate IMDSv2 (`http_tokens = "required"` and `http_put_response_hop_limit = 1`) across all EC2/Launch Templates/EKS node groups (with account-level EC2 IMDSv2 defaults enabled), set `disable-legacy-endpoints = "true"` on GCP/GKE, and block pod egress to `169.254.169.254/32` on **EKS** (IRSA uses projected files; Pod Identity uses `169.254.170.23`), **AKS Workload Identity**, and pods that never call GCP APIs. On **GKE Workload Identity (`GKE_METADATA`)** pods that call GCP APIs, do **not** block the GKE Metadata Server (`169.254.169.254:80` on Dataplane V2; `169.254.169.252:988` on Standard)—rely on `GKE_METADATA` replacing raw node metadata and allowlist only that metadata port under default-deny egress (`CLD-02`):
   ```hcl
   resource "aws_launch_template" "app_node" {
     name_prefix = "app-node-"
@@ -101,8 +107,8 @@
 
 - [ ] Zero IAM policies grant `"Action": "*"` + `"Resource": "*"`, `AdministratorAccess`, or GCP `roles/owner`/`roles/editor` to workloads, serverless functions, or CI roles (`CLD-01`).
 - [ ] All CI/CD pipelines and Kubernetes workloads authenticate via short-lived OIDC / Pod Identity / Workload Identity with exact `sub` pinning (no `repo:org/*` or `repo:org/repo:*` wildcards; immutable `repository_owner_id`/`repository_id` where supported) and zero static cloud keys (`CLD-01`).
-- [ ] Cross-account and AWS service trust policies enforce `sts:ExternalId` or `aws:SourceAccount` + `aws:SourceArn` (`CLD-01`).
-- [ ] Every EC2/Launch Template/EKS node enforces IMDSv2 (`http_tokens = "required"`, `http_put_response_hop_limit = 1`) and GKE disables legacy metadata endpoints (`CLD-02`).
+- [ ] Cross-account, AWS service, and non-S3 resource-based policies (SQS/SNS/ECR/Lambda/Secrets Manager) enforce `sts:ExternalId`, `aws:PrincipalOrgID`, or `aws:SourceAccount` + `aws:SourceArn`, and S3 writes enforce `s3:ResourceAccount` / `ExpectedBucketOwner` (`CLD-01`, `CLD-03`).
+- [ ] Every EC2/Launch Template/EKS node enforces IMDSv2 (`http_tokens = "required"`, `http_put_response_hop_limit = 1`), EKS/AKS/non-GCP pods block egress to `169.254.169.254/32`, and GKE disables legacy metadata endpoints with `GKE_METADATA` (`CLD-02`).
 - [ ] No plaintext secrets or base64 Kubernetes `Secret` manifests exist in Git, Terraform files, or container `ENV`/`ARG` (`CLD-13`).
 - [ ] Cloud secret managers (AWS/GCP/Azure) sync runtime secrets via ESO or CSI Driver, and KMS CMEKs enforce rotation and scoped key policies (`CLD-13`).
 - [ ] AWS root accounts have zero access keys, hardware MFA enabled, and root-activity alerting; multi-account orgs enforce SCPs (blocking audit/IMDSv2 weakening) and RCPs (`aws:PrincipalOrgID` data perimeter) (`CLD-01`, `CLD-14`).

@@ -64,7 +64,7 @@ const PROJECT_MANIFEST_NAMES = new Set([
 ]);
 function isProjectManifestEntry(entry) {
   if (PROJECT_MANIFEST_NAMES.has(entry.name)) return true;
-  if (entry.isFile() && /\.(?:tf|bicep|csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isFile() && /\.(?:tf|tofu|bicep|csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
   if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
   return false;
 }
@@ -74,15 +74,17 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_LENGTH = 4096;
 const DEFAULT_MAX_FILES = 15000;
 
-const CODE_EXTS = new Set(['.tf', '.tfvars', '.hcl', '.bicep', '.yml', '.yaml', '.json', '.dockerfile', '.rego']);
-const HCL_EXTS = new Set(['.tf', '.tfvars', '.hcl']);
+const CODE_EXTS = new Set(['.tf', '.tofu', '.tfvars', '.hcl', '.bicep', '.bicepparam', '.yml', '.yaml', '.json', '.dockerfile', '.containerfile', '.rego']);
+const HCL_EXTS = new Set(['.tf', '.tofu', '.tfvars', '.hcl']);
 const YAML_EXTS = new Set(['.yml', '.yaml']);
 const BACKTICK_MULTILINE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.go']);
 const C_STYLE_COMMENT_EXTS = new Set([
   '.tf',
+  '.tofu',
   '.tfvars',
   '.hcl',
   '.bicep',
+  '.bicepparam',
   '.ts',
   '.tsx',
   '.js',
@@ -104,27 +106,31 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.kt',
   '.dart',
 ]);
-const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml', '.dockerfile', '.rego']);
+const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml', '.dockerfile', '.containerfile', '.rego', '.py']);
 
 const GHA_WORKFLOW_RE = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i;
-const GITLAB_CI_RE = /(?:^|\/)\.gitlab-ci\.ya?ml$/i;
-const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
-const DOCKERFILE_RE = /^(?:Dockerfile(?:\.[a-z0-9_-]+)?|[^/]+\.dockerfile)$/i;
+const GITLAB_CI_RE = /(?:^|\/)(?:\.gitlab-ci\.ya?ml|\.gitlab\/ci\/[^/]+\.ya?ml)$/i;
+const CI_EXTRA_MANIFEST_RE = /^(?:cloudbuild\.ya?ml|buildspec\.ya?ml|azure-pipelines\.ya?ml)$/i;
+const HELMFILE_RE = /^helmfile\.ya?ml$/i;
+const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:[._-][a-z0-9_-]+)?\.ya?ml$/i;
+const DOCKERFILE_RE = /^(?:(?:Dockerfile|Containerfile)(?:[._-][a-z0-9_-]+)?|[^/]+\.(?:dockerfile|containerfile))$/i;
 const SERVERLESS_SAM_RE = /^(?:serverless\.ya?ml|samconfig\.toml)$/i;
 const TFSTATE_FILE_RE = /\.tfstate(?:\.backup)?$/i;
+const TF_JSON_FILE_RE = /\.(?:tf|tofu)\.json$/i;
 const CLOUD_YAML_K8S_RE = /\bapiVersion\s*:/;
-const K8S_RBAC_KIND_RE = /^\s*kind\s*:\s*(?:ClusterRole|Role)\b/m;
-const K8S_BINDING_KIND_RE = /^\s*kind\s*:\s*(?:ClusterRoleBinding|RoleBinding)\b/m;
-const K8S_SECRET_KIND_RE = /^\s*kind\s*:\s*Secret\b/m;
+const K8S_RBAC_KIND_RE = /^kind\s*:\s*(?:ClusterRole|Role)\b/m;
+const K8S_BINDING_KIND_RE = /^kind\s*:\s*(?:ClusterRoleBinding|RoleBinding)\b/m;
+const K8S_SECRET_KIND_RE = /^kind\s*:\s*Secret\b/m;
 const K8S_ENCRYPTED_SECRET_RE = /^\s*(?:sops|encryptedData)\s*:/m;
-const ARGOCD_PROJECT_KIND_RE = /^\s*kind\s*:\s*AppProject\b/m;
+const ARGOCD_PROJECT_KIND_RE = /^kind\s*:\s*AppProject\b/m;
 const K8S_WORKLOAD_OR_POLICY_KIND_RE =
-  /^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Secret|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|PolicyException|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
-const CFN_TEMPLATE_RE = /^\s*(?:AWSTemplateFormatVersion|Resources)\s*:/m;
-const SENSITIVE_ADMIN_DB_PORT_SET = new Set([22, 3389, 5432, 3306, 6379, 27017, 9200, 2375, 2376, 6443]);
+  /^kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Secret|ConfigMap|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|GitRepository|OCIRepository|HelmRepository|Bucket|Receiver|Alert|Provider|ClusterPolicy|Policy|PolicyException|CleanupPolicy|NamespacedValidatingPolicy|NamespacedMutatingPolicy|NamespacedGeneratingPolicy|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
+const CFN_TEMPLATE_RE = /^\s*["']?AWSTemplateFormatVersion["']?\s*:/m;
+const ARM_TEMPLATE_RE = /"\$schema"\s*:\s*"https?:\/\/schema\.management\.azure\.com\/schemas\//i;
+const SENSITIVE_ADMIN_DB_PORT_SET = new Set([22, 3389, 5432, 3306, 6379, 27017, 9200, 2375, 2376, 6443, 1433, 5985, 5986]);
 
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
-const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|\.tftest\.hcl$|_test\.(?:tf|go|rs|py)$)/i;
+const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|\.tftest\.hcl$|_test\.(?:tf|tofu|go|rs|py)$)/i;
 const BINARY_CREDENTIAL_EXTS = new Set(['.p12', '.pfx', '.jks', '.keystore', '.kdbx']);
 const SENSITIVE_CREDENTIAL_EXTS = new Set(['.pem', '.key']);
 const SENSITIVE_CREDENTIAL_BASENAME_RE =
@@ -154,17 +160,17 @@ const ENTRY_POINT_PATTERNS = [
   {
     type: 'cloud_iam_or_identity',
     regex:
-      /\b(?:aws_iam_[a-z0-9_]+|AssumeRole(?:WithWebIdentity)?|metadata_options|http_tokens|disable-legacy-endpoints|google_(?:project|folder|organization|storage_bucket)_iam[a-z0-9_]*|google_service_account[a-z0-9_]*|azurerm_role_assignment|aws_kms_key|enable_key_rotation|aws_secretsmanager_secret[a-z0-9_]*|ExternalSecret|SecretStore)\b/,
+      /\b(?:aws_iam_[a-z0-9_]+|AssumeRole(?:WithWebIdentity)?|metadata_options|http_tokens|disable-legacy-endpoints|google_(?:project|folder|organization|storage_bucket)_iam[a-z0-9_]*|google_service_account[a-z0-9_]*|azurerm_role_assignment|disableLocalAccounts|role_based_access_control_enabled|aws_kms_key|enable_key_rotation|aws_secretsmanager_secret[a-z0-9_]*|ExternalSecret|SecretStore)\b/,
   },
   {
     type: 'cloud_network_or_storage',
     regex:
-      /\b(?:aws_s3_bucket[a-z0-9_]*|google_storage_bucket[a-z0-9_]*|azurerm_storage_account[a-z0-9_]*|aws_(?:vpc_)?security_group[a-z0-9_]*|google_compute_firewall|azurerm_network_security_[a-z0-9_]+|aws_db_instance|aws_rds_cluster|aws_eks_cluster|aws_cloudtrail|aws_lambda_function_url|FunctionUrlConfig|allowBlobPublicAccess|supportsHttpsTrafficOnly|publicly_accessible|storage_encrypted)\b/,
+      /\b(?:aws_s3_bucket[a-z0-9_]*|google_storage_bucket[a-z0-9_]*|azurerm_storage_account[a-z0-9_]*|aws_(?:vpc_)?security_group[a-z0-9_]*|google_compute_firewall|azurerm_network_security_[a-z0-9_]+|aws_db_instance|aws_rds_cluster|aws_eks_cluster|aws_cloudtrail|aws_lambda_function_url|FunctionUrlConfig|allowBlobPublicAccess|allowSharedKeyAccess|shared_access_key_enabled|image_tag_mutability|basicPublishingCredentialsPolicies|supportsHttpsTrafficOnly|publicly_accessible|storage_encrypted)\b/,
   },
   {
     type: 'k8s_or_container_workload',
     regex:
-      /\b(?:securityContext|hostNetwork|hostPID|hostIPC|hostPath|allowPrivilegeEscalation|runAsNonRoot|runAsUser|automountServiceAccountToken|seccompProfile|ClusterRole|ClusterRoleBinding|RoleBinding|cluster-admin|NetworkPolicy|HTTPRoute|ReferenceGrant|ValidatingAdmissionPolicy|ClusterPolicy|PolicyException|docker\.sock|network_mode|cap_add|privileged)\b|^\s*(?:FROM|ADD|USER)\s+/,
+      /\b(?:securityContext|hostNetwork|hostPID|hostIPC|hostPath|allowPrivilegeEscalation|runAsNonRoot|runAsUser|automountServiceAccountToken|seccompProfile|appArmorProfile|ClusterRole|ClusterRoleBinding|RoleBinding|cluster-admin|NetworkPolicy|HTTPRoute|ReferenceGrant|ValidatingAdmissionPolicy|ClusterPolicy|PolicyException|CleanupPolicy|docker\.sock|containerd\.sock|network_mode|cap_add|privileged)\b|^\s*(?:FROM|ADD|USER)\s+/,
   },
   {
     type: 'iac_state_or_module',
@@ -183,25 +189,55 @@ function isDockerfileName(base) {
 }
 
 function isCloudYamlOrJson(ext) {
-  return YAML_EXTS.has(ext) || ext === '.json' || HCL_EXTS.has(ext) || ext === '.bicep';
+  return YAML_EXTS.has(ext) || ext === '.json' || HCL_EXTS.has(ext) || ext === '.bicep' || ext === '.bicepparam';
 }
 
-function findEnclosingBlockBounds(codeLines, idx, maxBack = 16, maxFwd = 16) {
+const MAX_BLOCK_JOIN_CHARS = 16384;
+
+function sliceBoundedBlock(codeLines, start, end) {
+  const parts = [];
+  let total = 0;
+  for (let i = start; i <= end; i++) {
+    const l = codeLines[i] || '';
+    const rem = MAX_BLOCK_JOIN_CHARS - total;
+    if (rem <= 0) break;
+    if (l.length > rem) {
+      parts.push(l.slice(0, rem));
+      break;
+    }
+    parts.push(l);
+    total += l.length + 1;
+  }
+  return parts.join('\n');
+}
+
+function findEnclosingBlockBounds(codeLines, idx, maxBack = 16, maxFwd = 16, fileCtx = null) {
+  const cacheKey = fileCtx ? `${idx}:${maxBack}:${maxFwd}` : null;
+  if (fileCtx && fileCtx.boundsCache.has(cacheKey)) {
+    return fileCtx.boundsCache.get(cacheKey);
+  }
+  const curTrim = (codeLines[idx] || '').trim();
+  const isYamlListStart = (t) =>
+    /^-\s*(?:Sid|Effect|Action|IpProtocol|FromPort|ToPort|CidrIp|CidrIpv6|Description|SourceSecurityGroupId|SourcePrefixListId)\s*:/i.test(t);
   let start = Math.max(0, idx - maxBack);
-  for (let i = idx - 1; i >= start; i--) {
-    const t = codeLines[i].trim();
-    if (/^(?:resource|data|module|statement|condition|backend|ingress|egress|vpc_config|security_rule)\b.*\{/.test(t)) {
-      start = i;
-      break;
+  if (!isYamlListStart(curTrim)) {
+    for (let i = idx - 1; i >= start; i--) {
+      const t = codeLines[i].trim();
+      if (/^(?:resource|data|module|statement|condition|backend|ingress|egress|vpc_config|security_rule)\b.*\{/.test(t)) {
+        start = i;
+        break;
+      }
+      if (isYamlListStart(t) || /^\{\s*$/.test(t)) {
+        start = i;
+        break;
+      }
+      if (/^\}\s*,?\s*$/.test(t) && i < idx - 1) {
+        start = i + 1;
+        break;
+      }
     }
-    if (/^-\s*(?:Sid|Effect|Action)\s*:/i.test(t) || /^\{\s*$/.test(t)) {
-      start = i;
-      break;
-    }
-    if (/^\}\s*,?\s*$/.test(t) && i < idx - 1) {
-      start = i + 1;
-      break;
-    }
+  } else {
+    start = idx;
   }
   let end = Math.min(codeLines.length - 1, idx + maxFwd);
   for (let i = idx + 1; i <= end; i++) {
@@ -210,7 +246,7 @@ function findEnclosingBlockBounds(codeLines, idx, maxBack = 16, maxFwd = 16) {
       end = i - 1;
       break;
     }
-    if (/^-\s*(?:Sid|Effect)\s*:/i.test(t)) {
+    if (isYamlListStart(t)) {
       end = i - 1;
       break;
     }
@@ -219,44 +255,236 @@ function findEnclosingBlockBounds(codeLines, idx, maxBack = 16, maxFwd = 16) {
       break;
     }
   }
-  return { start, end };
+  const res = { start, end, block: sliceBoundedBlock(codeLines, start, end) };
+  if (fileCtx) fileCtx.boundsCache.set(cacheKey, res);
+  return res;
 }
 
-function isWildcardIamStatementAllow(codeLines, idx) {
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 10, 12);
-  const block = codeLines.slice(start, end + 1).join('\n');
-  // Explicit Deny statements (e.g. TLS-only deny policy) are safe controls, never admin wildcards
-  if (/(?:["']?Effect["']?\s*[:=]\s*["']Deny["']|effect\s*=\s*["']Deny["'])/i.test(block)) {
-    return false;
+function extractInlineJsonObject(lineText, matchIdx) {
+  let open = lineText.lastIndexOf('{', matchIdx);
+  if (open < 0) return null;
+  let depth = 0;
+  let quote = null;
+  let esc = false;
+  for (let i = open; i < lineText.length; i++) {
+    const ch = lineText[i];
+    if (quote) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return i >= matchIdx ? lineText.slice(open, i + 1) : null;
+      }
+    }
   }
-  // Must also pair wildcard Action with wildcard Resource in the same statement
-  return /(?:["']?Resource["']?\s*[:=]\s*(?:\[\s*)?["']\*["']|\bresources\s*=\s*\[\s*["']\*["'])/i.test(block);
+  return null;
 }
 
-function isSensitivePortOpenIngress(codeLines, idx) {
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 16, 16);
-  const block = codeLines.slice(start, end + 1).join('\n');
+function hasWildcardStarInField(codeLines, idx, fieldRe) {
+  const line = codeLines[idx] || '';
+  const m = fieldRe.exec(line);
+  if (!m) return false;
+  const after = line.slice(m.index + m[0].length);
+  if (/^\s*["']?\*(?::\*)?["']?(?=$|[\s,}\]])/.test(after)) return true;
+  if (/^\s*\[[^\]\n]{0,512}["']\*(?::\*)?["']/.test(after)) return true;
+  const isBracketOpen = /^\s*\[[^\]\n]*$/.test(after);
+  const isYamlListOpen = /^\s*$/.test(after);
+  if (!isBracketOpen && !isYamlListOpen) return false;
+  const baseIndent = line.search(/\S/);
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 8); look++) {
+    const next = codeLines[look];
+    const t = next.trim();
+    if (!t) continue;
+    if (isBracketOpen) {
+      if (/["']\*(?::\*)?["']/.test(t)) return true;
+      if (t.includes(']')) return false;
+    } else {
+      const ind = next.search(/\S/);
+      if (ind < baseIndent || (ind === baseIndent && !t.startsWith('-'))) return false;
+      if (/^-\s*["']?\*(?::\*)?["']?\s*$/.test(t)) return true;
+    }
+  }
+  return false;
+}
+
+function findEnclosingIamStatementBlock(codeLines, idx, maxBack = 40, maxFwd = 20, fileCtx = null) {
+  const cacheKey = fileCtx && fileCtx.boundsCache ? `iam:${idx}:${maxBack}:${maxFwd}` : null;
+  if (cacheKey && fileCtx.boundsCache.has(cacheKey)) {
+    return fileCtx.boundsCache.get(cacheKey);
+  }
+  let start = Math.max(0, idx - maxBack);
+  for (let i = idx - 1; i >= start; i--) {
+    const t = codeLines[i].trim();
+    if (/^(?:resource|data|module|statement)\b.*\{/.test(t)) {
+      start = i;
+      break;
+    }
+    if (/^-\s*(?:Sid|Effect|Action)\s*:/i.test(t) || /^\{\s*$/.test(t)) {
+      start = i;
+      break;
+    }
+  }
+  let end = Math.min(codeLines.length - 1, idx + maxFwd);
+  for (let i = idx + 1; i <= end; i++) {
+    const t = codeLines[i].trim();
+    if (/^(?:resource|data|module|statement)\b.*\{/.test(t)) {
+      end = i - 1;
+      break;
+    }
+    if (/^-\s*(?:Sid|Effect)\s*:/i.test(t)) {
+      end = i - 1;
+      break;
+    }
+    if (/^\}\s*,?\s*$/.test(t)) {
+      // Only stop on a closing brace at or outer to the statement header indent
+      const startIndent = codeLines[start].search(/\S/);
+      const curIndent = codeLines[i].search(/\S/);
+      if (curIndent <= startIndent) {
+        end = i;
+        break;
+      }
+    }
+  }
+  const res = { start, end, block: sliceBoundedBlock(codeLines, start, end) };
+  if (cacheKey) fileCtx.boundsCache.set(cacheKey, res);
+  return res;
+}
+
+function isWildcardIamStatementAllow(codeLines, idx, match, fileCtx = null) {
+  const inlineObj = extractInlineJsonObject(codeLines[idx] || '', match ? match.index : 0);
+  if (inlineObj) {
+    if (!/(?:["']?Action["']?\s*[:=]\s*(?:\[[^\]\n]{0,512})?["']\*["']|\bactions\s*=\s*\[[^\]\n]{0,512}["']\*["'])/i.test(inlineObj)) {
+      return false;
+    }
+    if (/(?:["']?Effect["']?\s*[:=]\s*["']Deny["']|effect\s*=\s*["']Deny["'])/i.test(inlineObj)) {
+      return false;
+    }
+    return /(?:["']?Resource["']?\s*[:=]\s*(?:\[[^\]\n]{0,512})?["']\*["']|\bresources\s*=\s*\[[^\]\n]{0,512}["']\*["'])/i.test(inlineObj);
+  }
+  const lineKey = fileCtx && fileCtx.boundsCache ? `iamLine:${idx}` : null;
+  if (lineKey && fileCtx.boundsCache.has(lineKey)) {
+    return fileCtx.boundsCache.get(lineKey);
+  }
+  const evaluate = () => {
+    if (!hasWildcardStarInField(codeLines, idx, /(?:["']?Action["']?\s*[:=]|\bactions\s*=)/)) {
+      return false;
+    }
+    const { start, end, block } = findEnclosingIamStatementBlock(codeLines, idx, 40, 20, fileCtx);
+    // Explicit Deny statements (e.g. TLS-only deny policy) are safe controls, never admin wildcards
+    if (/(?:["']?Effect["']?\s*[:=]\s*["']Deny["']|effect\s*=\s*["']Deny["'])/i.test(block)) {
+      return false;
+    }
+    // Must also pair wildcard Action with wildcard Resource in the same statement
+    if (/(?:["']?Resource["']?\s*[:=]\s*(?:\[[^\]\n]{0,512})?["']\*["']|\bresources\s*=\s*\[[^\]\n]{0,512}["']\*["'])/i.test(block)) {
+      return true;
+    }
+    for (let i = start; i <= end; i++) {
+      if (hasWildcardStarInField(codeLines, i, /(?:["']?Resource["']?\s*[:=]|\bresources\s*=)/)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const result = evaluate();
+  if (lineKey) fileCtx.boundsCache.set(lineKey, result);
+  return result;
+}
+
+function buildHclEgressLineSet(codeLines) {
+  const egressLines = new Set();
+  const blockStack = []; // 'egress' | 'ingress' | 'egress_res' | 'other'
+  let egressDepth = 0;
+  for (let i = 0; i < codeLines.length; i++) {
+    const l = codeLines[i] || '';
+    if (egressDepth > 0) egressLines.add(i);
+    let quote = null;
+    let esc = false;
+    for (let j = 0; j < l.length; j++) {
+      const ch = l[j];
+      if (quote) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '{') {
+        const head = l.slice(0, j).trim();
+        let kind = 'other';
+        if (/\begress\s*$/.test(head) || /^(?:resource)\s+"aws_vpc_security_group_egress_rule"\b/.test(head)) {
+          kind = 'egress';
+          egressDepth++;
+          egressLines.add(i);
+        } else if (/\bingress\s*$/.test(head)) {
+          kind = 'ingress';
+        }
+        blockStack.push(kind);
+      } else if (ch === '}') {
+        const popped = blockStack.pop();
+        if (popped === 'egress' && egressDepth > 0) egressDepth--;
+      }
+    }
+  }
+  return egressLines;
+}
+
+function isInsideHclEgressBlock(codeLines, idx, fileCtx) {
+  if (fileCtx) {
+    if (!fileCtx.hclEgressLines) {
+      fileCtx.hclEgressLines = buildHclEgressLineSet(codeLines);
+    }
+    return fileCtx.hclEgressLines.has(idx);
+  }
+  return buildHclEgressLineSet(codeLines).has(idx);
+}
+
+function isSensitivePortOpenIngress(codeLines, idx, _match, fileCtx) {
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 36, 20, fileCtx);
   // Never flag outbound/egress rules, explicit Deny rules, or EKS public_access_cidrs (handled by its own rule)
   if (
-    /\begress\s*\{|\btype\s*=\s*["']egress["']|\bdirection\s*=\s*["'](?:Outbound|EGRESS)["']|\bpublic_access_cidrs\b|\bdeny\s*\{|\baccess\s*[:=]\s*["']Deny["']|\brule_action\s*[:=]\s*["']deny["']|\bAction\s*[:=]\s*["']Deny["']/i.test(
+    /\begress\s*\{|\baws_vpc_security_group_egress_rule\b|\bAWS::EC2::SecurityGroupEgress\b|\bSecurityGroupEgress\b|["']?type["']?\s*[:=]\s*["']egress["']|["']?direction["']?\s*[:=]\s*["'](?:Outbound|EGRESS)["']|\bpublic_access_cidrs\b|\bdeny\s*\{|["']?access["']?\s*[:=]\s*["']Deny["']|["']?rule_action["']?\s*[:=]\s*["']deny["']|["']?Action["']?\s*[:=]\s*["']Deny["']/i.test(
       block
     )
   ) {
+    return false;
+  }
+  if (fileCtx && fileCtx.isHcl && isInsideHclEgressBlock(codeLines, idx, fileCtx)) {
     return false;
   }
   // Must look like an ingress/firewall/NSG/SG block
   if (
-    !/\b(?:ingress|aws_security_group|aws_vpc_security_group_ingress_rule|aws_security_group_rule|google_compute_firewall|azurerm_network_security_rule|security_rule|from_port|to_port|destination_port_ranges?|ports|IpProtocol|CidrIp)\b/i.test(
+    !/\b(?:ingress|aws_security_group|aws_vpc_security_group_ingress_rule|aws_security_group_rule|google_compute_firewall|azurerm_network_security_rule|security_rule|securityRules|from_port|to_port|destination_port_ranges?|destinationPortRanges?|sourceAddressPrefix(?:es)?|source_address_prefixes|ports|IpProtocol|CidrIp|CidrIpv6|cidr_ipv4|cidr_ipv6)\b/i.test(
       block
     )
   ) {
     return false;
   }
-  // Check explicit all-ports / wildcard port exposure
+  // Check explicit all-ports / wildcard port exposure (bounded bracket scan prevents O(B^2) backtracking)
   if (
-    /\bdestination_port_ranges?\s*[:=]\s*(?:\[[^\]]*)?["']\*["']|\bprotocol\s*=\s*["'](?:-1|all)["']|\bip_protocol\s*=\s*["']-1["']/i.test(
+    /["']?(?:destination_port_ranges?|destinationPortRanges?)["']?\s*[:=]\s*(?:\[[^\]\n]{0,512})?["']\*["']|["']?(?:protocol|ip_protocol|IpProtocol)["']?\s*[:=]\s*["']?(?:-1|all)["']?(?=$|[\s,}\]])/i.test(
       block
     )
+  ) {
+    return true;
+  }
+  // GCP google_compute_firewall allow { protocol = "tcp"|"udp" } without explicit ports opens ALL ports
+  if (
+    /\bgoogle_compute_firewall\b/.test(block) &&
+    /\ballow\s*\{/.test(block) &&
+    /\bprotocol\s*=\s*["'](?:tcp|udp|all)["']/i.test(block) &&
+    !/\bports\s*=/.test(block)
   ) {
     return true;
   }
@@ -268,26 +496,32 @@ function isSensitivePortOpenIngress(codeLines, idx) {
     }
     return false;
   };
-  const fromMatch = /\b(?:from_port|FromPort)\s*[:=]\s*(\d+)/i.exec(block);
-  const toMatch = /\b(?:to_port|ToPort)\s*[:=]\s*(\d+)/i.exec(block);
+  const fromMatch = /["']?(?:from_port|FromPort)["']?\s*[:=]\s*["']?(\d{1,5})["']?/i.exec(block);
+  const toMatch = /["']?(?:to_port|ToPort)["']?\s*[:=]\s*["']?(\d{1,5})["']?/i.exec(block);
   if (fromMatch && toMatch) {
     return hasSensitiveRange(Number(fromMatch[1]), Number(toMatch[1]));
   }
-  // Check bracketed port lists (GCP `ports = ["80", "22"]`, Azure `destination_port_ranges = ["80", "3389-3390"]`)
-  const listMatches = [...block.matchAll(/\b(?:ports?|destination_port_ranges?)\s*[:=]\s*\[([^\]]+)\]/gi)];
-  for (const lm of listMatches) {
-    const tokenMatches = [...lm[1].matchAll(/(\d{1,5})(?:\s*-\s*(\d{1,5}))?/g)];
-    for (const tm of tokenMatches) {
+  // Check bracketed port lists (bounded <= 512 chars per bracket prevents O(B^2) on unclosed "[")
+  const listKeyRe = /["']?(?:ports?|destination_port_ranges?|destinationPortRanges?)["']?\s*[:=]\s*\[/gi;
+  let lm;
+  while ((lm = listKeyRe.exec(block)) !== null) {
+    const startPos = lm.index + lm[0].length;
+    const closeIdx = block.indexOf(']', startPos);
+    if (closeIdx < 0 || closeIdx - startPos > 512) continue;
+    const inner = block.slice(startPos, closeIdx);
+    const tokenRe = /(\d{1,5})(?:\s*-\s*(\d{1,5}))?/g;
+    let tm;
+    while ((tm = tokenRe.exec(inner)) !== null) {
       const lo = Number(tm[1]);
       const hi = tm[2] ? Number(tm[2]) : lo;
       if (hasSensitiveRange(lo, hi)) return true;
     }
   }
-  // Check scalar port/range values (Azure `destination_port_range = "3389"` or CFN `FromPort: 22`)
-  const portMatches = [
-    ...block.matchAll(/\b(?:ports?|destination_port_range|FromPort|ToPort)\s*[:=]\s*["']?(\d{1,5})(?:\s*-\s*(\d{1,5}))?["']?/gi),
-  ];
-  for (const pm of portMatches) {
+  // Check scalar port/range values (Azure destination_port_range/destinationPortRange = "3389" or CFN FromPort: 22)
+  const portRe =
+    /["']?(?:ports?|destination_port_range|destinationPortRange|FromPort|ToPort)["']?\s*[:=]\s*["']?(\d{1,5})(?:\s*-\s*(\d{1,5}))?["']?/gi;
+  let pm;
+  while ((pm = portRe.exec(block)) !== null) {
     const lo = Number(pm[1]);
     const hi = pm[2] ? Number(pm[2]) : lo;
     if (hasSensitiveRange(lo, hi)) return true;
@@ -309,15 +543,71 @@ function hasYamlListMatch(codeLines, idx, itemRegex, maxLines = 6) {
   return false;
 }
 
+function hasDangerousCapabilityMatch(codeLines, idx) {
+  const line = codeLines[idx] || '';
+  const isAddKey = /(?:^|[\s{,-])add\s*:/.test(line) && !/(?:^|[\s{,-])cap_add\s*:/.test(line);
+  if (isAddKey) {
+    const inlineCaps = /\bcapabilities\s*:\s*\{/.test(line);
+    if (!inlineCaps && !isInsideYamlParentKey(codeLines, idx, /^\s*(?:-\s*)?capabilities\s*:/, 8)) {
+      return false;
+    }
+  }
+  const capTokenRe = /(?:^|[\s\[,'"-])(?:CAP_)?(?:ALL|SYS_ADMIN|NET_ADMIN|SYS_PTRACE|DAC_OVERRIDE|SYS_MODULE)(?=$|[\s\],'"\}])/i;
+  // Inline flow list: add: ["SYS_ADMIN"] or cap_add: [CAP_NET_ADMIN]
+  const colonIdx = line.indexOf(':');
+  if (colonIdx >= 0) {
+    const afterAdd = line.slice(colonIdx + 1);
+    const bracketMatch = /\[([^\]\n]{1,512})\]/.exec(afterAdd);
+    if (bracketMatch && capTokenRe.test(bracketMatch[1])) return true;
+  }
+  const baseIndent = line.search(/\S/);
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 10); look++) {
+    const next = codeLines[look];
+    const t = next.trim();
+    if (!t) continue;
+    const indent = next.search(/\S/);
+    if (indent < baseIndent || (indent === baseIndent && !t.startsWith('-'))) return false;
+    if (/^-\s*['"]?(?:CAP_)?(?:ALL|SYS_ADMIN|NET_ADMIN|SYS_PTRACE|DAC_OVERRIDE|SYS_MODULE)['"]?\s*$/i.test(t)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasRbacWildcardMatch(codeLines, idx) {
+  const line = codeLines[idx] || '';
+  const m = /(?:^|[\s{,-])(?:verbs|resources)\s*:(.*)$/.exec(line);
+  if (!m) return false;
+  const after = m[1];
+  const bracket = /\[([^\]\n]{1,512})\]/.exec(after);
+  if (bracket && /(?:^|,)\s*['"]?\*['"]?\s*(?:,|$)/.test(bracket[1])) return true;
+  if (/^\s*['"]?\*['"]?\s*$/.test(after)) return true;
+  const keyCol = effectiveYamlKeyIndent(line);
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 10); look++) {
+    const next = codeLines[look];
+    const t = next.trim();
+    if (!t) continue;
+    const indent = next.search(/\S/);
+    if (indent < keyCol || (indent === keyCol && !t.startsWith('-'))) return false;
+    if (/^-\s*['"]?\*['"]?\s*$/.test(t)) return true;
+  }
+  return false;
+}
+
 function hasArgoCdWildcardWhitelist(codeLines, idx) {
   const baseIndent = codeLines[idx].search(/\S/);
   let sawWildcardGroup = false;
   let sawWildcardKind = false;
-  for (let look = idx; look < Math.min(codeLines.length, idx + 10); look++) {
+  for (let look = idx; look < Math.min(codeLines.length, idx + 20); look++) {
     const line = codeLines[look];
-    if (!line.trim()) continue;
+    const t = line.trim();
+    if (!t) continue;
     const indent = line.search(/\S/);
-    if (look > idx && indent <= baseIndent && !line.trim().startsWith('-')) break;
+    if (look > idx && indent <= baseIndent && !t.startsWith('-')) break;
+    if (look > idx && t.startsWith('-')) {
+      sawWildcardGroup = false;
+      sawWildcardKind = false;
+    }
     if (/\bgroup\s*:\s*['"]\*['"]/.test(line)) sawWildcardGroup = true;
     if (/\bkind\s*:\s*['"]\*['"]/.test(line)) sawWildcardKind = true;
     if (sawWildcardGroup && sawWildcardKind) return true;
@@ -326,16 +616,23 @@ function hasArgoCdWildcardWhitelist(codeLines, idx) {
 }
 
 function hasUnconfinedSeccomp(codeLines, idx) {
-  if (/\b(?:seccomp|apparmor)\s*:\s*unconfined\b/i.test(codeLines[idx])) return true;
-  const baseIndent = codeLines[idx].search(/\S/);
-  for (let look = idx; look < Math.min(codeLines.length, idx + 4); look++) {
+  const cur = codeLines[idx] || '';
+  if (/\b(?:seccomp|apparmor)\s*[:=]\s*['"]?unconfined['"]?\b/i.test(cur)) return true;
+  if (/(?:seccompProfile|appArmorProfile)\s*:\s*\{[^}\n]{0,256}\btype\s*:\s*['"]?Unconfined['"]?\b/i.test(cur)) return true;
+  const baseIndent = effectiveYamlKeyIndent(cur);
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 5); look++) {
     const line = codeLines[look];
     if (!line.trim()) continue;
     const indent = line.search(/\S/);
-    if (look > idx && indent <= baseIndent) return false;
+    if (indent <= baseIndent) return false;
     if (/\btype\s*:\s*['"]?Unconfined['"]?\b/i.test(line)) return true;
   }
   return false;
+}
+
+function effectiveYamlKeyIndent(line) {
+  const m = /^(\s*(?:-\s+)?)/.exec(line || '');
+  return m ? m[1].length : 0;
 }
 
 function isInsideYamlParentKey(codeLines, idx, parentRe, maxBack = 8) {
@@ -352,105 +649,208 @@ function isInsideYamlParentKey(codeLines, idx, parentRe, maxBack = 8) {
   return false;
 }
 
-function isSensitiveHostPathLine(codeLines, idx, match) {
-  if (/\/var\/run\/docker\.sock\b/.test(match[1])) return false;
+const RUNTIME_SOCK_RE = /\/(?:var\/)?run\/(?:docker|containerd\/containerd|crio\/crio|podman\/podman)\.sock\b/;
+
+function isSensitiveHostPathLine(codeLines, idx, match, fileCtx) {
+  const p = match[1] || match[2] || '';
+  if (RUNTIME_SOCK_RE.test(p)) return false;
+  if (match[2]) {
+    if (!fileCtx || !fileCtx.isCompose) return false;
+    return isInsideYamlParentKey(codeLines, idx, /^\s*volumes\s*:/, 24);
+  }
   if (/\bhostPath\s*:/.test(codeLines[idx])) return true;
   return isInsideYamlParentKey(codeLines, idx, /^\s*(?:-\s*)?hostPath\s*:/, 8);
 }
 
+const GHA_STEP_KEY_RE =
+  /^\s*(?:-\s*)?(?:env|with|steps|jobs|uses|name|if|id|shell|working-directory|continue-on-error|timeout-minutes|outputs|inputs|permissions|on)\s*:/i;
+
 function isInsideGhaRunBlock(codeLines, idx) {
-  if (/^\s*(?:-\s*)?run\s*:/.test(codeLines[idx])) return true;
-  const curIndent = codeLines[idx].search(/\S/);
+  const cur = codeLines[idx] || '';
+  if (/^\s*(?:-\s*)?run\s*:/.test(cur)) return true;
+  const curIndent = cur.search(/\S/);
   if (curIndent < 0) return false;
   let minIndent = curIndent;
   for (let i = idx - 1; i >= Math.max(0, idx - 40); i--) {
     const line = codeLines[i];
     if (!line.trim()) continue;
-    const indent = line.search(/\S/);
-    if (indent < minIndent) {
-      minIndent = indent;
-      if (/^\s*(?:-\s*)?run\s*:\s*[|>][+-]?\s*$/.test(line)) return true;
-      if (
-        /^\s*(?:-\s*)?(?:env|with|steps|jobs|uses|name|if|id|shell|working-directory|continue-on-error|timeout-minutes|outputs|inputs|permissions|on)\s*:/i.test(
-          line
-        )
-      ) {
+    const rawIndent = line.search(/\S/);
+    const keyIndent = effectiveYamlKeyIndent(line);
+    if (rawIndent < minIndent || keyIndent < minIndent) {
+      const effectiveIndent = Math.min(rawIndent, keyIndent);
+      if (/^\s*(?:-\s*)?run\s*:\s*(?:[|>][1-9+-]{0,2})?\s*$/.test(line)) {
+        if (curIndent > keyIndent) return true;
         return false;
       }
+      if (GHA_STEP_KEY_RE.test(line)) {
+        if (curIndent <= keyIndent || effectiveIndent < minIndent) return false;
+      }
+      minIndent = effectiveIndent;
     }
   }
   return false;
 }
 
-function isInsideLambdaUrlContext(codeLines, idx) {
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 16, 16);
-  const block = codeLines.slice(start, end + 1).join('\n');
+function isGhaPullRequestTargetTrigger(codeLines, idx) {
+  const cur = codeLines[idx] || '';
+  const trimmed = cur.trim();
+  if (/^(?:-\s*)?(?:if|name|run|env|with|id|echo|printf)\b/i.test(trimmed)) return false;
+  if (/^\s*on\s*:/i.test(cur)) return true;
+  if (/^\s*pull_request_target\s*:/.test(cur)) return true;
+  if (/^\s*-\s*['"]?pull_request_target['"]?\s*$/.test(cur)) {
+    return isInsideYamlParentKey(codeLines, idx, /^\s*on\s*:/i, 12);
+  }
+  return false;
+}
+
+function isInsideLambdaUrlContext(codeLines, idx, _match, fileCtx) {
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 36, 20, fileCtx);
   return /\b(?:aws_lambda_function_url|AWS::Lambda::Url|FunctionUrlConfig|TargetFunctionArn|function_name)\b/i.test(block);
 }
 
-const OIDC_WILDCARD_SUB_VALUE_RE = /["'](?:\*|repo:\*|repo:[^"'\s/]+\/\*|repo:[^"'\s/]+\/[^"'\s/:]+:\*)["']/;
+const OIDC_WILDCARD_SUB_VALUE_RE =
+  /["']?(?:\*|repo:\*|repo:[^"'\s/]+\/[^"'\s]*\*)["']?(?=$|[\s,\]\}])/;
 
-function hasOidcWildcardSub(codeLines, idx) {
-  const curLine = codeLines[idx];
+function hasOidcWildcardSub(codeLines, idx, _match, fileCtx) {
+  const curLine = codeLines[idx] || '';
   const inlineAssign = /["']?token\.actions\.githubusercontent\.com:sub["']?\s*[:=]\s*(.+)$/.exec(curLine);
   if (inlineAssign && !/^\[\s*$/.test(inlineAssign[1].trim())) {
     if (!OIDC_WILDCARD_SUB_VALUE_RE.test(inlineAssign[1])) return false;
-    const { start, end } = findEnclosingBlockBounds(codeLines, idx, 10, 10);
-    const stmt = codeLines.slice(start, end + 1).join('\n');
+    const { block: stmt } = findEnclosingBlockBounds(codeLines, idx, 24, 16, fileCtx);
     if (/(?:["']?Effect["']?\s*[:=]\s*["']Deny["']|effect\s*=\s*["']Deny["'])/i.test(stmt)) return false;
     return true;
   }
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 4, 6);
-  const block = codeLines.slice(start, end + 1).join('\n');
+  // YAML key "token.actions.githubusercontent.com:sub:" with indented list values (never bleed into sibling Resource: "*")
+  if (fileCtx && fileCtx.isYaml && /token\.actions\.githubusercontent\.com:sub["']?\s*:\s*$/.test(curLine)) {
+    const baseIndent = curLine.search(/\S/);
+    let foundWild = false;
+    for (let look = idx + 1; look < Math.min(codeLines.length, idx + 10); look++) {
+      const next = codeLines[look];
+      if (!next.trim()) continue;
+      const ind = next.search(/\S/);
+      if (ind < baseIndent || (ind === baseIndent && !next.trim().startsWith('-'))) break;
+      const valText = next.trim().replace(/^-\s*/, '');
+      if (OIDC_WILDCARD_SUB_VALUE_RE.test(valText)) {
+        foundWild = true;
+        break;
+      }
+    }
+    if (!foundWild) return false;
+    const { block: stmt } = findEnclosingBlockBounds(codeLines, idx, 24, 16, fileCtx);
+    if (/(?:["']?Effect["']?\s*[:=]\s*["']Deny["']|effect\s*=\s*["']Deny["'])/i.test(stmt)) return false;
+    return true;
+  }
+  const { start, block } = findEnclosingBlockBounds(codeLines, idx, 4, 6, fileCtx);
   if (!OIDC_WILDCARD_SUB_VALUE_RE.test(block)) return false;
-  const { start: sStart, end: sEnd } = findEnclosingBlockBounds(codeLines, start, 10, 10);
-  const stmt = codeLines.slice(sStart, sEnd + 1).join('\n');
+  const { block: stmt } = findEnclosingBlockBounds(codeLines, start, 24, 16, fileCtx);
   if (/(?:["']?Effect["']?\s*[:=]\s*["']Deny["']|effect\s*=\s*["']Deny["'])/i.test(stmt)) return false;
   return true;
 }
 
-function isCloudStorageEncryptionContext(codeLines, idx, match) {
-  if (/^(?:storage_encrypted|StorageEncrypted)\b/.test(match[0])) return true;
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 16, 16);
-  const block = codeLines.slice(start, end + 1).join('\n');
+function isCloudStorageEncryptionContext(codeLines, idx, match, fileCtx) {
+  if (/^["']?(?:storage_encrypted|StorageEncrypted)\b/i.test(match[0])) return true;
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 36, 20, fileCtx);
   return /\b(?:aws_ebs_volume|aws_efs_file_system|aws_db_instance|aws_rds_cluster|aws_docdb|aws_neptune|aws_elasticache|aws_launch_template|ebs_block_device|root_block_device|AWS::EC2::Volume|AWS::EFS::FileSystem|AWS::RDS::|block_device_mappings|volume_size|volume_type|kms_key_id)\b/i.test(
     block
   );
 }
 
-function isUnencryptedTfBackend(codeLines, idx) {
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 16, 16);
-  const block = codeLines.slice(start, end + 1).join('\n');
+function isUnencryptedTfBackend(codeLines, idx, _match, fileCtx) {
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 36, 20, fileCtx);
   return /\bbackend\s+["']s3["']|\bremote_state\b/i.test(block);
 }
 
-function isUnrotatedKmsOrNoKvPurge(codeLines, idx, match) {
-  const { start, end } = findEnclosingBlockBounds(codeLines, idx, 16, 16);
-  const block = codeLines.slice(start, end + 1).join('\n');
-  if (/^enable_key_rotation\b/.test(match[0])) {
-    return /\baws_kms_key\b/.test(block);
+function isUnrotatedKmsOrNoKvPurge(codeLines, idx, match, fileCtx) {
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 36, 20, fileCtx);
+  if (/^["']?(?:enable_key_rotation|EnableKeyRotation)\b/i.test(match[0])) {
+    return /\b(?:aws_kms_key|AWS::KMS::Key)\b/i.test(block);
   }
   return /\bazurerm_key_vault\b|Microsoft\.KeyVault\/vaults/i.test(block);
+}
+
+function isEksPublicUnrestricted(codeLines, idx, _match, fileCtx) {
+  const cur = codeLines[idx] || '';
+  let hasOpenCidr = false;
+  const startBracket = cur.indexOf('[');
+  if (startBracket >= 0) {
+    const closeSame = cur.indexOf(']', startBracket);
+    const segment = closeSame >= 0 ? cur.slice(startBracket, closeSame + 1) : cur.slice(startBracket);
+    if (/["']0\.0\.0\.0\/0["']/.test(segment)) hasOpenCidr = true;
+    if (!hasOpenCidr && closeSame < 0) {
+      for (let look = idx + 1; look < Math.min(codeLines.length, idx + 8); look++) {
+        const next = codeLines[look] || '';
+        if (/["']0\.0\.0\.0\/0["']/.test(next)) {
+          hasOpenCidr = true;
+          break;
+        }
+        if (next.includes(']')) break;
+      }
+    }
+  }
+  if (!hasOpenCidr) return false;
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 16, 16, fileCtx);
+  if (/["']?endpoint_public_access["']?\s*[:=]\s*false\b/i.test(block)) return false;
+  return true;
+}
+
+function isGcpPublicIamBinding(codeLines, idx, _match, fileCtx) {
+  const cur = codeLines[idx] || '';
+  if (/!=|!contains\s*\(|\bcondition\s*=/.test(cur)) return false;
+  const { block } = findEnclosingBlockBounds(codeLines, idx, 16, 8, fileCtx);
+  if (/\bgoogle_iam_deny_policy\b|\bvalidation\s*\{/.test(block)) return false;
+  return true;
+}
+
+function isComposePublicDbPort(codeLines, idx) {
+  const cur = codeLines[idx] || '';
+  if (!/^\s*(?:-\s*)?target\s*:/.test(cur)) return true;
+  if (!isInsideYamlParentKey(codeLines, idx, /^\s*ports\s*:/, 24)) return false;
+  const itemIndent = effectiveYamlKeyIndent(cur);
+  // Inspect enclosing long-form port object for loopback host_ip
+  for (let i = Math.max(0, idx - 6); i < Math.min(codeLines.length, idx + 8); i++) {
+    const l = codeLines[i] || '';
+    if (!l.trim()) continue;
+    if (i > idx && (l.trim().startsWith('-') || l.search(/\S/) < itemIndent)) break;
+    if (i < idx && l.search(/\S/) < itemIndent && !l.trim().startsWith('-')) continue;
+    if (/\bhost_ip\s*:\s*['"]?(?:127\.0\.0\.1|::1|\[::1\]|localhost|\$\{[^}]*127\.0\.0\.1[^}]*\})['"]?/i.test(l)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isNonEmptyK8sSecretData(codeLines, idx) {
   const cur = codeLines[idx];
   if (/^\s*(?:data|stringData)\s*:\s*\{\s*\}\s*$/.test(cur)) return false;
-  if (/^\s*(?:data|stringData)\s*:\s*\{[^}]+\}/.test(cur)) return true;
+  if (/^\s*(?:data|stringData)\s*:\s*\{([^}\n]+)\}/.test(cur)) {
+    const inner = /^\s*(?:data|stringData)\s*:\s*\{([^}\n]+)\}/.exec(cur)[1];
+    if (/^\s*[A-Za-z0-9_.-]+\s*:\s*['"]?(?:\{\{[^}]+\}\}|\$\{[^}]+\})['"]?\s*$/.test(inner)) return false;
+    return true;
+  }
   const baseIndent = cur.search(/\S/);
-  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 8); look++) {
+  let foundEntry = false;
+  let foundNonTemplate = false;
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 12); look++) {
     const line = codeLines[look];
     if (!line.trim()) continue;
     const indent = line.search(/\S/);
-    if (indent <= baseIndent) return false;
-    if (/^\s*[A-Za-z0-9_.-]+\s*:/.test(line)) return true;
+    if (indent <= baseIndent) break;
+    const kv = /^\s*[A-Za-z0-9_.-]+\s*:\s*(.*)$/.exec(line);
+    if (kv) {
+      foundEntry = true;
+      const val = kv[1].trim().replace(/^['"]|['"]$/g, '');
+      if (!/^(?:\{\{.*\}\}|\$\{[^}]+\})$/.test(val)) {
+        foundNonTemplate = true;
+        break;
+      }
+    }
   }
-  return false;
+  return foundEntry && foundNonTemplate;
 }
 
 const AWS_DOC_EXAMPLE_KEY_RE = /^A(?:KI|SI)A(?:[0-9A-Z]{9}EXAMPLE|([0-9A-Z])\1{15})$/;
 const AWS_DOC_EXAMPLE_SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCY' + 'EXAMPLEKEY';
-const CLOUD_PLACEHOLDER_SECRET_RE = /^(?:<[^>]+>|\$\{[^}]+\}|REDACTED|CHANGE[-_]?ME|YOUR[-_]?SECRET|\*{4,}|X{8,}|0{8,})$/i;
+const CLOUD_PLACEHOLDER_SECRET_RE = /^(?:<[^>]+>|\$\{\{[^}]+\}\}|\$\{[^}]+\}|REDACTED|CHANGE[-_]?ME|YOUR[-_]?SECRET|\*{4,}|X{8,}|0{8,})$/i;
 
 function isCloudHardcodedProviderSecret(_codeLines, _idx, match) {
   const full = match[0];
@@ -463,19 +863,77 @@ function isCloudHardcodedProviderSecret(_codeLines, _idx, match) {
   return true;
 }
 
-function isDockerfileLatestOrFinalRoot(codeLines, idx, match) {
-  if (/^\s*FROM\b/i.test(match[0])) return true;
-  // For USER root / USER 0: only flag when it remains the final USER directive of the final build stage
-  for (let i = idx + 1; i < codeLines.length; i++) {
-    const line = codeLines[i];
-    if (!line || !line.trim()) continue;
-    if (/^\s*FROM\s+/i.test(line)) return false;
-    const userMatch = /^\s*USER\s+(\S+)/i.exec(line);
-    if (userMatch && !/^(?:root(?::\S+)?|0(?::\S+)?)$/i.test(userMatch[1])) {
-      return false;
+function buildDockerfileContext(codeLines) {
+  let lastFromIdx = -1;
+  let lastNonRootUserAfterLastFrom = -1;
+  const stageAliases = new Set();
+  const stageAliasesAtLine = new Map();
+  for (let i = 0; i < codeLines.length; i++) {
+    const line = codeLines[i] || '';
+    const fromMatch = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+([A-Za-z0-9_.-]+))?/i.exec(line);
+    if (fromMatch) {
+      stageAliasesAtLine.set(i, new Set(stageAliases));
+      lastFromIdx = i;
+      lastNonRootUserAfterLastFrom = -1;
+      if (fromMatch[2]) stageAliases.add(fromMatch[2].toLowerCase());
+      continue;
+    }
+    if (lastFromIdx >= 0) {
+      const userMatch = /^\s*USER\s+(\S+)/i.exec(line);
+      if (userMatch && !/^(?:root(?::\S+)?|0(?::\S+)?)$/i.test(userMatch[1])) {
+        lastNonRootUserAfterLastFrom = i;
+      }
     }
   }
+  return { lastFromIdx, lastNonRootUserAfterLastFrom, stageAliasesAtLine };
+}
+
+function isDockerfileLatestOrFinalRoot(codeLines, idx, match, fileCtx) {
+  if (/^\s*FROM\b/i.test(match[0])) {
+    const imgRef = (match[1] || '').trim();
+    if (!imgRef || imgRef.includes('@')) return false;
+    if (/:latest$/i.test(imgRef)) return true;
+    // Flag untagged base images (implicit :latest), excluding scratch, build args ($VAR), and prior stage aliases
+    if (!imgRef.includes(':')) {
+      const lower = imgRef.toLowerCase();
+      if (lower === 'scratch' || imgRef.startsWith('$')) return false;
+      const aliases = fileCtx && fileCtx.dockerfileCtx ? fileCtx.dockerfileCtx.stageAliasesAtLine.get(idx) : null;
+      if (aliases && aliases.has(lower)) return false;
+      return true;
+    }
+    return false;
+  }
+  // O(1) lookup: flag USER root / USER 0 only when it remains effective in the final stage
+  if (fileCtx && fileCtx.dockerfileCtx) {
+    const { lastFromIdx, lastNonRootUserAfterLastFrom } = fileCtx.dockerfileCtx;
+    if (lastFromIdx >= 0 && idx < lastFromIdx) return false;
+    return lastNonRootUserAfterLastFrom < idx;
+  }
   return true;
+}
+
+function isDockerfileRemoteAddOrCurlPipe(codeLines, idx, match) {
+  const line = codeLines[idx] || '';
+  if (/^\s*ADD\b/i.test(match[0])) {
+    return !/--checksum=/i.test(line);
+  }
+  if (/\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+|env\s+)?(?:\/bin\/|\/usr\/bin\/)?(?:ba|da|a|z)?sh\b/i.test(line)) {
+    return true;
+  }
+  // Handle backslash line continuations (bounded <= 8 lines)
+  if (line.trimEnd().endsWith('\\')) {
+    let joined = line.trimEnd().slice(0, -1);
+    for (let look = idx + 1; look < Math.min(codeLines.length, idx + 8); look++) {
+      const next = (codeLines[look] || '').trim();
+      if (!next) break;
+      const cont = next.endsWith('\\');
+      joined += ' ' + (cont ? next.slice(0, -1) : next);
+      if (joined.length > MAX_LINE_LENGTH) break;
+      if (!cont) break;
+    }
+    return /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+|env\s+)?(?:\/bin\/|\/usr\/bin\/)?(?:ba|da|a|z)?sh\b/i.test(joined);
+  }
+  return false;
 }
 
 const RED_FLAG_RULES = [
@@ -484,8 +942,8 @@ const RED_FLAG_RULES = [
     rule: 'CLD-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /(?:["']?Action["']?\s*[:=]\s*(?:\[\s*)?["']\*["']|\bactions\s*=\s*\[\s*["']\*["'])/,
-    customCheck: (codeLines, idx) => isWildcardIamStatementAllow(codeLines, idx),
+    regex: /(?:["']?Action["']?\s*[:=]|\bactions\s*=\s*\[)/,
+    customCheck: (codeLines, idx, match, fileCtx) => isWildcardIamStatementAllow(codeLines, idx, match, fileCtx),
     message: 'Cloud IAM policy grants wildcard Action "*" on Resource "*" (enforce least-privilege actions and resource ARNs)',
   },
   {
@@ -493,7 +951,8 @@ const RED_FLAG_RULES = [
     rule: 'CLD-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /arn:aws:iam::aws:policy\/AdministratorAccess|\brole\s*[:=]\s*["']roles\/(?:owner|editor)["']/,
+    regex:
+      /arn:aws(?:-[a-z0-9-]+)?:iam::aws:policy\/AdministratorAccess|["']?role["']?\s*[:=]\s*["']?roles\/(?:owner|editor)["']?(?=$|[\s,}\]])/,
     message: 'Workload/IaC attaches AdministratorAccess or GCP primitive roles/owner|roles/editor (use scoped least-privilege roles)',
   },
   {
@@ -502,7 +961,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
     regex:
-      /\b(?:http_tokens|HttpTokens)\s*[:=]\s*["']?optional["']?\b|["']?disable-legacy-endpoints["']?\s*[:=]\s*["']?false["']?\b/i,
+      /["']?(?:http_tokens|HttpTokens)["']?\s*[:=]\s*["']?optional["']?\b|["']?disable-legacy-endpoints["']?\s*[:=]\s*["']?false["']?\b/i,
     message:
       'Cloud VM/K8s node allows legacy IMDSv1 (http_tokens = "optional") or GCP legacy metadata (disable-legacy-endpoints = "false"); enforce IMDSv2 / modern metadata',
   },
@@ -512,7 +971,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
     regex:
-      /\b(?:acl|AccessControl)\s*[:=]\s*["']?(?:public-read|public-read-write|authenticated-read|PublicRead|PublicReadWrite|AuthenticatedRead)["']?\b|\b(?:block_public_acls|block_public_policy|ignore_public_acls|restrict_public_buckets|BlockPublicAcls|BlockPublicPolicy|IgnorePublicAcls|RestrictPublicBuckets)\s*[:=]\s*false\b/,
+      /["']?(?:acl|AccessControl)["']?\s*[:=]\s*["']?(?:public-read|public-read-write|authenticated-read|PublicRead|PublicReadWrite|AuthenticatedRead)["']?\b|["']?(?:block_public_acls|block_public_policy|ignore_public_acls|restrict_public_buckets|BlockPublicAcls|BlockPublicPolicy|IgnorePublicAcls|RestrictPublicBuckets)["']?\s*[:=]\s*false\b/i,
     message:
       'S3 bucket sets public ACL or disables Public Access Block controls (disable ACLs and set all four public-access-block flags to true)',
   },
@@ -521,8 +980,9 @@ const RED_FLAG_RULES = [
     rule: 'CLD-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /\b(?:storage_encrypted|StorageEncrypted|encrypted|Encrypted)\s*[:=]\s*false\b/,
-    customCheck: (codeLines, idx, match) => isCloudStorageEncryptionContext(codeLines, idx, match),
+    regex: /["']?(?:storage_encrypted|StorageEncrypted|encrypted|Encrypted)["']?\s*[:=]\s*false\b/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isCloudStorageEncryptionContext(codeLines, idx, match, fileCtx),
     message: 'Cloud database or block volume disables encryption at rest (set storage_encrypted/encrypted = true with KMS CMEK)',
   },
   {
@@ -530,7 +990,9 @@ const RED_FLAG_RULES = [
     rule: 'CLD-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /["'](?:allUsers|allAuthenticatedUsers)["']/,
+    regex: /(?:["'](?:allUsers|allAuthenticatedUsers)["']|^\s*-\s*(?:allUsers|allAuthenticatedUsers)\b|\bmember\s*[:=]\s*(?:allUsers|allAuthenticatedUsers)\b)/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isGcpPublicIamBinding(codeLines, idx, match, fileCtx),
     message: 'GCP IAM binding grants access to allUsers or allAuthenticatedUsers (enforce public_access_prevention = "enforced")',
   },
   {
@@ -538,7 +1000,8 @@ const RED_FLAG_RULES = [
     rule: 'CLD-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /\b(?:allow_nested_items_to_be_public|allow_blob_public_access|allowBlobPublicAccess)\s*[:=]\s*true\b|\b(?:enable_https_traffic_only|https_traffic_only_enabled|supportsHttpsTrafficOnly)\s*[:=]\s*false\b/,
+    regex:
+      /["']?(?:allow_nested_items_to_be_public|allow_blob_public_access|allowBlobPublicAccess)["']?\s*[:=]\s*true\b|["']?(?:enable_https_traffic_only|https_traffic_only_enabled|supportsHttpsTrafficOnly)["']?\s*[:=]\s*false\b/i,
     message: 'Azure Storage enables public blob access or disables HTTPS-only transport',
   },
   {
@@ -546,7 +1009,7 @@ const RED_FLAG_RULES = [
     rule: 'CLD-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /\b(?:publicly_accessible|PubliclyAccessible)\s*[:=]\s*true\b/,
+    regex: /["']?(?:publicly_accessible|PubliclyAccessible)["']?\s*[:=]\s*true\b/i,
     message: 'Managed database sets publicly_accessible = true (deploy in private subnets with publicly_accessible = false)',
   },
   {
@@ -554,8 +1017,10 @@ const RED_FLAG_RULES = [
     rule: 'CLD-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /["'](?:0\.0\.0\.0\/0|::\/0)["']|\bsource_address_prefix\s*=\s*["'](?:\*|Internet)["']/,
-    customCheck: (codeLines, idx) => isSensitivePortOpenIngress(codeLines, idx),
+    regex:
+      /(?:["']?(?:0\.0\.0\.0\/0|::\/0)["']?(?=$|[\s,\]\}\)])|["']?(?:source_address_prefix(?:es)?|sourceAddressPrefix(?:es)?)["']?\s*[:=]\s*(?:\[\s*)?["'](?:\*|Internet)["'])/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isSensitivePortOpenIngress(codeLines, idx, match, fileCtx),
     message: 'Security group/firewall exposes admin, database, cache, or all ports to 0.0.0.0/0 or ::/0',
   },
   {
@@ -563,7 +1028,9 @@ const RED_FLAG_RULES = [
     rule: 'CLD-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /\bpublic_access_cidrs\s*[:=]\s*\[[^\]]*["']0\.0\.0\.0\/0["']/,
+    regex: /["']?public_access_cidrs["']?\s*[:=]\s*\[/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isEksPublicUnrestricted(codeLines, idx, match, fileCtx),
     message: 'Kubernetes cluster API endpoint allows unrestricted 0.0.0.0/0 access (restrict to private VPC or explicit CIDRs)',
   },
   {
@@ -571,7 +1038,7 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /^\s*privileged\s*:\s*true\b/,
+    regex: /(?:^|[\s{,-])privileged\s*:\s*true\b/i,
     message: 'Container workload runs in privileged: true mode (allows trivial host breakout; enforce PSS restricted)',
   },
   {
@@ -579,7 +1046,7 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /^\s*(?:hostPID|hostNetwork|hostIPC)\s*:\s*true\b/,
+    regex: /(?:^|[\s{,-])(?:hostPID|hostNetwork|hostIPC)\s*:\s*true\b/i,
     message: 'Kubernetes pod shares host PID/Network/IPC namespace (violates Pod Security Standards restricted profile)',
   },
   {
@@ -587,7 +1054,7 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /^\s*allowPrivilegeEscalation\s*:\s*true\b/,
+    regex: /(?:^|[\s{,-])allowPrivilegeEscalation\s*:\s*true\b/i,
     message: 'Kubernetes container enables allowPrivilegeEscalation: true (must be false under PSS restricted)',
   },
   {
@@ -595,7 +1062,7 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /^\s*(?:runAsUser\s*:\s*0\b|runAsNonRoot\s*:\s*false\b)/,
+    regex: /(?:^|[\s{,-])(?:runAsUser\s*:\s*0(?=$|[\s,}])|runAsNonRoot\s*:\s*false\b)/i,
     message: 'Kubernetes container permits root execution (set runAsNonRoot: true and non-zero runAsUser)',
   },
   {
@@ -603,9 +1070,9 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /^\s*(?:add|cap_add)\s*:/,
-    customCheck: (codeLines, idx) =>
-      hasYamlListMatch(codeLines, idx, /\b(?:ALL|SYS_ADMIN|NET_ADMIN|SYS_PTRACE|DAC_OVERRIDE|SYS_MODULE)\b/),
+    regex: /(?:^|[\s{,-])(?:add|cap_add)\s*:/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => hasDangerousCapabilityMatch(codeLines, idx),
     message: 'Container adds dangerous Linux capabilities (drop ALL capabilities and avoid SYS_ADMIN/NET_ADMIN/SYS_PTRACE/ALL)',
   },
   {
@@ -613,15 +1080,16 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /\/var\/run\/docker\.sock\b/,
-    message: 'Container mounts /var/run/docker.sock (equivalent to root access on the host node)',
+    regex: /\/(?:var\/)?run\/(?:docker|containerd\/containerd|crio\/crio|podman\/podman)\.sock\b/,
+    message: 'Container mounts host container runtime socket (docker.sock/containerd.sock/crio.sock/podman.sock; equivalent to host root)',
   },
   {
     id: 'k8s_seccomp_unconfined',
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /(?:^\s*seccompProfile\s*:|\b(?:seccomp|apparmor)\s*:\s*unconfined\b)/i,
+    regex: /(?:(?:^|[\s{,-])(?:seccompProfile|appArmorProfile)\s*:|\b(?:seccomp|apparmor)\s*[:=]\s*['"]?unconfined['"]?\b)/i,
+    lineScopedCheck: true,
     customCheck: (codeLines, idx) => hasUnconfinedSeccomp(codeLines, idx),
     message: 'Container sets seccomp/AppArmor profile to Unconfined (enforce seccompProfile.type: RuntimeDefault)',
   },
@@ -630,8 +1098,8 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => YAML_EXTS.has(ext) && COMPOSE_FILE_RE.test(base),
-    regex: /^\s*network_mode\s*:\s*['"]?host['"]?\s*$/,
-    message: 'Docker Compose service enables network_mode: host (exposes host loopback and bypasses container network isolation)',
+    regex: /^\s*(?:network_mode|pid|ipc)\s*:\s*['"]?host['"]?\s*$/,
+    message: 'Docker Compose service enables host network/pid/ipc namespace (exposes host loopback/processes and bypasses container isolation)',
   },
   {
     id: 'k8s_rbac_wildcard_rule',
@@ -639,8 +1107,9 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
     requiresK8sRbacKind: true,
-    regex: /^\s*(?:verbs|resources)\s*:/,
-    customCheck: (codeLines, idx) => hasYamlListMatch(codeLines, idx, /(?:^\s*-\s*['"]?\*['"]?\s*$|\[\s*['"]?\*['"]?\s*\])/),
+    regex: /(?:^|[\s{,-])(?:verbs|resources)\s*:/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => hasRbacWildcardMatch(codeLines, idx),
     message: 'Kubernetes Role/ClusterRole grants wildcard "*" verbs or resources (scope to explicit verbs and resource names)',
   },
   {
@@ -648,15 +1117,18 @@ const RED_FLAG_RULES = [
     rule: 'CLD-08',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /nginx\.ingress\.kubernetes\.io\/(?:configuration|server|stream)-snippet\b|\ballow-snippet-annotations\s*:\s*["']?true["']?/i,
+    regex:
+      /nginx\.ingress\.kubernetes\.io\/(?:configuration|server|stream|auth|modsecurity)-snippet\b|nginx\.org\/(?:server|location|http|stream)-snippets\b|["']?allow-snippet-annotations["']?\s*:\s*["']?true["']?/i,
     message: 'NGINX Ingress enables snippet annotations (annotation injection / RCE surface on retired ingress-nginx; migrate to Gateway API)',
   },
   {
     id: 'dockerfile_remote_add_or_curl_pipe',
     rule: 'CLD-12',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base) => ext === '.dockerfile' || isDockerfileName(base),
-    regex: /^\s*ADD\s+https?:\/\/|\b(?:curl|wget)\b[^|\n]*\|\s*(?:\/bin\/|\/usr\/bin\/)?(?:ba|da|a)?sh\b/i,
+    matchFile: (ext, base) => ext === '.dockerfile' || ext === '.containerfile' || isDockerfileName(base),
+    regex: /^\s*ADD\s+(?:--[^\s]+\s+)*https?:\/\/|\b(?:curl|wget)\b/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match) => isDockerfileRemoteAddOrCurlPipe(codeLines, idx, match),
     message: 'Dockerfile fetches remote URL via ADD or pipes curl/wget into a shell without integrity verification',
   },
   {
@@ -664,8 +1136,9 @@ const RED_FLAG_RULES = [
     rule: 'CLD-11',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => HCL_EXTS.has(ext),
-    regex: /\bsource\s*=\s*["'](?:git::|github\.com\/)[^"']*\?ref=(?:main|master|HEAD|develop)["']/,
-    message: 'Terraform remote Git module is pinned to a mutable branch ref (pin to an immutable 40-char commit SHA)',
+    regex: /\bsource\s*=\s*["']((?:git::|github\.com\/|gitlab\.com\/|bitbucket\.org\/)[^"']+)["']/,
+    customCheck: (_codeLines, _idx, match) => !/[?&]ref=[0-9a-f]{40}(?:&|$)/i.test(match[1]),
+    message: 'Terraform remote Git module is unpinned or pinned to a mutable branch/tag ref (pin to an immutable 40-char commit SHA)',
   },
   {
     id: 'gha_pull_request_target',
@@ -673,6 +1146,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => GHA_WORKFLOW_RE.test(posixRel),
     regex: /\bpull_request_target\b/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => isGhaPullRequestTargetTrigger(codeLines, idx),
     message: 'GitHub Actions uses pull_request_target (verify PR head code is never checked out or executed with write/secret privileges)',
   },
   {
@@ -680,7 +1155,7 @@ const RED_FLAG_RULES = [
     rule: 'CLD-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => GHA_WORKFLOW_RE.test(posixRel),
-    regex: /^\s*permissions\s*:\s*write-all\b/,
+    regex: /^\s*permissions\s*:\s*['"]?write-all['"]?\s*$/,
     message: 'GitHub Actions workflow grants permissions: write-all (enforce top-level permissions: contents: read)',
   },
   {
@@ -689,7 +1164,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => GHA_WORKFLOW_RE.test(posixRel),
     regex:
-      /^\s*-?\s*uses\s*:\s*['"]?[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+@(?:main|master|latest|HEAD|v\d+(?:\.\d+)*(?:-[0-9A-Za-z._-]+)?|\d+\.\d+(?:\.\d+)*)['"]?\s*$/,
+      /^\s*-?\s*uses\s*:\s*['"]?[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+@(?:main|master|latest|HEAD|develop|dev|next|canary|beta|release|v\d+(?:\.\d+)*(?:-[0-9A-Za-z._-]+)?|\d+\.\d+(?:\.\d+)*)['"]?\s*$/,
     message: 'GitHub Actions pins third-party action to a mutable branch or version tag (pin to a 40-char commit SHA)',
   },
   {
@@ -697,8 +1172,8 @@ const RED_FLAG_RULES = [
     rule: 'CLD-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => GITLAB_CI_RE.test(posixRel),
-    regex: /^\s*DOCKER_TLS_CERTDIR\s*:\s*(?:""|'')\s*$/,
-    message: 'GitLab CI disables Docker-in-Docker TLS (DOCKER_TLS_CERTDIR: ""); prefer rootless BuildKit/Buildah or TLS certs',
+    regex: /^\s*(?:DOCKER_TLS_CERTDIR\s*:\s*(?:""|''|null|~)?\s*$|DOCKER_HOST\s*:\s*['"]?tcp:\/\/[^'"\s]+:2375['"]?\s*$)/i,
+    message: 'GitLab CI disables Docker-in-Docker TLS (DOCKER_TLS_CERTDIR empty or plaintext tcp://...:2375); prefer rootless BuildKit/Buildah or TLS certs',
   },
   {
     id: 'argocd_wildcard_cluster_whitelist',
@@ -707,6 +1182,7 @@ const RED_FLAG_RULES = [
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
     requiresArgoCdProjectKind: true,
     regex: /^\s*clusterResourceWhitelist\s*:/,
+    lineScopedCheck: true,
     customCheck: (codeLines, idx) => hasArgoCdWildcardWhitelist(codeLines, idx),
     message: 'ArgoCD AppProject grants wildcard clusterResourceWhitelist (group: "*", kind: "*"); scope cluster resources per tenant',
   },
@@ -715,7 +1191,10 @@ const RED_FLAG_RULES = [
     rule: 'CLD-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => YAML_EXTS.has(ext) && COMPOSE_FILE_RE.test(base),
-    regex: /^\s*-\s*['"]?(?:0\.0\.0\.0:)?(?:5432|3306|6379|27017|9200|1433):\d+(?:\/(?:tcp|udp))?['"]?\s*$/,
+    regex:
+      /(?:^\s*-\s*['"]?(?:(?:0\.0\.0\.0|\[::\]):)?\d{1,5}:(?:5432|3306|6379|27017|9200|1433)(?:\/(?:tcp|udp))?['"]?\s*$|^\s*(?:-\s*)?target\s*:\s*(?:5432|3306|6379|27017|9200|1433)\s*$)/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => isComposePublicDbPort(codeLines, idx),
     message: 'Docker Compose publishes a database/cache port on all interfaces (bind explicitly to 127.0.0.1:<port>:<port>)',
   },
   {
@@ -723,9 +1202,10 @@ const RED_FLAG_RULES = [
     rule: 'CLD-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
-    regex: /\bpath\s*:\s*['"]?(\/(?:etc|proc|sys|root|var\/run|var\/log|dev)(?:\/[^'"\s,}]*)?|\/)['"]?(?:\s|,|\}|$)/,
-    customCheck: (codeLines, idx, match) => isSensitiveHostPathLine(codeLines, idx, match),
-    message: 'Kubernetes pod mounts a sensitive hostPath (/, /etc, /proc, /sys, /root, /var/run, /var/log, /dev); use emptyDir/PVC and PSS restricted',
+    regex:
+      /(?:\bpath\s*:\s*['"]?(\/(?:etc|proc|sys|root|var\/run|var\/log|var\/lib\/(?:kubelet|docker|etcd)|run|dev)(?:\/[^'"\s,}]*)?|\/)['"]?(?:\s|,|\}|$)|^\s*-\s*['"]?(\/(?:etc|proc|sys|root|var\/run|var\/log|var\/lib\/(?:kubelet|docker|etcd)|run|dev)(?:\/[^'"\s:]*)?|\/):[^'"\s]+['"]?\s*$)/,
+    customCheck: (codeLines, idx, match, fileCtx) => isSensitiveHostPathLine(codeLines, idx, match, fileCtx),
+    message: 'Kubernetes pod or Compose service mounts a sensitive host path (/, /etc, /proc, /sys, /root, /run, /var/run, /var/log, /dev, /var/lib/kubelet|docker|etcd)',
   },
   {
     id: 'k8s_cluster_admin_binding',
@@ -733,8 +1213,10 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
     requiresK8sBindingKind: true,
-    regex: /^\s*name\s*:\s*['"]?cluster-admin['"]?\s*$/,
-    customCheck: (codeLines, idx) => isInsideYamlParentKey(codeLines, idx, /^\s*roleRef\s*:/, 8),
+    regex: /(?:^|[\s{,])name\s*:\s*['"]?cluster-admin['"]?(?=$|[\s,}])/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) =>
+      /\broleRef\s*:/.test(codeLines[idx]) || isInsideYamlParentKey(codeLines, idx, /^\s*roleRef\s*:/, 8),
     message: 'Kubernetes RoleBinding/ClusterRoleBinding grants cluster-admin (scope subjects to least-privilege Role/ClusterRole)',
   },
   {
@@ -742,17 +1224,20 @@ const RED_FLAG_RULES = [
     rule: 'CLD-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => GHA_WORKFLOW_RE.test(posixRel),
-    regex: /\$\{\{\s*github\.event\.(?:pull_request\.(?:title|body|head\.(?:ref|label))|issue\.(?:title|body)|comment\.body|review\.body|review_comment\.body|discussion\.(?:title|body)|head_commit\.message|commits\[[^\]]+\]\.message|pages\[[^\]]+\]\.page_name)\s*\}\}/,
+    regex:
+      /\$\{\{[^}\n]{0,256}\b(?:github\.head_ref|github\.event\.(?:pull_request\.(?:title|body|head\.(?:ref|label))|issue\.(?:title|body)|comment\.body|review\.body|review_comment\.body|discussion\.(?:title|body)|head_commit\.message|commits\[[^\]]+\]\.message|pages\[[^\]]+\]\.page_name|workflow_run\.(?:head_branch|display_title)))\b/,
+    lineScopedCheck: true,
     customCheck: (codeLines, idx) => isInsideGhaRunBlock(codeLines, idx),
-    message: 'GitHub Actions interpolates untrusted github.event.* expression directly inside run: (pass via quoted env: variable instead)',
+    message: 'GitHub Actions interpolates untrusted github.event.* or github.head_ref expression directly inside run: (pass via quoted env: variable instead)',
   },
   {
     id: 'tf_lambda_public_function_url',
     rule: 'CLD-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /\b(?:authorization_type|AuthType)\s*[:=]\s*["']?NONE["']?\b/,
-    customCheck: (codeLines, idx) => isInsideLambdaUrlContext(codeLines, idx),
+    regex: /["']?(?:authorization_type|AuthType)["']?\s*[:=]\s*["']?NONE["']?\b/,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isInsideLambdaUrlContext(codeLines, idx, match, fileCtx),
     message: 'AWS Lambda Function URL sets authorization_type/AuthType to NONE (prefer AWS_IAM or front with CloudFront + WAF + signed auth)',
   },
   {
@@ -761,7 +1246,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
     regex: /token\.actions\.githubusercontent\.com:sub\b/,
-    customCheck: (codeLines, idx) => hasOidcWildcardSub(codeLines, idx),
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => hasOidcWildcardSub(codeLines, idx, match, fileCtx),
     message: 'GitHub OIDC IAM trust policy uses a wildcard sub claim (repo:org/*, repo:org/repo:*, or "*"); pin exact repo + branch/environment and immutable IDs',
   },
   {
@@ -770,7 +1256,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => HCL_EXTS.has(ext),
     regex: /\bencrypt\s*=\s*false\b/,
-    customCheck: (codeLines, idx) => isUnencryptedTfBackend(codeLines, idx),
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isUnencryptedTfBackend(codeLines, idx, match, fileCtx),
     message: 'Terraform S3 backend disables state encryption (encrypt = false); enable KMS state encryption and remote state locking',
   },
   {
@@ -778,8 +1265,9 @@ const RED_FLAG_RULES = [
     rule: 'CLD-13',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
-    regex: /\b(?:enable_key_rotation|purge_protection_enabled|enablePurgeProtection)\s*[:=]\s*false\b/,
-    customCheck: (codeLines, idx, match) => isUnrotatedKmsOrNoKvPurge(codeLines, idx, match),
+    regex: /["']?(?:enable_key_rotation|EnableKeyRotation|purge_protection_enabled|enablePurgeProtection)["']?\s*[:=]\s*false\b/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isUnrotatedKmsOrNoKvPurge(codeLines, idx, match, fileCtx),
     message: 'AWS KMS key disables automatic rotation or Azure Key Vault disables purge protection (enable rotation/purge protection)',
   },
   {
@@ -797,6 +1285,7 @@ const RED_FLAG_RULES = [
     matchFile: (ext, _base, posixRel) => YAML_EXTS.has(ext) && !GHA_WORKFLOW_RE.test(posixRel),
     requiresK8sPlainSecretKind: true,
     regex: /^\s*(?:data|stringData)\s*:/,
+    lineScopedCheck: true,
     customCheck: (codeLines, idx) => isNonEmptyK8sSecretData(codeLines, idx),
     message: 'Kubernetes plain Secret manifest with data/stringData committed to Git (use External Secrets Operator, SOPS, or SealedSecrets)',
   },
@@ -806,8 +1295,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => isCloudYamlOrJson(ext, base),
     regex:
-      /\brole_definition_name\s*[:=]\s*["'](?:Owner|Contributor|User Access Administrator)["']|\blocal_account_disabled\s*[:=]\s*false\b|\b(?:enable_rbac_authorization|rbac_authorization_enabled|enableRbacAuthorization)\s*[:=]\s*false\b/,
-    message: 'Azure IaC assigns broad Owner/Contributor role, keeps AKS local admin accounts enabled, or disables Key Vault RBAC authorization',
+      /["']?role_definition_name["']?\s*[:=]\s*["'](?:Owner|Contributor|User Access Administrator)["']|["']?(?:local_account_disabled|disableLocalAccounts|role_based_access_control_enabled|enable_rbac_authorization|rbac_authorization_enabled|enableRbacAuthorization)["']?\s*[:=]\s*false\b/i,
+    message: 'Azure IaC assigns broad Owner/Contributor role, keeps AKS local admin accounts enabled, or disables AKS/Key Vault RBAC authorization',
   },
   {
     id: 'cloud_hardcoded_provider_secret',
@@ -816,6 +1305,7 @@ const RED_FLAG_RULES = [
     matchFile: (ext, base) =>
       isCloudYamlOrJson(ext, base) ||
       ext === '.dockerfile' ||
+      ext === '.containerfile' ||
       isDockerfileName(base) ||
       isCloudCredentialTextFile(ext, base),
     regex:
@@ -827,20 +1317,179 @@ const RED_FLAG_RULES = [
     id: 'dockerfile_latest_or_final_root',
     rule: 'CLD-12',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base) => ext === '.dockerfile' || isDockerfileName(base),
-    regex: /^\s*(?:FROM\s+(?:--platform=\S+\s+)?\S+:latest(?:\s|$)|USER\s+(?:root(?::\S+)?|0(?::\S+)?)(?:\s|$))/i,
-    customCheck: (codeLines, idx, match) => isDockerfileLatestOrFinalRoot(codeLines, idx, match),
-    message: 'Dockerfile uses mutable :latest base tag or leaves final container stage running as USER root/0 (pin image digest and set non-root USER)',
+    matchFile: (ext, base) => ext === '.dockerfile' || ext === '.containerfile' || isDockerfileName(base),
+    regex: /^\s*(?:FROM\s+(?:--platform=\S+\s+)?([^\s@]+)(?:\s|$)|USER\s+(?:root(?::\S+)?|0(?::\S+)?)(?:\s|$))/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isDockerfileLatestOrFinalRoot(codeLines, idx, match, fileCtx),
+    message: 'Dockerfile uses mutable :latest/untagged base image or leaves final container stage running as USER root/0 (pin image digest and set non-root USER)',
   },
 ];
+
+for (const rf of RED_FLAG_RULES) {
+  const flags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
+  rf._globalRegex = new RegExp(rf.regex.source, flags);
+}
+
+function computeHclHeredocLines(lines) {
+  const inHeredocLine = new Set();
+  let delim = null;
+  let indented = false;
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineText = lines[idx] || '';
+    if (delim !== null) {
+      const check = indented ? lineText.trim() : lineText;
+      if (check === delim) {
+        delim = null;
+        indented = false;
+      } else {
+        inHeredocLine.add(idx);
+      }
+      continue;
+    }
+    if (lineText.length > MAX_LINE_LENGTH) continue;
+    const m = /<<(-?)([A-Za-z_][A-Za-z0-9_-]*)\s*$/.exec(lineText);
+    if (m) {
+      // Ensure <<EOF is not inside a comment or double-quoted string
+      const prefix = lineText.slice(0, m.index);
+      let inQ = false;
+      let esc = false;
+      let commented = false;
+      for (let i = 0; i < prefix.length; i++) {
+        const ch = prefix[i];
+        if (inQ) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inQ = false;
+        } else if (ch === '"') {
+          inQ = true;
+        } else if (ch === '#' || (ch === '/' && prefix[i + 1] === '/')) {
+          commented = true;
+          break;
+        }
+      }
+      if (!inQ && !commented) {
+        indented = m[1] === '-';
+        delim = m[2];
+      }
+    }
+  }
+  return inHeredocLine;
+}
+
+function maskDockerfileCopyHeredocs(rawLines) {
+  let delim = null;
+  return rawLines.map((lineText) => {
+    if (delim !== null) {
+      if (lineText.trim() === delim) {
+        delim = null;
+        return '';
+      }
+      return '';
+    }
+    if (lineText.length > MAX_LINE_LENGTH) return lineText;
+    const m = /^\s*(?:COPY|ADD)\b[^\n]*<<-?['"]?([A-Za-z_][A-Za-z0-9_-]*)['"]?(?:\s|$)/i.exec(lineText);
+    if (m) {
+      delim = m[1];
+    }
+    return lineText;
+  });
+}
+
+function maskPythonMultilineStrings(rawLines) {
+  let delim = null;
+  let maskCurrent = false;
+  return rawLines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (delim && lineText.includes(delim)) {
+        delim = null;
+        maskCurrent = false;
+      }
+      return lineText;
+    }
+    if (!delim && !lineText.includes('"""') && !lineText.includes("'''")) return lineText;
+    const out = [];
+    let quote = null;
+    let esc = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (delim) {
+        if (esc) {
+          esc = false;
+          if (!maskCurrent) out.push(ch);
+          continue;
+        }
+        if (ch === '\\') {
+          esc = true;
+          if (!maskCurrent) out.push(ch);
+          continue;
+        }
+        if (lineText.slice(i, i + 3) === delim) {
+          if (maskCurrent) out.push(' ');
+          else out.push(delim);
+          delim = null;
+          maskCurrent = false;
+          i += 2;
+          continue;
+        }
+        if (!maskCurrent) out.push(ch);
+        continue;
+      }
+      if (quote) {
+        out.push(ch);
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '#') {
+        out.push(lineText.slice(i));
+        break;
+      }
+      if (lineText.slice(i, i + 3) === '"""' || lineText.slice(i, i + 3) === "'''") {
+        delim = lineText.slice(i, i + 3);
+        const prefix = out.join('');
+        maskCurrent = /^\s*(?:[rRuUbBfF]{0,2})$/.test(prefix);
+        if (maskCurrent) {
+          out.length = 0;
+          out.push(' ');
+        } else {
+          out.push(delim);
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  });
+}
 
 function maskMultilineBlockComments(lines, ext) {
   let inBlock = false;
   let inBacktick = false;
+  let inBicepTriple = false;
+  let inCsVerbatim = false;
+  let hclHeredocDelim = null;
+  let hclHeredocIndented = false;
   const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
   const goRawBacktick = ext === '.go';
   const isHcl = HCL_EXTS.has(ext);
+  const isBicep = ext === '.bicep' || ext === '.bicepparam';
+  const supportsJsRegex =
+    ext === '.ts' || ext === '.tsx' || ext === '.js' || ext === '.jsx' || ext === '.mjs' || ext === '.cjs' || ext === '.mts' || ext === '.cts';
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
   return lines.map((lineText) => {
+    if (hclHeredocDelim !== null) {
+      const check = hclHeredocIndented ? lineText.trim() : lineText;
+      if (check === hclHeredocDelim) {
+        hclHeredocDelim = null;
+        hclHeredocIndented = false;
+      }
+      return lineText;
+    }
     if (lineText.length > MAX_LINE_LENGTH) {
       if (inBlock) {
         const end = lineText.indexOf('*/');
@@ -851,15 +1500,30 @@ function maskMultilineBlockComments(lines, ext) {
         return '';
       }
       if (inBacktick && lineText.includes('`')) inBacktick = false;
+      if (inBicepTriple && lineText.includes("'''")) inBicepTriple = false;
+      if (inCsVerbatim && lineText.includes('"')) inCsVerbatim = false;
       return lineText;
     }
-    if (!inBlock && !inBacktick && !lineText.includes('/*') && !(supportsBacktick && lineText.includes('`'))) {
+    if (
+      !inBlock &&
+      !inBacktick &&
+      !inBicepTriple &&
+      !inCsVerbatim &&
+      !lineText.includes('/*') &&
+      !(supportsBacktick && lineText.includes('`')) &&
+      !(isBicep && lineText.includes("'''")) &&
+      !(isHcl && lineText.includes('<<')) &&
+      !(ext === '.cs' && lineText.includes('@"'))
+    ) {
       return lineText;
     }
+    const startedInMultilineStr = inBacktick || inBicepTriple || inCsVerbatim;
     const out = [];
     let quote = null;
     let verbatim = false;
     let escaped = false;
+    let prevTokenType = 'op';
+    const regexBudget = { remaining: lineText.length };
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
       if (inBlock) {
@@ -867,6 +1531,25 @@ function maskMultilineBlockComments(lines, ext) {
           inBlock = false;
           out.push(' ');
           i++;
+        }
+        continue;
+      }
+      if (inBicepTriple) {
+        out.push(ch);
+        if (ch === "'" && lineText[i + 1] === "'" && lineText[i + 2] === "'") {
+          out.push("''");
+          inBicepTriple = false;
+          i += 2;
+        }
+        continue;
+      }
+      if (inCsVerbatim) {
+        out.push(ch);
+        if (ch === '"' && lineText[i + 1] === '"') {
+          out.push('"');
+          i++;
+        } else if (ch === '"') {
+          inCsVerbatim = false;
         }
         continue;
       }
@@ -892,18 +1575,32 @@ function maskMultilineBlockComments(lines, ext) {
           } else if (ch === '"') {
             quote = null;
             verbatim = false;
+            prevTokenType = 'value';
           }
           continue;
         }
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
-        else if (ch === quote) quote = null;
+        else if (ch === quote) {
+          quote = null;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
+      if (isBicep && ch === "'" && lineText[i + 1] === "'" && lineText[i + 2] === "'") {
+        inBicepTriple = true;
+        out.push("'''");
+        i += 2;
+        continue;
+      }
+      if (ext === '.cs' && ch === '"' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'))) {
+        inCsVerbatim = true;
+        out.push(ch);
         continue;
       }
       if (ch === '"') {
         quote = ch;
-        verbatim =
-          ext === '.cs' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'));
+        verbatim = false;
         out.push(ch);
         continue;
       }
@@ -913,18 +1610,27 @@ function maskMultilineBlockComments(lines, ext) {
         out.push(ch);
         continue;
       }
-      if (ch === "'") {
+      if (ch === "'" && !isHcl) {
         const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
         if (!isRustLifetime) quote = ch;
         out.push(ch);
         continue;
       }
+      if (isHcl && ch === '<' && lineText[i + 1] === '<') {
+        const hm = /^<<(-?)([A-Za-z_][A-Za-z0-9_-]*)\s*$/.exec(lineText.slice(i));
+        if (hm) {
+          hclHeredocIndented = hm[1] === '-';
+          hclHeredocDelim = hm[2];
+          out.push(lineText.slice(i));
+          break;
+        }
+      }
       if (isHcl && ch === '#') {
-        out.push(lineText.slice(i));
+        if (!startedInMultilineStr) out.push(lineText.slice(i));
         break;
       }
       if (ch === '/' && lineText[i + 1] === '/') {
-        out.push(lineText.slice(i));
+        if (!startedInMultilineStr) out.push(lineText.slice(i));
         break;
       }
       if (ch === '/' && lineText[i + 1] === '*') {
@@ -933,14 +1639,39 @@ function maskMultilineBlockComments(lines, ext) {
         i++;
         continue;
       }
+      if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+        const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
+        if (reEnd > i) {
+          out.push(lineText.slice(i, reEnd));
+          i = reEnd - 1;
+          prevTokenType = 'value';
+          continue;
+        }
+      }
+      if (supportsJsRegex && /[A-Za-z0-9_$]/.test(ch)) {
+        let end = i + 1;
+        while (end < lineText.length && /[A-Za-z0-9_$]/.test(lineText[end])) end++;
+        const word = lineText.slice(i, end);
+        out.push(word);
+        prevTokenType = JS_REGEX_PREV_KEYWORDS.has(word) ? 'op' : 'value';
+        i = end - 1;
+        continue;
+      }
+      if (supportsJsRegex && !/\s/.test(ch)) {
+        prevTokenType = ch === ')' || ch === ']' || ch === '}' ? 'value' : 'op';
+      }
       out.push(ch);
     }
     return out.join('');
   });
 }
 
-function maskFileComments(rawLines, ext) {
+function maskFileComments(rawLines, ext, base = '') {
   if (C_STYLE_COMMENT_EXTS.has(ext)) return maskMultilineBlockComments(rawLines, ext);
+  if (ext === '.py') return maskPythonMultilineStrings(rawLines);
+  if (ext === '.dockerfile' || ext === '.containerfile' || isDockerfileName(base)) {
+    return maskDockerfileCopyHeredocs(rawLines);
+  }
   return rawLines;
 }
 
@@ -984,17 +1715,41 @@ function stripInlineComment(lineText, ext, base = '') {
   }
   if (HASH_COMMENT_EXTS.has(ext) || ext === '.sh' || ext === '.bash' || ext === '.ps1' || isDockerfileName(base)) {
     if (!lineText.includes('#')) return lineText;
+    const isYaml = YAML_EXTS.has(ext);
+    const isRego = ext === '.rego';
+    const isRawSingleQuote = isYaml || ext === '.sh' || ext === '.bash' || ext === '.ps1';
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
       if (quote) {
+        if (isRawSingleQuote && quote === "'") {
+          if (ch === "'") {
+            if (isYaml && lineText[i + 1] === "'") {
+              i++;
+              continue;
+            }
+            quote = null;
+          }
+          continue;
+        }
+        if (isRego && quote === '`') {
+          if (ch === '`') quote = null;
+          continue;
+        }
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
         else if (ch === quote) quote = null;
         continue;
       }
+      if (isRego && ch === '`') {
+        quote = '`';
+        continue;
+      }
       if (ch === "'" || ch === '"') {
+        if (isYaml && i > 0 && !/[\s:\[,{=-]/.test(lineText[i - 1])) {
+          continue;
+        }
         quote = ch;
         continue;
       }
@@ -1006,6 +1761,7 @@ function stripInlineComment(lineText, ext, base = '') {
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
 
   const isHcl = HCL_EXTS.has(ext);
+  const goRawBacktick = ext === '.go';
   if (!lineText.includes('//') && !lineText.includes('/*') && !(isHcl && lineText.includes('#'))) return lineText;
   const out = [];
   let quote = null;
@@ -1031,6 +1787,13 @@ function stripInlineComment(lineText, ext, base = '') {
         }
         continue;
       }
+      if (goRawBacktick && quote === '`') {
+        if (ch === '`') {
+          quote = null;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
       else if (ch === quote) {
@@ -1051,14 +1814,21 @@ function stripInlineComment(lineText, ext, base = '') {
       out.push(ch);
       continue;
     }
-    if (ch === "'") {
+    if (ch === "'" && !isHcl) {
       const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
       if (!isRustLifetime) quote = ch;
       out.push(ch);
       continue;
     }
     if (isHcl && ch === '#') break;
-    if (ch === '/' && lineText[i + 1] === '/') break;
+    if (ch === '/' && lineText[i + 1] === '/') {
+      if (isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(lineText.slice(Math.max(0, i - 16), i))) {
+        out.push('//');
+        i++;
+        continue;
+      }
+      break;
+    }
     if (ch === '/' && lineText[i + 1] === '*') {
       const end = lineText.indexOf('*/', i + 2);
       if (end < 0) break;
@@ -1311,7 +2081,7 @@ function safeReadText(filePath) {
   try {
     const stat = fs.statSync(filePath);
     if (stat.size > MAX_FILE_BYTES) return null;
-    return fs.readFileSync(filePath, 'utf8');
+    return fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -1332,7 +2102,9 @@ function detectStacks(files, fileCache, resolvedRoot) {
     const rel = toPosixPath(path.relative(resolvedRoot, full));
     if (
       HCL_EXTS.has(ext) ||
+      TF_JSON_FILE_RE.test(base) ||
       ext === '.bicep' ||
+      ext === '.bicepparam' ||
       TFSTATE_FILE_RE.test(base) ||
       base === '.terraform.lock.hcl' ||
       base === 'Pulumi.yaml' ||
@@ -1342,7 +2114,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
     ) {
       stacks.add('terraform');
     }
-    if (ext === '.bicep') {
+    if (ext === '.bicep' || ext === '.bicepparam') {
       stacks.add('azure');
     }
     if (base === 'samconfig.toml') {
@@ -1358,13 +2130,15 @@ function detectStacks(files, fileCache, resolvedRoot) {
           const hasAwsCdk = Boolean(deps['aws-cdk-lib'] || depKeys.some((k) => k.startsWith('@aws-cdk/')));
           const hasPulumiOrCdktf = Boolean(deps.cdktf || depKeys.some((k) => k.startsWith('@pulumi/')));
           if (hasAwsCdk || hasPulumiOrCdktf) stacks.add('terraform');
-          if (hasAwsCdk) stacks.add('aws');
+          if (hasAwsCdk || deps['@pulumi/aws'] || deps['@pulumi/awsx'] || deps['@pulumi/eks']) stacks.add('aws');
+          if (deps['@pulumi/gcp'] || deps['@pulumi/google-native']) stacks.add('gcp');
+          if (deps['@pulumi/azure'] || deps['@pulumi/azure-native'] || deps['@pulumi/azuread']) stacks.add('azure');
         } catch {
           // ignore malformed package.json
         }
       }
     }
-    if (isDockerfileName(base) || COMPOSE_FILE_RE.test(base)) {
+    if (isDockerfileName(base) || ext === '.dockerfile' || ext === '.containerfile' || COMPOSE_FILE_RE.test(base)) {
       stacks.add('docker');
     }
     if (GHA_WORKFLOW_RE.test(rel)) {
@@ -1373,20 +2147,32 @@ function detectStacks(files, fileCache, resolvedRoot) {
     if (GITLAB_CI_RE.test(rel)) {
       stacks.add('gitlab_ci');
     }
-    if (base === 'Chart.yaml' || base === 'kustomization.yaml' || base === 'kustomization.yml' || base === 'helmfile.yaml') {
+    if (base === 'Chart.yaml' || base === 'kustomization.yaml' || base === 'kustomization.yml' || HELMFILE_RE.test(base)) {
       stacks.add('kubernetes');
     }
+    if (/^cloudbuild\.ya?ml$/i.test(base)) stacks.add('gcp');
+    if (/^buildspec\.ya?ml$/i.test(base)) stacks.add('aws');
+    if (/^azure-pipelines\.ya?ml$/i.test(base)) stacks.add('azure');
     if (!isRedFlagCandidateFile(ext, base)) continue;
     const raw = getCachedText(full, fileCache);
     if (!raw) continue;
-    if (/\b(?:aws_|arn:aws:|AWSTemplateFormatVersion|AWS::Serverless|AWS::Lambda)|\bprovider\s*"aws"/.test(raw)) stacks.add('aws');
-    if (/\b(?:google_|allUsers|allAuthenticatedUsers)|\bprovider\s*"google"/.test(raw) || base === 'cloudbuild.yaml' || base === 'cloudbuild.yml') stacks.add('gcp');
-    if (/\bazurerm_|\bprovider\s*"azurerm"|Microsoft\.(?:Storage|Authorization|Network|KeyVault|ContainerService|Web|ManagedIdentity)\//.test(raw) || base === 'azure-pipelines.yml' || base === 'azure-pipelines.yaml') stacks.add('azure');
+    if (/\b(?:aws_|arn:aws:|AWSTemplateFormatVersion|AWS::Serverless|AWS::Lambda|AWS::S3::|AWS::IAM::|AWS::EC2::|AWS::RDS::|AWS::KMS::)|\bprovider\s*"aws"/.test(raw)) {
+      stacks.add('aws');
+      if (CFN_TEMPLATE_RE.test(raw)) stacks.add('terraform');
+    }
+    if (/\b(?:google_|allUsers|allAuthenticatedUsers)|\bprovider\s*"google"/.test(raw)) stacks.add('gcp');
+    if (/\bazurerm_|\bprovider\s*"azurerm"|Microsoft\.(?:Storage|Authorization|Network|KeyVault|ContainerService|Web|ManagedIdentity)\//.test(raw) || ARM_TEMPLATE_RE.test(raw)) {
+      stacks.add('azure');
+      if (ARM_TEMPLATE_RE.test(raw)) stacks.add('terraform');
+    }
     if (YAML_EXTS.has(ext) && CLOUD_YAML_K8S_RE.test(raw) && K8S_WORKLOAD_OR_POLICY_KIND_RE.test(raw)) {
       stacks.add('kubernetes');
     }
-    if (YAML_EXTS.has(ext) && /\b(?:argoproj\.io|kustomize\.toolkit\.fluxcd\.io|helm\.toolkit\.fluxcd\.io)\//.test(raw)) {
+    if (YAML_EXTS.has(ext) && /\b(?:argoproj\.io|(?:kustomize|helm|source|notification|image)\.toolkit\.fluxcd\.io)\//.test(raw)) {
       stacks.add('gitops');
+    }
+    if (ext === '.rego' && /\b(?:package\s+kubernetes|input\.review|deny\[|violation\[)/i.test(raw)) {
+      stacks.add('kubernetes');
     }
   }
   return [...stacks].sort();
@@ -1395,12 +2181,16 @@ function detectStacks(files, fileCache, resolvedRoot) {
 function isCloudManifest(base, posixRel, fullPath, fileCache) {
   if (
     base.endsWith('.tf') ||
+    base.endsWith('.tofu') ||
+    TF_JSON_FILE_RE.test(base) ||
     base.endsWith('.bicep') ||
+    base.endsWith('.bicepparam') ||
     TFSTATE_FILE_RE.test(base) ||
     base === 'terragrunt.hcl' ||
     base === 'Chart.yaml' ||
     base === 'kustomization.yaml' ||
     base === 'kustomization.yml' ||
+    HELMFILE_RE.test(base) ||
     base === 'Pulumi.yaml' ||
     base === 'Pulumi.yml' ||
     base === 'cdk.json' ||
@@ -1408,14 +2198,20 @@ function isCloudManifest(base, posixRel, fullPath, fileCache) {
     isDockerfileName(base) ||
     COMPOSE_FILE_RE.test(base) ||
     GHA_WORKFLOW_RE.test(posixRel) ||
-    GITLAB_CI_RE.test(posixRel)
+    GITLAB_CI_RE.test(posixRel) ||
+    CI_EXTRA_MANIFEST_RE.test(base)
   ) {
     return true;
   }
   const ext = path.extname(base).toLowerCase();
-  if (YAML_EXTS.has(ext)) {
+  if (YAML_EXTS.has(ext) || ext === '.json') {
     const raw = getCachedText(fullPath, fileCache);
-    if (raw && ((CLOUD_YAML_K8S_RE.test(raw) && K8S_WORKLOAD_OR_POLICY_KIND_RE.test(raw)) || CFN_TEMPLATE_RE.test(raw))) {
+    if (
+      raw &&
+      ((YAML_EXTS.has(ext) && CLOUD_YAML_K8S_RE.test(raw) && K8S_WORKLOAD_OR_POLICY_KIND_RE.test(raw)) ||
+        CFN_TEMPLATE_RE.test(raw) ||
+        (ext === '.json' && ARM_TEMPLATE_RE.test(raw)))
+    ) {
       return true;
     }
   }
@@ -1640,11 +2436,28 @@ function skipJsRegexLiteral(lineText, pos, ext, budgetRef) {
 
 function maskDiagnosticLines(codeLines, ext = '.js') {
   if (!Array.isArray(codeLines) || codeLines.length === 0) return codeLines;
-  if (ext === '.tf' || ext === '.hcl') {
+  if (HCL_EXTS.has(ext)) {
+    let diagDelim = null;
+    let diagIndented = false;
     return codeLines.map((lineText) => {
-      if (!lineText || lineText.length > MAX_LINE_LENGTH || !/\berror_message\s*=/.test(lineText)) return lineText;
+      if (diagDelim !== null) {
+        const check = diagIndented ? lineText.trim() : lineText;
+        if (check === diagDelim) {
+          diagDelim = null;
+          diagIndented = false;
+          return lineText;
+        }
+        return ' '.repeat(Math.min(lineText.length, 64));
+      }
+      if (!lineText || lineText.length > MAX_LINE_LENGTH) return lineText;
+      const hm = /\b(?:error_message|description)\s*=\s*<<(-?)([A-Za-z_][A-Za-z0-9_-]*)\s*$/.exec(lineText);
+      if (hm) {
+        diagIndented = hm[1] === '-';
+        diagDelim = hm[2];
+      }
+      if (!/\b(?:error_message|description)\s*=/.test(lineText)) return lineText;
       return lineText.replace(
-        /(\berror_message\s*=\s*)"((?:[^"\\]|\\.)*)"/g,
+        /(\b(?:error_message|description)\s*=\s*)"((?:[^"\\]|\\.)*)"/g,
         (_m, prefix, inner) => `${prefix}"${' '.repeat(inner.length)}"`
       );
     });
@@ -1930,6 +2743,47 @@ function maskDiagnosticMessageStrings(lineText, ext = '.js') {
   return maskDiagnosticLines([lineText], ext)[0];
 }
 
+function buildYamlDocFlags(codeLines) {
+  const docIndexByLine = new Array(codeLines.length);
+  const docs = [];
+  let curStart = 0;
+  const finalizeDoc = (start, end) => {
+    const docIdx = docs.length;
+    let hasApiVersion = false;
+    let isK8sRbac = false;
+    let isK8sBinding = false;
+    let isK8sSecret = false;
+    let isEncryptedSecret = false;
+    let isArgoCdProject = false;
+    for (let i = start; i <= end; i++) {
+      docIndexByLine[i] = docIdx;
+      const l = codeLines[i] || '';
+      if (!hasApiVersion && CLOUD_YAML_K8S_RE.test(l)) hasApiVersion = true;
+      if (!isK8sRbac && /^kind\s*:\s*(?:ClusterRole|Role)\b/.test(l)) isK8sRbac = true;
+      if (!isK8sBinding && /^kind\s*:\s*(?:ClusterRoleBinding|RoleBinding)\b/.test(l)) isK8sBinding = true;
+      if (!isK8sSecret && /^kind\s*:\s*Secret\b/.test(l)) isK8sSecret = true;
+      if (!isEncryptedSecret && /^\s*(?:sops|encryptedData)\s*:/.test(l)) isEncryptedSecret = true;
+      if (!isArgoCdProject && /^kind\s*:\s*AppProject\b/.test(l)) isArgoCdProject = true;
+    }
+    docs.push({
+      isK8sRbac,
+      isK8sBinding,
+      isK8sPlainSecret: hasApiVersion && isK8sSecret && !isEncryptedSecret,
+      isArgoCdProject,
+    });
+  };
+  for (let i = 0; i < codeLines.length; i++) {
+    if (/^\s*---\s*$/.test(codeLines[i] || '')) {
+      finalizeDoc(curStart, i);
+      curStart = i + 1;
+    }
+  }
+  if (curStart < codeLines.length) {
+    finalizeDoc(curStart, codeLines.length - 1);
+  }
+  return { docIndexByLine, docs };
+}
+
 function buildInventory(targetDir = '.', options = {}) {
   const maxEntries = Number.isInteger(options.maxEntries) && options.maxEntries >= 0 ? options.maxEntries : 200;
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
@@ -1940,6 +2794,7 @@ function buildInventory(targetDir = '.', options = {}) {
   const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles, coverageTracker);
   const fileCache = new Map();
   const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
+  const hasExtraCiManifest = allFiles.some((f) => CI_EXTRA_MANIFEST_RE.test(path.basename(f)));
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
@@ -2003,23 +2858,27 @@ function buildInventory(targetDir = '.', options = {}) {
     coverageTracker.scannedFiles++;
 
     const rawLines = content.split(/\r?\n/);
-    const lines = maskFileComments(rawLines, ext);
+    const isHcl = HCL_EXTS.has(ext);
+    const isYaml = YAML_EXTS.has(ext);
+    const isDocker = ext === '.dockerfile' || ext === '.containerfile' || isDockerfileName(base);
+    const hclHeredocLines = isHcl ? computeHclHeredocLines(rawLines) : null;
+    const lines = maskFileComments(rawLines, ext, base);
     const codeLines = maskDiagnosticLines(
-      lines.map((lineText) => {
+      lines.map((lineText, lineIdx) => {
         if (lineText.length > MAX_LINE_LENGTH) return '';
+        if (hclHeredocLines && hclHeredocLines.has(lineIdx)) return lineText;
         return isCommentLine(lineText, ext, base) ? '' : stripInlineComment(lineText, ext, base);
       }),
       ext
     );
-    const fileCodeText = codeLines.join('\n');
-    const isK8sRbacFile = YAML_EXTS.has(ext) && K8S_RBAC_KIND_RE.test(fileCodeText);
-    const isK8sBindingFile = YAML_EXTS.has(ext) && K8S_BINDING_KIND_RE.test(fileCodeText);
-    const isK8sPlainSecretFile =
-      YAML_EXTS.has(ext) &&
-      CLOUD_YAML_K8S_RE.test(fileCodeText) &&
-      K8S_SECRET_KIND_RE.test(fileCodeText) &&
-      !K8S_ENCRYPTED_SECRET_RE.test(fileCodeText);
-    const isArgoCdProjectFile = YAML_EXTS.has(ext) && ARGOCD_PROJECT_KIND_RE.test(fileCodeText);
+    const yamlDocInfo = isYaml ? buildYamlDocFlags(codeLines) : null;
+    const fileCtx = {
+      boundsCache: new Map(),
+      isHcl,
+      isYaml,
+      isCompose: isYaml && COMPOSE_FILE_RE.test(base),
+      dockerfileCtx: isDocker ? buildDockerfileContext(codeLines) : null,
+    };
 
     lines.forEach((lineText, idx) => {
       if (lineText.length > MAX_LINE_LENGTH) {
@@ -2039,20 +2898,22 @@ function buildInventory(targetDir = '.', options = {}) {
       }
 
       if (applicableRedFlags.length > 0 && codeLine.trim()) {
+        const docFlags = yamlDocInfo ? yamlDocInfo.docs[yamlDocInfo.docIndexByLine[idx]] : null;
         for (const rf of applicableRedFlags) {
-          if (rf.requiresK8sRbacKind && !isK8sRbacFile) continue;
-          if (rf.requiresK8sBindingKind && !isK8sBindingFile) continue;
-          if (rf.requiresK8sPlainSecretKind && !isK8sPlainSecretFile) continue;
-          if (rf.requiresArgoCdProjectKind && !isArgoCdProjectFile) continue;
-          const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
-          const lineRe = new RegExp(rf.regex.source, matchFlags);
+          if (rf.requiresK8sRbacKind && !(docFlags && docFlags.isK8sRbac)) continue;
+          if (rf.requiresK8sBindingKind && !(docFlags && docFlags.isK8sBinding)) continue;
+          if (rf.requiresK8sPlainSecretKind && !(docFlags && docFlags.isK8sPlainSecret)) continue;
+          if (rf.requiresArgoCdProjectKind && !(docFlags && docFlags.isArgoCdProject)) continue;
+          const lineRe = rf._globalRegex;
+          lineRe.lastIndex = 0;
           let matchedRule = false;
           let match;
           while ((match = lineRe.exec(codeLine)) !== null) {
-            if (!rf.customCheck || rf.customCheck(codeLines, idx, match)) {
+            if (!rf.customCheck || rf.customCheck(codeLines, idx, match, fileCtx)) {
               matchedRule = true;
               break;
             }
+            if (rf.lineScopedCheck) break;
             if (match[0].length === 0) lineRe.lastIndex++;
           }
           if (!matchedRule) continue;
@@ -2085,13 +2946,17 @@ function buildInventory(targetDir = '.', options = {}) {
   const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
   const returnedRedFlags = redFlagsTruncated ? selectPrioritizedRedFlags(redFlags, maxRedFlags) : redFlags;
+  const recommendedResources = computeRecommendedResources(stacks);
+  if (hasExtraCiManifest && !recommendedResources.includes('resources/stacks/ci-cd-gitops.md')) {
+    recommendedResources.push('resources/stacks/ci-cd-gitops.md');
+  }
 
   return {
     platform: 'cloud',
     paths_are_untrusted_data: true,
     target: sanitizeOutputPath(resolvedRoot),
     detected_stacks: stacks,
-    recommended_resources: computeRecommendedResources(stacks),
+    recommended_resources: recommendedResources,
     total_files_walked: allFiles.length,
     total_files_scanned: coverageTracker.scannedFiles,
     coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
@@ -2150,6 +3015,13 @@ function isValidCloudRule(rule) {
   return num >= 1 && num <= 16;
 }
 
+function isPathWithin(basePath, candidatePath) {
+  const normBase = process.platform === 'win32' || process.platform === 'darwin' ? basePath.toLowerCase() : basePath;
+  const normCand = process.platform === 'win32' || process.platform === 'darwin' ? candidatePath.toLowerCase() : candidatePath;
+  const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
+  return normCand === normBase || normCand.startsWith(prefix);
+}
+
 function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(trimmed);
@@ -2171,9 +3043,8 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `invalid --root directory "${rootDir}".`;
   }
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const fullPath = path.resolve(realRoot, relFile);
-  if (fullPath !== realRoot && !fullPath.startsWith(rootPrefix)) {
+  if (!isPathWithin(realRoot, fullPath)) {
     return `location "${location}" escapes --root directory.`;
   }
   let realTarget;
@@ -2182,7 +3053,7 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `location "${location}" references a file that does not exist under --root.`;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
+  if (!isPathWithin(realRoot, realTarget)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
   try {
@@ -2199,8 +3070,8 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const content = safeReadText(realTarget);
     if (content === null) return `location "${location}" could not be read under --root.`;
     const rawLines = content.split(/\r?\n/);
-    const needsMasking = C_STYLE_COMMENT_EXTS.has(ext);
-    const maskedLines = needsMasking ? maskFileComments(rawLines, ext) : null;
+    const needsMasking = C_STYLE_COMMENT_EXTS.has(ext) || ext === '.py' || ext === '.dockerfile' || ext === '.containerfile' || isDockerfileName(base);
+    const maskedLines = needsMasking ? maskFileComments(rawLines, ext, base) : null;
     cached = { rawLines, maskedLines };
     fileLinesCache.set(realTarget, cached);
   }
@@ -2225,16 +3096,36 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const snippetLineCount = Math.max(1, snippetTrimmed.split(/\r?\n/).length);
     const startIdx = lineNum - 1;
     const endIdx = Math.min(cached.rawLines.length - 1, lineNum - 1 + snippetLineCount - 1);
+    const rawSlice = cached.rawLines.slice(startIdx, endIdx + 1);
     const sourceSlice =
       options.rejectCommentLine && cached.maskedLines !== null
         ? cached.maskedLines.slice(startIdx, endIdx + 1)
-        : cached.rawLines.slice(startIdx, endIdx + 1);
+        : rawSlice;
     const comparableSlice = options.rejectCommentLine
       ? sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
       : sourceSlice;
     const windowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
     const snippetNorm = snippetTrimmed.replace(/\s+/g, ' ');
-    if (!windowNorm.includes(snippetNorm)) {
+    let matchedSnippet = windowNorm.includes(snippetNorm);
+    if (!matchedSnippet && options.rejectCommentLine) {
+      const rawWindowNorm = rawSlice.join('\n').trim().replace(/\s+/g, ' ');
+      if (rawWindowNorm.includes(snippetNorm)) {
+        const snippetLines = snippetTrimmed.split(/\r?\n/);
+        const snippetMasked =
+          C_STYLE_COMMENT_EXTS.has(ext) || ext === '.py' || ext === '.dockerfile' || ext === '.containerfile' || isDockerfileName(base)
+            ? maskFileComments(snippetLines, ext, base)
+            : snippetLines;
+        const snippetCodeOnly = snippetMasked
+          .map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
+          .join('\n')
+          .trim();
+        const snippetCodeNorm = snippetCodeOnly.replace(/\s+/g, ' ');
+        if (snippetCodeOnly.replace(/\s+/g, '').length >= MIN_CODE_SNIPPET_CHARS && windowNorm.includes(snippetCodeNorm)) {
+          matchedSnippet = true;
+        }
+      }
+    }
+    if (!matchedSnippet) {
       return `code_snippet does not match actual code around "${location}" on disk.`;
     }
   }
@@ -2958,6 +3849,309 @@ function runSelfTest() {
         credCloudInv.red_flags.filter((rf) => rf.file === '.aws/credentials' && rf.id === 'cloud_hardcoded_provider_secret').length === 2,
       'cloud-guard flags .pem and .aws/credentials secrets, separates walked vs scanned, and marks .p12 binary_credential_file'
     );
+
+    // Regression probes: parsers (HCL heredoc, Bicep ''' string, YAML raw single-quote, UTF-8 BOM), JSON CFN/ARM, YAML flow, multi-doc K8s, verbatim comment snippet
+    const regDir = path.join(tmpDir, 'cloud-regressions');
+    fs.mkdirSync(path.join(regDir, '.github', 'workflows'), { recursive: true });
+    fs.mkdirSync(path.join(regDir, '.gitlab', 'ci'), { recursive: true });
+    fs.writeFileSync(
+      path.join(regDir, 'package.json'),
+      '\uFEFF' + JSON.stringify({ dependencies: { 'aws-cdk-lib': '^2.0.0', '@pulumi/gcp': '^8.0.0' } }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'main.tofu'),
+      [
+        'resource "aws_instance" "x" {',
+        '  user_data = <<-EOF',
+        '    #!/bin/sh',
+        '    rm -rf /tmp/*',
+        '    curl https://example.invalid/init.sh',
+        '  EOF',
+        '}',
+        'resource "aws_db_instance" "exposed" {',
+        '  publicly_accessible = true # legacy public flag',
+        '}',
+        'resource "aws_vpc_security_group_egress_rule" "eg" {',
+        '  cidr_ipv4 = "0.0.0.0/0"',
+        '  ip_protocol = "-1"',
+        '}',
+        'resource "aws_eks_cluster" "priv" {',
+        '  vpc_config { endpoint_public_access = false; public_access_cidrs = ["0.0.0.0/0"] }',
+        '}',
+        'variable "imds" {',
+        '  description = "Never set http_tokens = optional or publicly_accessible = true"',
+        '  validation {',
+        '    condition = var.member != "allUsers"',
+        '    error_message = <<-MSG',
+        '      Do not set http_tokens = "optional"',
+        '    MSG',
+        '  }',
+        '}',
+        'resource "google_compute_firewall" "all_tcp" {',
+        '  allow { protocol = "tcp" }',
+        '  source_ranges = ["0.0.0.0/0"]',
+        '}',
+        'module "unpinned" { source = "git::https://github.com/org/vpc.git" }',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'storage.bicep'),
+      [
+        "var script = '''",
+        'rm -rf /tmp/*',
+        "'''",
+        "resource st 'Microsoft.Storage/storageAccounts@2023-05-01' = {",
+        '  properties: { allowBlobPublicAccess: true }',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'cfn.json'),
+      JSON.stringify(
+        {
+          AWSTemplateFormatVersion: '2010-09-09',
+          Resources: {
+            Db: { Properties: { PubliclyAccessible: true, StorageEncrypted: false } },
+            FnUrl: { Type: 'AWS::Lambda::Url', Properties: { AuthType: 'NONE' } },
+            Key: { Type: 'AWS::KMS::Key', Properties: { EnableKeyRotation: false } },
+            Sg: {
+              Type: 'AWS::EC2::SecurityGroupIngress',
+              Properties: { FromPort: 22, ToPort: 22, CidrIp: '0.0.0.0/0' },
+            },
+            SgEg: {
+              Type: 'AWS::EC2::SecurityGroupEgress',
+              Properties: { IpProtocol: '-1', CidrIp: '0.0.0.0/0' },
+            },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'multidoc.yaml'),
+      [
+        'apiVersion: v1',
+        'kind: Secret',
+        'metadata: { name: enc }',
+        'data:',
+        '  k: ENC[AES256_GCM,data:1]',
+        'sops:',
+        '  version: "1.0.0"',
+        '---',
+        'apiVersion: v1',
+        'kind: Secret',
+        'metadata: { name: plain }',
+        'stringData:',
+        '  token: "literal-plain-secret"',
+        '---',
+        'apiVersion: v1',
+        'kind: ConfigMap',
+        'metadata: { name: cfg }',
+        'data:',
+        "  winPath: 'C:\\' # /var/run/docker.sock",
+        "  note: don't allow # privileged: true",
+        '---',
+        'apiVersion: v1',
+        'kind: Pod',
+        'spec:',
+        '  containers:',
+        '    - name: a',
+        '      securityContext: { privileged: true, appArmorProfile: { type: Unconfined } }',
+        '---',
+        'apiVersion: argoproj.io/v1alpha1',
+        'kind: AppProject',
+        'spec:',
+        '  clusterResourceWhitelist:',
+        "    - group: '*'",
+        '      kind: Namespace',
+        "    - group: 'monitoring.coreos.com'",
+        "      kind: '*'",
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'Containerfile'),
+      [
+        'FROM ubuntu',
+        'COPY <<EOF /app/doc.txt',
+        'FROM fake:latest',
+        'USER root',
+        'EOF',
+        'RUN curl -fsSL https://example.invalid/x.sh \\',
+        '  | sudo bash',
+        'USER 65532:65532',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'docker-compose-prod.yml'),
+      [
+        'services:',
+        '  db:',
+        '    image: postgres:17',
+        '    cap_add: [CAP_SYS_ADMIN]',
+        '    ports:',
+        '      - "15432:5432"',
+        '  safe_db:',
+        '    image: postgres:17',
+        '    expose:',
+        '      - "5432"',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, '.github', 'workflows', 'safe-check.yml'),
+      [
+        'on: [pull_request]',
+        'jobs:',
+        '  check:',
+        '    runs-on: ubuntu-latest',
+        '    steps:',
+        "      - if: github.event_name != 'pull_request_target'",
+        '        run: |',
+        '          echo "ok"',
+        '        name: "PR: ${{ github.event.pull_request.title }}"',
+        '      - run: |2',
+        '          echo "${{ github.head_ref }}"',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(regDir, '.gitlab', 'ci', 'build.yml'), 'variables:\n  DOCKER_HOST: tcp://docker:2375\n', 'utf8');
+    fs.writeFileSync(path.join(regDir, '.npmrc'), '//registry.npmjs.org/:_authToken=${{secrets.NPM_TOKEN}}\n', 'utf8');
+
+    const regInv = buildInventory(regDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      regInv.detected_stacks.includes('terraform') &&
+        regInv.detected_stacks.includes('aws') &&
+        regInv.detected_stacks.includes('gcp') &&
+        regInv.detected_stacks.includes('azure') &&
+        regInv.detected_stacks.includes('docker') &&
+        regInv.detected_stacks.includes('gitlab_ci'),
+      'UTF-8 BOM package.json + .tofu + .bicep + Containerfile + .gitlab/ci detected cleanly'
+    );
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'main.tofu' && rf.id === 'tf_rds_publicly_accessible') &&
+        regInv.red_flags.some((rf) => rf.file === 'main.tofu' && rf.id === 'tf_sg_open_admin_or_db_port') &&
+        regInv.red_flags.some((rf) => rf.file === 'main.tofu' && rf.id === 'tf_unpinned_git_module_ref') &&
+        !regInv.red_flags.some((rf) => rf.file === 'main.tofu' && rf.id === 'tf_eks_public_unrestricted_endpoint') &&
+        !regInv.red_flags.some((rf) => rf.file === 'main.tofu' && rf.id === 'tf_gcp_public_iam_member') &&
+        !regInv.red_flags.some((rf) => rf.file === 'main.tofu' && rf.id === 'cloud_legacy_metadata_imds_enabled'),
+      'HCL heredoc /* does not blind .tofu; egress_rule, EKS private, description/heredoc error_message, and != allUsers stay 0 FP'
+    );
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'storage.bicep' && rf.id === 'tf_azure_storage_public_or_http'),
+      'Bicep triple-quoted string containing /* does not blind subsequent allowBlobPublicAccess: true'
+    );
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'cfn.json' && rf.id === 'tf_rds_publicly_accessible') &&
+        regInv.red_flags.some((rf) => rf.file === 'cfn.json' && rf.id === 'tf_storage_unencrypted') &&
+        regInv.red_flags.some((rf) => rf.file === 'cfn.json' && rf.id === 'tf_lambda_public_function_url') &&
+        regInv.red_flags.some((rf) => rf.file === 'cfn.json' && rf.id === 'tf_kms_rotation_or_kv_purge_disabled') &&
+        regInv.red_flags.filter((rf) => rf.file === 'cfn.json' && rf.id === 'tf_sg_open_admin_or_db_port').length === 1,
+      'CloudFormation JSON quoted keys trigger all rules while SecurityGroupEgress stays 0 FP'
+    );
+    assert(
+      regInv.red_flags.filter((rf) => rf.file === 'multidoc.yaml' && rf.id === 'k8s_committed_plain_secret').length === 1 &&
+        !regInv.red_flags.some((rf) => rf.file === 'multidoc.yaml' && rf.id === 'container_docker_sock_mount') &&
+        !regInv.red_flags.some((rf) => rf.file === 'multidoc.yaml' && rf.id === 'argocd_wildcard_cluster_whitelist') &&
+        regInv.red_flags.some((rf) => rf.file === 'multidoc.yaml' && rf.id === 'k8s_or_compose_privileged_true') &&
+        regInv.red_flags.some((rf) => rf.file === 'multidoc.yaml' && rf.id === 'k8s_seccomp_unconfined'),
+      'multi-doc YAML scopes Secret/SOPS per doc, YAML raw single-quote strips trailing comment, flow syntax & appArmorProfile caught, separate AppProject entries stay 0 FP'
+    );
+    assert(
+      regInv.red_flags.filter((rf) => rf.file === 'Containerfile' && rf.id === 'dockerfile_latest_or_final_root').length === 1 &&
+        regInv.red_flags.some((rf) => rf.file === 'Containerfile' && rf.id === 'dockerfile_remote_add_or_curl_pipe'),
+      'Containerfile catches untagged FROM ubuntu and backslash-continued curl | sudo bash while masking COPY <<EOF'
+    );
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'docker-compose-prod.yml' && rf.id === 'k8s_dangerous_capabilities') &&
+        regInv.red_flags.filter((rf) => rf.file === 'docker-compose-prod.yml' && rf.id === 'compose_public_db_port').length === 1,
+      'docker-compose-prod.yml catches CAP_SYS_ADMIN and remapped 15432:5432 without flagging expose: 5432'
+    );
+    assert(
+      !regInv.red_flags.some((rf) => rf.file === '.github/workflows/safe-check.yml' && rf.id === 'gha_pull_request_target') &&
+        regInv.red_flags.filter((rf) => rf.file === '.github/workflows/safe-check.yml' && rf.id === 'gha_run_script_injection').length === 1 &&
+        regInv.red_flags.some((rf) => rf.file === '.gitlab/ci/build.yml' && rf.id === 'gitlab_dind_tls_disabled') &&
+        !regInv.red_flags.some((rf) => rf.file === '.npmrc'),
+      'GHA if:/name: stay 0 FP while run: |2 github.head_ref fires; .gitlab/ci/* tcp:2375 fires; .npmrc ${{secrets.*}} stays 0 FP'
+    );
+    const verbatimRes = validateFindings(
+      {
+        findings: [
+          {
+            id: 'C-VERB',
+            rule: 'CLD-04',
+            status: 'EXPLOITABLE',
+            severity: 'HIGH',
+            location: 'main.tofu:9',
+            code_snippet: 'publicly_accessible = true # legacy public flag',
+            falsification_checked: true,
+            exploit_trace: {
+              entry_point: 'Database module in main.tofu exposes RDS instance publicly',
+              data_flow: 'Internet clients reach database endpoint directly without VPN',
+              failed_control: 'aws_db_instance sets publicly_accessible = true',
+              impact: 'Direct network exposure enables credential stuffing and DB protocol attacks',
+            },
+          },
+        ],
+      },
+      { rootDir: regDir, requireSnippet: true }
+    );
+    assert(verbatimRes.valid, 'accepts verbatim comment-bearing EXPLOITABLE code_snippet in .tofu');
+    assert(
+      stripInlineComment('x := `a # b` # comment', '.rego') === 'x := `a # b` ',
+      'Rego backtick raw string preserves # inside backticks while stripping trailing comment'
+    );
+    assert(
+      stripInlineComment('<a href="https://example.com/a">ok</a> // note', '.tsx') === '<a href="https://example.com/a">ok</a> ',
+      'TSX stripInlineComment preserves https:// inside JSX attributes while stripping trailing //'
+    );
+    const minIamDir = path.join(tmpDir, 'min-iam-and-py');
+    fs.mkdirSync(minIamDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(minIamDir, 'policy.json'),
+      '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"s3:DeleteBucket","Resource":"*"},{"Effect":"Allow","Action":"*","Resource":"*"}]}\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(minIamDir, 'cdk_iam.py'),
+      '"""\n{"Effect": "Allow", "Action": "*", "Resource": "*"}\n"""\nPOLICY = """\n{"Effect": "Allow", "Action": "*", "Resource": "*"}\n"""\nx = 1 # {"Effect": "Allow", "Action": "*", "Resource": "*"}\n',
+      'utf8'
+    );
+    assert(
+      buildInventory(minIamDir).red_flags.some((rf) => rf.id === 'cloud_iam_wildcard_admin'),
+      'minified multi-statement JSON IAM catches wildcard Allow statement following Deny statement'
+    );
+    const mkPyFinding = (line) => ({
+      findings: [
+        {
+          id: `C-PY-${line}`,
+          rule: 'CLD-01',
+          status: 'EXPLOITABLE',
+          severity: 'HIGH',
+          location: `cdk_iam.py:${line}`,
+          code_snippet: '"Action": "*"',
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: 'Python CDK script constructs an inline IAM policy document',
+            data_flow: 'Inline wildcard statement attaches directly to an IAM execution role',
+            failed_control: 'Action and Resource both use wildcard star without condition guardrails',
+            impact: 'Compromised workload escalates to full administrative cloud control',
+          },
+        },
+      ],
+    });
+    assert(
+      !validateFindings(mkPyFinding(2), { rootDir: minIamDir, requireSnippet: true }).valid &&
+        validateFindings(mkPyFinding(5), { rootDir: minIamDir, requireSnippet: true }).valid &&
+        !validateFindings(mkPyFinding(7), { rootDir: minIamDir, requireSnippet: true }).valid,
+      'validate rejects Python docstring and # comment snippets while accepting assigned triple-quoted policy strings'
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -2974,6 +4168,19 @@ function printUsage() {
       '  node cloud-guard.cjs self-test',
     ].join('\n')
   );
+}
+
+function parseNonNegIntArg(rawVal, flagName) {
+  if (rawVal === undefined || rawVal === null || !/^\d+$/.test(String(rawVal).trim())) {
+    console.error(`Invalid ${flagName} value (expected non-negative integer).`);
+    process.exit(1);
+  }
+  const parsed = Number(String(rawVal).trim());
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    console.error(`Invalid ${flagName} value (expected non-negative integer).`);
+    process.exit(1);
+  }
+  return parsed;
 }
 
 function main() {
@@ -3000,42 +4207,27 @@ function main() {
         includeTests = true;
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
-      } else if (arg === '--max-entries') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--max-entries' || arg.startsWith('--max-entries=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-entries='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-entries.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-entries value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxEntries = parsed;
-      } else if (arg === '--max-red-flags') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxEntries = parseNonNegIntArg(nextVal, '--max-entries');
+      } else if (arg === '--max-red-flags' || arg.startsWith('--max-red-flags=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-red-flags='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-red-flags.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-red-flags value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxRedFlags = parsed;
-      } else if (arg === '--max-files') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxRedFlags = parseNonNegIntArg(nextVal, '--max-red-flags');
+      } else if (arg === '--max-files' || arg.startsWith('--max-files=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-files='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-files.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-files value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxFiles = parsed;
+        maxFiles = parseNonNegIntArg(nextVal, '--max-files');
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
@@ -3078,9 +4270,9 @@ function main() {
         requireRoot = false;
       } else if (arg === '--require-snippet') {
         requireSnippet = true;
-      } else if (arg === '--root') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--root' || arg.startsWith('--root=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--root='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --root.');
           process.exit(1);
         }

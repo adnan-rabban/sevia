@@ -17,9 +17,9 @@
 
 ### Unencrypted or Committed Terraform State (`*.tfstate`) & Plan Artifacts (`CLD-10`)
 
-- **Tell:** Storing state locally in the repo (`terraform.tfstate`, `terraform.tfstate.backup`), setting `encrypt = false` or omitting `encrypt = true` + `kms_key_id` on `backend "s3"`, disabling KMS key rotation (`enable_key_rotation = false` on `aws_kms_key`), omitting state locking (`use_lockfile = true` / DynamoDB), uploading raw `.tfplan` artifacts in CI without encryption, or using OpenTofu without native client-side state encryption.
-- **Why:** State and binary plan files store **every** resolved attribute—including database master passwords, TLS private keys, and OAuth client secrets—in plaintext JSON even when variables are marked `sensitive = true` (`CWE-312`, `CIS`). Anyone with `s3:GetObject` on an unencrypted state bucket compromises the entire environment.
-- **Fix:** Forbid `*.tfstate*` and secret `*.tfvars` in `.gitignore`, store state in a dedicated KMS-encrypted, versioned, public-blocked remote backend with locking, and when using **OpenTofu**, enable native client-side state and plan encryption (`encryption { key_provider ... }`) so even cloud storage admins cannot read state plaintext (`CLD-10`):
+- **Tell:** Storing state locally in the repo (`terraform.tfstate`, `terraform.tfstate.backup`), setting `encrypt = false` or omitting `encrypt = true` + `kms_key_id` on `backend "s3"`, disabling KMS key rotation (`enable_key_rotation = false` on `aws_kms_key`), omitting state locking (`use_lockfile = true` / DynamoDB), uploading raw `.tfplan` artifacts in CI without encryption, sharing one monolithic state via `data "terraform_remote_state"` across environments, or using OpenTofu without native client-side state encryption.
+- **Why:** State and binary plan files store **every** resolved attribute—including database master passwords, TLS private keys, and OAuth client secrets—in plaintext JSON even when variables are marked `sensitive = true` (`CWE-312`, `CIS`). Anyone with `s3:GetObject` on an unencrypted state bucket compromises the entire environment, and `data "terraform_remote_state"` grants every consumer read access to every secret in the referenced state file.
+- **Fix:** Forbid `*.tfstate*` and secret `*.tfvars` in `.gitignore`, split state per component/environment (passing non-secret IDs via SSM Parameter Store or scoped outputs instead of `terraform_remote_state`), store state in a dedicated KMS-encrypted, versioned, public-blocked remote backend with locking, and when using **OpenTofu**, enable native client-side state and plan encryption (`encryption { key_provider ... }`) so even cloud storage admins cannot read state plaintext (`CLD-10`):
   ```hcl
   terraform {
     encryption {
@@ -54,19 +54,23 @@
   }
 
   resource "aws_db_instance" "primary" {
-    identifier               = "orders-prod"
-    storage_encrypted        = true
-    publicly_accessible      = false
-    password_wo              = ephemeral.aws_secretsmanager_secret_version.db_pw.secret_string
-    password_wo_version      = 1
+    identifier          = "orders-prod"
+    engine              = "postgres"
+    instance_class      = "db.t4g.medium"
+    allocated_storage   = 50
+    username            = "orders_app"
+    storage_encrypted   = true
+    publicly_accessible = false
+    password_wo         = ephemeral.aws_secretsmanager_secret_version.db_pw.secret_string
+    password_wo_version = 1
   }
   ```
 
 ### Unpinned Remote IaC Modules & Missing `.terraform.lock.hcl` (`CLD-11`)
 
 - **Tell:** Referencing Git Terraform modules with mutable branches (`source = "git::https://github.com/org/mod.git?ref=main"` or `?ref=master`), referencing registry modules without a `version` constraint, or omitting `.terraform.lock.hcl` from version control.
-- **Why:** A compromised upstream module branch or provider registry release silently injects malicious IAM backdoors, `local-exec` shell commands, or exfiltration hooks during the next `terraform init` / `apply` (`SLSA v1.2`, `CWE-829`).
-- **Fix:** Pin every remote Git module to a full 40-character commit SHA (`?ref=<40-hex-sha>`), pin registry modules to exact versions (`version = "5.1.0"`), and commit `.terraform.lock.hcl` with verified provider hashes (`CLD-11`):
+- **Why:** A compromised upstream module branch or provider registry release silently injects malicious IAM backdoors, `local-exec` shell commands, or exfiltration hooks during the next `terraform init` / `apply` (`SLSA v1.2`, `CWE-829`)—underscored by upstream provider-repo supply-chain incidents (`HCSEC-2026-64`) where compromised automation accounts pushed unauthorized workflows into IaC provider repositories.
+- **Fix:** Pin every remote Git module to a full 40-character commit SHA (`?ref=<40-hex-sha>`), pin registry modules and providers to exact versions (`version = "5.1.0"`), disable unreviewed auto-upgrades, authenticate CI via short-lived OIDC, and commit `.terraform.lock.hcl` with verified provider hashes (`CLD-11`):
   ```hcl
   module "vpc" {
     source = "git::https://github.com/org/terraform-aws-vpc.git?ref=0123456789abcdef0123456789abcdef01234567"
@@ -75,9 +79,9 @@
 
 ### `local-exec` / `external` Provisioner Command Injection & IaC Toolchain CVEs (`CLD-11`, `CLD-06`)
 
-- **Tell:** Interpolating Terraform variables, tags, or outputs into `provisioner "local-exec" { command = "..." }` or `data "external"` shell commands, relying on SSH `bastion_host_key` pinning or installing unvetted third-party modules on unpatched OpenTofu releases (`GHSA-fcgm-g35j-h6rw`, `GHSA-6v8p-grxf-g7q5`, `GHSA-3mc8-9hxh-qf8w`), or running unpatched OpenTofu/Terraform/orchestrator binaries (e.g., archive/git URL extraction flaws `CVE-2026-74797`, `GO-2026-5571`, and orchestrator GPG/trust bypass `CVE-2026-87006`).
-- **Why:** Untrusted PR variables or upstream tag metadata passed into `local-exec` executes arbitrary commands on the privileged CI runner that holds cloud admin apply credentials (`CWE-78`). In `GHSA-fcgm-g35j-h6rw`, OpenTofu silently ignored an explicitly configured `bastion_host_key`, allowing MITM SSH bastion impersonation during remote provisioning; under `GHSA-6v8p-grxf-g7q5` and its bypass `GHSA-3mc8-9hxh-qf8w`, malicious third-party modules could obtain and transmit arbitrary local disk files during module installation (`init`), underscoring isolating `init`/`plan` in ephemeral zero-secret runners and keeping IaC binaries patched.
-- **Fix:** Avoid `local-exec` and SSH provisioners whenever native provider resources or SSM/IAP exist; pass values strictly via environment variables (never string interpolation in `command`), patch OpenTofu/Terraform/Pulumi/CDK binaries on a strict SLA (past `GHSA-fcgm-g35j-h6rw` and `GHSA-3mc8-9hxh-qf8w`), and run `init`/`plan` inside ephemeral isolated containers with a read-only role and zero ambient host secrets separate from the protected `apply` role (`CLD-01`, `CLD-11`).
+- **Tell:** Interpolating Terraform variables, tags, or outputs into `provisioner "local-exec" { command = "..." }` or `data "external"` shell commands, relying on SSH `bastion_host_key` pinning or installing unvetted third-party modules on unpatched OpenTofu releases (`GHSA-fcgm-g35j-h6rw`, `GHSA-6v8p-grxf-g7q5`, `GHSA-3mc8-9hxh-qf8w`, `GHSA-9jm2-7fph-28cr`), or running unpatched OpenTofu/Terraform/orchestrator binaries (e.g., archive/git URL extraction flaws `CVE-2026-74797`, `GO-2026-5571`, and orchestrator GPG/trust bypass `CVE-2026-87006`).
+- **Why:** Untrusted PR variables or upstream tag metadata passed into `local-exec` executes arbitrary commands on the privileged CI runner that holds cloud admin apply credentials (`CWE-78`). In `GHSA-fcgm-g35j-h6rw`, OpenTofu silently ignored an explicitly configured `bastion_host_key`, allowing MITM SSH bastion impersonation during remote provisioning; under `GHSA-6v8p-grxf-g7q5` and its bypasses `GHSA-3mc8-9hxh-qf8w` / `GHSA-9jm2-7fph-28cr`, malicious third-party modules could obtain and transmit arbitrary local disk files during module installation (`init`), underscoring isolating `init`/`plan` in ephemeral zero-secret runners and keeping IaC binaries patched.
+- **Fix:** Avoid `local-exec` and SSH provisioners whenever native provider resources or SSM/IAP exist; pass values strictly via environment variables (never string interpolation in `command`), patch OpenTofu/Terraform/Pulumi/CDK binaries on a strict SLA (past `GHSA-fcgm-g35j-h6rw` and `GHSA-9jm2-7fph-28cr`; see `baselines.json`), and run `init`/`plan` inside ephemeral isolated containers with a read-only role and zero ambient host secrets separate from the protected `apply` role (`CLD-01`, `CLD-11`).
 
 ### Separate Plan vs. Apply Identities & Automated Policy-as-Code Gates (`CLD-01`, `CLD-11`, `CLD-16`)
 
@@ -88,7 +92,7 @@
 ### AWS CDK Bootstrap, Azure Bicep `@secure()`, CloudFormation Dynamic Refs & Pulumi Secrets (`CLD-01`, `CLD-03`, `CLD-04`, `CLD-10`, `CLD-11`)
 
 - **Tell:** Running `cdk bootstrap` with default `AdministratorAccess` CloudFormation execution policies and broad `--trust` accounts (or untrusted custom qualifiers), omitting `@secure()` on Azure Bicep secret parameters/outputs or leaving `allowBlobPublicAccess: true` / `publicNetworkAccess: 'Enabled'`, passing plaintext passwords in CloudFormation `Parameters` without `NoEcho: true` (or instead of dynamic Secrets Manager references), storing plaintext secrets in `Pulumi.<stack>.yaml` without `pulumi config set --secret`, or deploying CDK/Bicep/CloudFormation/Serverless stacks without automated policy-as-code gates.
-- **Why:** Overly permissive CDK bootstrap execution roles or exposed bootstrap S3 staging buckets allow **CDK bootstrap takeover** (any principal able to write to the staging bucket or assume the deploy role escalates to account admin, `CWE-269`). Missing Bicep `@secure()` or CloudFormation `NoEcho` leaks passwords straight into deployment history and CloudTrail/Activity logs (`CWE-532`). High-level IaC abstractions also default to permissive security groups, unencrypted storage, or IMDSv1 unless locked down (`CWE-284`, `CWE-312`).
+- **Why:** Overly permissive CDK bootstrap execution roles or exposed bootstrap S3 staging buckets allow **CDK bootstrap takeover** (any principal able to write to the staging bucket or assume the deploy role escalates to account admin, `CWE-269`), while passing untrusted inputs into CDK Docker asset bundling (`NodejsFunction`/`GoFunction`/`PythonFunction` command injection `CVE-2026-13760`, `CVE-2026-151627`, `CVE-2026-151628`) or custom-resource SQL handlers (`CVE-2026-115418`) executes arbitrary code during `cdk synth`/`deploy`. Missing Bicep `@secure()` or CloudFormation `NoEcho` leaks passwords straight into deployment history and CloudTrail/Activity logs (`CWE-532`). High-level IaC abstractions also default to permissive security groups, unencrypted storage, or IMDSv1 unless locked down (`CWE-284`, `CWE-312`).
 - **Fix:** Scope `cdk bootstrap` with a least-privilege `--cloudformation-execution-policies` policy, exact `--trust` account IDs, and KMS-encrypted staging buckets paired with **`cdk-nag`** (`AwsSolutionsChecks`); decorate all Azure Bicep secret inputs with **`@secure()`** (never emitting secrets in Bicep outputs) and verify with **`PSRule for Azure`**; replace CloudFormation secret parameters with **`{{resolve:secretsmanager:prod/db:SecretString:password}}`** dynamic references (or `NoEcho: true`) gated by **`cfn-lint` + `cfn-guard`**; encrypt Pulumi secrets via `pulumi config set --secret` backed by KMS/Vault + **CrossGuard**; and enable `deletion_protection` on production DBs and KMS keys (`CLD-01`, `CLD-03`, `CLD-10`, `CLD-11`).
 
 ### Helm Chart Security: Registry Credential Leaks, Fail-Closed Provenance, Template Injection & `$ref` SSRF (`CLD-11`, `CLD-12`, `CLD-13`)

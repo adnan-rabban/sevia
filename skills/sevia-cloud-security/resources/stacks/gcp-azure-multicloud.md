@@ -9,7 +9,7 @@
 | Surface | GCP Mandatory Control | Azure Mandatory Control | `CLD-*` |
 | :--- | :--- | :--- | :--- |
 | **Workload Identity & CI OIDC** | Workload Identity Federation with strict `attribute_condition` (pin `repository_owner_id`/`repository`/`ref`); zero `google_service_account_key` | User-Assigned Managed Identity + Entra Federated Identity Credentials (`subject` pinned to exact repo/env); Entra PIM for human admins | `CLD-01`, `CLD-16` |
-| **Org Guardrails & Policy** | Organization Policies (`iam.disableServiceAccountKeyCreation`, `storage.publicAccessPrevention`, `compute.vmExternalIpAccess`) | Azure Policy built-ins/custom deny assignments + Management Group guardrails | `CLD-01`, `CLD-03` |
+| **Org Guardrails & Policy** | Organization Policies (`iam.disableServiceAccountKeyCreation`, `iam.automaticIamGrantsForDefaultServiceAccounts`, `storage.publicAccessPrevention`, `compute.vmExternalIpAccess`) | Azure Policy built-ins/custom deny assignments + Management Group guardrails | `CLD-01`, `CLD-03` |
 | **Metadata & SSRF Isolation** | `disable-legacy-endpoints = "true"` + GKE Workload Identity (`GKE_METADATA`) | Require `Metadata: true` header + narrow User-Assigned Managed Identity (never broad System-Assigned Contributor) | `CLD-02` |
 | **KMS & Secret Vaults** | Cloud KMS CMEK (`rotation_period`) + Secret Manager IAM per secret | Azure Key Vault with `rbac_authorization_enabled = true` (v3: `enable_rbac_authorization`), `purge_protection_enabled = true`, Private Endpoint | `CLD-03`, `CLD-13` |
 | **Managed Kubernetes** | GKE private nodes, `master_authorized_networks_config`, Shielded Nodes, Workload Identity, Binary Authorization | AKS `private_cluster_enabled = true`, `local_account_disabled = true`, Entra RBAC, OIDC + Workload Identity, Azure Policy | `CLD-04`, `CLD-05`, `CLD-07` |
@@ -21,7 +21,7 @@
 
 - **Tell:** Provisioning `google_service_account_key` resources (long-lived JSON keys), granting `roles/owner` or `roles/editor` to application/CI service accounts, or configuring `google_iam_workload_identity_pool_provider` for GitHub/GitLab OIDC without an `attribute_condition` restricting exact organization/repository/environment claims.
 - **Why:** Exported JSON SA keys never expire automatically and remain a top cloud-breach vector (`T1078.004`, `CWE-798`). Omitting `attribute_condition` on a GCP Workload Identity Pool Provider allows **any** external GitHub repository to mint federated tokens and impersonate service accounts bound to broad pool member principals (`CWE-284`).
-- **Fix:** Enforce Organization Policy `constraints/iam.disableServiceAccountKeyCreation`, bind narrow per-service IAM roles, and require strict `attribute_condition` expressions pinning immutable `assertion.repository_owner_id`, exact `assertion.repository`, and protected branch/environment claims on every WIF provider (`CLD-01`, `CLD-16`):
+- **Fix:** Enforce Organization Policies `constraints/iam.disableServiceAccountKeyCreation` and `constraints/iam.automaticIamGrantsForDefaultServiceAccounts`, bind narrow per-service IAM roles, and require strict `attribute_condition` expressions pinning immutable `assertion.repository_owner_id`, immutable `assertion.repository_id`, and protected branch/environment claims on every WIF provider (`CLD-01`, `CLD-16`):
   ```hcl
   resource "google_iam_workload_identity_pool_provider" "github_prod" {
     workload_identity_pool_id          = google_iam_workload_identity_pool.ci.workload_identity_pool_id
@@ -30,12 +30,12 @@
       issuer_uri = "https://token.actions.githubusercontent.com"
     }
     attribute_mapping = {
-      "google.subject"             = "assertion.sub"
-      "attribute.repository"       = "assertion.repository"
-      "attribute.repository_owner" = "assertion.repository_owner_id"
-      "attribute.environment"      = "assertion.environment"
+      "google.subject"                = "assertion.sub"
+      "attribute.repository_id"       = "assertion.repository_id"
+      "attribute.repository_owner_id" = "assertion.repository_owner_id"
+      "attribute.environment"         = "assertion.environment"
     }
-    attribute_condition = "assertion.repository_owner_id == '12345678' && assertion.repository == 'org/payments-api' && assertion.environment == 'production'"
+    attribute_condition = "assertion.repository_owner_id == '12345678' && assertion.repository_id == '987654321' && assertion.environment == 'production'"
   }
 
   resource "google_org_policy_policy" "disable_sa_keys" {
@@ -91,9 +91,9 @@
 
 ### 6. AKS Local Admin Accounts, Public API Servers & Azure App Service / Functions Exposure (`CLD-04`, `CLD-05`, `CLD-07`, `CLD-08`)
 
-- **Tell:** Deploying AKS (`azurerm_kubernetes_cluster`) with `local_account_disabled = false` (leaving static cluster-admin kubeconfig certificates active), `private_cluster_enabled = false` without `authorized_ip_ranges`, missing `workload_identity_enabled = true` or `azure_policy_enabled = true`; or deploying Azure App Service / Functions with `httpsOnly: false`, `minTlsVersion: '1.0'`, `ftpsState: 'AllAllowed'`, `AuthorizationLevel.Anonymous` without API Management/EasyAuth, or unencrypted Storage Accounts (`allowBlobPublicAccess: true`).
-- **Why:** Enabled AKS local accounts bypass Entra ID RBAC, Conditional Access, and audit attribution permanently; exposed AKS API servers and unauthenticated Function endpoints invite direct cluster/invocation takeover (`K06`, `K09`, `CWE-306`).
-- **Fix:** Harden AKS with `private_cluster_enabled = true`, `local_account_disabled = true`, `azure_active_directory_role_based_access_control`, `oidc_issuer_enabled = true`, `workload_identity_enabled = true`, `azure_policy_enabled = true`, and `network_policy = "cilium"` (or `"calico"`). On Azure App Service / Functions and Storage in Bicep/Terraform, enforce `httpsOnly: true`, `minTlsVersion: '1.2'`, `ftpsState: 'Disabled'`, `allowBlobPublicAccess: false`, `publicNetworkAccess: 'Disabled'`, and `@secure()` secret parameters (`CLD-03`, `CLD-04`, `CLD-05`, `CLD-07`):
+- **Tell:** Deploying AKS (`azurerm_kubernetes_cluster`) with `local_account_disabled = false` (leaving static cluster-admin kubeconfig certificates active), `private_cluster_enabled = false` without `authorized_ip_ranges`, missing `workload_identity_enabled = true` or `azure_policy_enabled = true`; or deploying Azure App Service / Functions with `httpsOnly: false`, `minTlsVersion: '1.0'`, `scmMinTlsVersion: '1.0'`, `ftpsState: 'AllAllowed'`, enabled Kudu SCM/FTP `basicPublishingCredentialsPolicies`, `AuthorizationLevel.Anonymous` without API Management/EasyAuth, plaintext secrets in `appSettings`, or Storage Accounts leaving `allowBlobPublicAccess: true` or `shared_access_key_enabled = true` / `allowSharedKeyAccess: true`.
+- **Why:** Enabled AKS local accounts bypass Entra ID RBAC, Conditional Access, and audit attribution permanently; Storage shared keys bypass Entra RBAC for any principal with `Contributor` or `listKeys`; cleartext `appSettings` expose secrets via `az webapp config appsettings list` even when passed via `@secure()` Bicep params; and exposed AKS API servers, Kudu basic-auth endpoints, or unauthenticated Function endpoints invite direct cluster/invocation takeover (`K06`, `K09`, `CWE-306`, `CWE-312`).
+- **Fix:** Harden AKS with `private_cluster_enabled = true`, `local_account_disabled = true`, `azure_active_directory_role_based_access_control`, `oidc_issuer_enabled = true`, `workload_identity_enabled = true`, `azure_policy_enabled = true`, and Cilium eBPF overlay (`network_plugin = "azure"`, `network_plugin_mode = "overlay"`, `ebpf_data_plane = "cilium"`, `network_policy = "cilium"`). On Azure App Service / Functions and Storage in Bicep/Terraform, enforce `httpsOnly: true`, `minTlsVersion: '1.2'`, `scmMinTlsVersion: '1.2'`, `ftpsState: 'Disabled'`, disabled `basicPublishingCredentialsPolicies` (`scm` and `ftp` `allow: false`), `allowBlobPublicAccess: false`, `allowSharedKeyAccess: false` (`shared_access_key_enabled = false`), `publicNetworkAccess: 'Disabled'`, and Key Vault references (`@Microsoft.KeyVault(SecretUri=...)` via `keyVaultReferenceIdentity`) instead of raw secrets in `appSettings` (`CLD-03`, `CLD-04`, `CLD-05`, `CLD-07`, `CLD-13`):
   ```hcl
   resource "azurerm_kubernetes_cluster" "prod" {
     name                      = "aks-orders-prod"
@@ -111,8 +111,10 @@
     }
 
     network_profile {
-      network_plugin = "azure"
-      network_policy = "cilium"
+      network_plugin      = "azure"
+      network_plugin_mode = "overlay"
+      ebpf_data_plane     = "cilium"
+      network_policy      = "cilium"
     }
 
     default_node_pool {
@@ -128,8 +130,9 @@
   }
   ```
   ```bicep
-  @secure()
-  param appInsightConnString string
+  param serverFarmId string
+  param managedIdentityId string
+  param appInsightSecretUri string
 
   resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     name: 'stordersprod001'
@@ -151,24 +154,36 @@
     kind: 'functionapp,linux'
     identity: { type: 'UserAssigned', userAssignedIdentities: { '${managedIdentityId}': {} } }
     properties: {
+      serverFarmId: serverFarmId
       httpsOnly: true
       publicNetworkAccess: 'Disabled'
+      keyVaultReferenceIdentity: managedIdentityId
       siteConfig: {
         minTlsVersion: '1.2'
+        scmMinTlsVersion: '1.2'
         ftpsState: 'Disabled'
         appSettings: [
-          { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightConnString }
+          {
+            name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
+            value: '@Microsoft.KeyVault(SecretUri=${appInsightSecretUri})'
+          }
         ]
       }
     }
+  }
+
+  resource disableScmBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+    parent: functionApp
+    name: 'scm'
+    properties: { allow: false }
   }
   ```
 
 ## GCP & Azure Multi-Cloud Verification Checklist
 
-- [ ] GCP uses Workload Identity Federation with exact `attribute_condition` (no `google_service_account_key` or `roles/owner`/`roles/editor` on workloads) and enforces `iam.disableServiceAccountKeyCreation` & `storage.publicAccessPrevention` Org Policies (`CLD-01`, `CLD-03`, `CLD-16`).
+- [ ] GCP uses Workload Identity Federation with exact immutable `attribute_condition` (`repository_owner_id` + `repository_id`; no `google_service_account_key` or `roles/owner`/`roles/editor` on workloads) and enforces `iam.disableServiceAccountKeyCreation`, `iam.automaticIamGrantsForDefaultServiceAccounts`, & `storage.publicAccessPrevention` Org Policies (`CLD-01`, `CLD-03`, `CLD-16`).
 - [ ] GKE clusters run private shielded nodes with `master_authorized_networks_config`, Workload Identity (`GKE_METADATA`), and `disable-legacy-endpoints = "true"`; internal Cloud Run services restrict ingress and omit `allUsers` invokers (`CLD-02`, `CLD-04`, `CLD-05`).
 - [ ] GCS buckets enable `uniform_bucket_level_access`, `public_access_prevention = "enforced"`, Cloud KMS CMEK with rotation, VPC Service Controls for regulated data, and Data Access audit logs (`CLD-03`, `CLD-13`, `CLD-14`).
 - [ ] Azure workloads use narrow User-Assigned Managed Identities and Entra Federated Identity Credentials (zero static SP secrets), human admins elevate via Entra PIM, and Azure Policy enforces deny guardrails (`CLD-01`, `CLD-02`, `CLD-16`).
 - [ ] Azure Key Vault enforces `rbac_authorization_enabled = true` (v3: `enable_rbac_authorization = true`), `purge_protection_enabled = true`, `soft_delete_retention_days = 90`, `default_action = "Deny"`, and Private Link endpoints (`CLD-03`, `CLD-13`).
-- [ ] AKS enables `private_cluster_enabled = true`, `local_account_disabled = true`, Entra RBAC, Workload Identity, Azure Policy, and Cilium/Calico `network_policy`; Azure App Service / Functions / Storage enforce `httpsOnly: true`, `minTlsVersion: '1.2'`, `ftpsState: 'Disabled'`, `allowBlobPublicAccess: false`, and `@secure()` parameters (`CLD-03`, `CLD-04`, `CLD-05`, `CLD-07`).
+- [ ] AKS enables `private_cluster_enabled = true`, `local_account_disabled = true`, Entra RBAC, Workload Identity, Azure Policy, and Cilium eBPF overlay (`ebpf_data_plane = "cilium"`, `network_plugin_mode = "overlay"`); Azure App Service / Functions / Storage enforce `httpsOnly: true`, `minTlsVersion: '1.2'`, `scmMinTlsVersion: '1.2'`, `ftpsState: 'Disabled'`, disabled `basicPublishingCredentialsPolicies`, `allowBlobPublicAccess: false`, `allowSharedKeyAccess: false`, and Key Vault secret references (`CLD-03`, `CLD-04`, `CLD-05`, `CLD-07`, `CLD-13`).

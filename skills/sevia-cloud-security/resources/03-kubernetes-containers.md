@@ -35,14 +35,14 @@
 
 ### Overly Permissive Kubernetes RBAC & Auto-Mounted ServiceAccount Tokens (`CLD-07`)
 
-- **Tell:** Defining `ClusterRole` or `Role` rules with `verbs: ["*"]` or `resources: ["*"]`, binding `roleRef.name: cluster-admin` in a `ClusterRoleBinding`/`RoleBinding` to workload or CI ServiceAccounts, granting cluster-wide `get`/`list` on `secrets`, granting `pods/exec` or `impersonate` to application workloads, or leaving `automountServiceAccountToken` unset (defaults to `true`) on pods that never query the Kubernetes API.
-- **Why:** An attacker with RCE or arbitrary file read inside a pod reads `/var/run/secrets/kubernetes.io/serviceaccount/token` and pivots to full cluster takeover via `cluster-admin` bindings, wildcard RBAC, `secrets` enumeration, or `pods/exec` into privileged pods (`K02`, `K09`, `CWE-269`).
-- **Fix:** Set `automountServiceAccountToken: false` on both the namespace `default` ServiceAccount and every pod spec that does not call the API server, forbid `cluster-admin` in workload `ClusterRoleBinding`/`RoleBinding` manifests, and create dedicated per-workload ServiceAccounts with minimal namespace-scoped `Role` rules (`CLD-07`).
+- **Tell:** Defining `ClusterRole` or `Role` rules with `verbs: ["*"]` or `resources: ["*"]`, binding `roleRef.name: cluster-admin` in a `ClusterRoleBinding`/`RoleBinding` to workload or CI ServiceAccounts, granting cluster-wide `get`/`list` on `secrets`, granting indirect escalation verbs (`create` on `serviceaccounts/token`, `bind`/`escalate` on `roles`/`clusterroles`, `pods/exec`/`attach`/`portforward`/`ephemeralcontainers`, `nodes/proxy`, `impersonate`, or `create`/`patch` on workloads/admission webhooks), binding `system:anonymous`/`system:authenticated`, creating non-expiring `kubernetes.io/service-account-token` Secrets manually, or leaving `automountServiceAccountToken` unset (defaults to `true`) on pods that never query the Kubernetes API.
+- **Why:** An attacker with RCE or arbitrary file read inside a pod reads `/var/run/secrets/kubernetes.io/serviceaccount/token` and pivots to full cluster takeover via `cluster-admin` bindings, wildcard RBAC, TokenRequest minting (`serviceaccounts/token`), `nodes/proxy` (bypassing API pod audit), `secrets` enumeration, or `pods/exec`/`ephemeralcontainers` into privileged pods (`K02`, `K09`, `CWE-269`). Static `service-account-token` Secrets never expire automatically.
+- **Fix:** Set `automountServiceAccountToken: false` on both the namespace `default` ServiceAccount and every pod spec that does not call the API server; when API access is required, use bound projected tokens (`expirationSeconds <= 3600` + explicit `audience`) instead of static token Secrets; forbid `cluster-admin`, wildcard verbs, and indirect escalation verbs (`serviceaccounts/token`, `bind`/`escalate`, `nodes/proxy`, `impersonate`) on workload roles, and create dedicated per-workload ServiceAccounts with minimal namespace-scoped `Role` rules (`CLD-07`).
 
 ### Missing `NetworkPolicy` & Retired `ingress-nginx` Annotation Injection (`CLD-08`)
 
 - **Tell:** Running namespaces with no `NetworkPolicy` (flat pod-to-pod and unrestricted egress networking), enabling NGINX Ingress snippet annotations (`nginx.ingress.kubernetes.io/configuration-snippet`, `server-snippet`, `stream-snippet`), or continuing to run the retired community `ingress-nginx` controller on internet-facing clusters.
-- **Why:** Without `NetworkPolicy`, any compromised front-end pod can directly scan internal databases, Redis caches, cluster control-plane endpoints, and `169.254.169.254` (`K05`). Community `ingress-nginx` suffered critical RCE and annotation-injection CVEs (`CVE-2025-1974` "IngressNightmare", `CVE-2026-24512`, `CVE-2026-3288`, `CVE-2026-1580`) and reached official retirement by Kubernetes SIG Network; drop-in compatibility providers (such as unpatched Traefik Kubernetes `ingress-nginx` provider `CVE-2026-114640`, which forwarded client-supplied `Ssl-Client-*` mTLS headers) also carry auth-bypass traps during migration.
+- **Why:** Without `NetworkPolicy`, any compromised front-end pod can directly scan internal databases, Redis caches, cluster control-plane endpoints, and `169.254.169.254` (`K05`). Community `ingress-nginx` suffered critical RCE, DoS, and annotation-injection CVEs (`CVE-2025-1974` "IngressNightmare", `CVE-2026-24512`, `CVE-2026-3288`, `CVE-2026-1580`, `CVE-2026-116472` `mirror-target` DoS) and reached official retirement by Kubernetes SIG Network; drop-in compatibility providers (such as unpatched Traefik Kubernetes `ingress-nginx` provider `CVE-2026-114640`, which forwarded client-supplied `Ssl-Client-*` mTLS headers) also carry auth-bypass traps during migration.
 - **Fix:** Deploy a default-deny ingress and egress `NetworkPolicy` per namespace with explicit allowlists (DNS `53/UDP+TCP` + required upstream services), disable raw snippet annotations, and migrate to **Kubernetes Gateway API** (`Gateway` + `HTTPRoute`) backed by an actively maintained controller (`CLD-08`):
   ```yaml
   apiVersion: networking.k8s.io/v1
@@ -58,9 +58,9 @@
 
 - **Tell:** Relying solely on developer code review or CI linters without in-cluster admission enforcement (`pod-security.kubernetes.io/enforce: restricted`, `ValidatingAdmissionPolicy`, Kyverno, or OPA Gatekeeper), or deploying admission webhooks / policy bindings with `failurePolicy: Ignore` on security-critical namespaces.
 - **Why:** Any direct `kubectl apply`, Helm upgrade, compromised CI token, or operator bug can schedule privileged pods, unsigned images, or hostPath mounts if the cluster API server does not reject them at admission; `failurePolicy: Ignore` turns any policy-webhook outage or DoS into a silent fail-open bypass (`K04`).
-- **Fix:** Label all application namespaces with `pod-security.kubernetes.io/enforce: restricted`, deploy built-in Kubernetes `ValidatingAdmissionPolicy` (CEL) or patched Kyverno/OPA policies with **`failurePolicy: Fail`** blocking `:latest` tags, unverified image signatures, hostPath mounts, and `0.0.0.0` hostPorts (excluding `kube-system` safely to avoid deadlock; treat namespaced admission policy, `PolicyException`, `generate`, and `mutate-existing` authorship as high-privilege, require Cosign certificate SANs alongside `subject` checks, and pin images by `@sha256:` digest rather than mutable tags — `GHSA-2r43-6962-xcw5`, `GHSA-39w8-hv5g-f73w`, `GHSA-fcfr-fr8g-qjqv`, `GHSA-vjfx-fp68-rh4v`, `GHSA-jcw5-3wcg-fqx5`), and isolate untrusted workloads with gVisor/Kata runtimes (`CLD-09`):
+- **Fix:** Label all application namespaces with `pod-security.kubernetes.io/enforce: restricted`, deploy built-in Kubernetes `ValidatingAdmissionPolicy` (CEL) or patched Kyverno/OPA policies with **`failurePolicy: Fail`** blocking `:latest` tags, unverified image signatures, hostPath mounts, and `0.0.0.0` hostPorts (excluding `kube-system` safely to avoid deadlock; never delegate write RBAC on Kyverno policy CRDs, `CleanupPolicy`, `PolicyException`, `generate`, `mutate-existing`, or `apiCall` `urlPath` to namespace tenants — `CVE-2026-122313`, `GHSA-4pqm-wqq6-h9q2`, `GHSA-3xfv-vq8x-qhg4`, `GHSA-h3pm-q9ww-f439`, `GHSA-qc9c-3fgf-cgq8`, `GHSA-m8p2-qqmx-j53x`, `GHSA-2r43-6962-xcw5`, `GHSA-39w8-hv5g-f73w`, `GHSA-fcfr-fr8g-qjqv`, `GHSA-vjfx-fp68-rh4v`, `GHSA-jcw5-3wcg-fqx5` — require Cosign certificate SANs alongside `subject` checks, and enforce `@sha256:` digests across `containers`, `initContainers`, and `ephemeralContainers`), and isolate untrusted workloads with gVisor/Kata runtimes (`CLD-09`):
   ```yaml
-  # Native Kubernetes CEL ValidatingAdmissionPolicy + fail-closed Binding (blocks :latest / unpinned digests)
+  # Native Kubernetes CEL ValidatingAdmissionPolicy + fail-closed Binding (blocks unpinned digests across all container arrays)
   apiVersion: admissionregistration.k8s.io/v1
   kind: ValidatingAdmissionPolicy
   metadata:
@@ -72,10 +72,13 @@
         - apiGroups: [""]
           apiVersions: ["v1"]
           operations: ["CREATE", "UPDATE"]
-          resources: ["pods"]
+          resources: ["pods", "pods/ephemeralcontainers"]
     validations:
-      - expression: "object.spec.containers.all(c, c.image.contains('@sha256:'))"
-        message: "All container images must be pinned by immutable @sha256 digest."
+      - expression: >-
+          object.spec.containers.all(c, c.image.matches('^.+@sha256:[0-9a-f]{64}$')) &&
+          (!has(object.spec.initContainers) || object.spec.initContainers.all(c, c.image.matches('^.+@sha256:[0-9a-f]{64}$'))) &&
+          (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.image.matches('^.+@sha256:[0-9a-f]{64}$')))
+        message: "All container, initContainer, and ephemeralContainer images must be pinned by a 64-hex @sha256 digest."
   ---
   apiVersion: admissionregistration.k8s.io/v1
   kind: ValidatingAdmissionPolicyBinding
@@ -94,11 +97,11 @@
 
 ### Kubernetes Control Plane (`etcd` KMS v2, `kube-apiserver`, `kubelet`), Pod mTLS, Quotas & eBPF Runtime Detection (`CLD-07`, `CLD-08`, `CLD-09`, `CLD-13`, `CLD-14`)
 
-- **Tell:** Running self-managed or cluster-managed Kubernetes without `etcd` secret encryption at rest (`EncryptionConfiguration` KMS v2) or peer/client mTLS; leaving `kube-apiserver` or `kubelet` with `--anonymous-auth=true`, `readOnlyPort: 10255`, or missing API audit policy; exposing cross-namespace Gateway API routes without explicit `ReferenceGrant` scoping; running plaintext pod-to-pod east-west traffic without service-mesh/CNI mTLS; omitting namespace `ResourceQuota`/`LimitRange`; or running clusters with zero runtime syscall/eBPF anomaly detection.
-- **Why:** Unencrypted `etcd` snapshots expose every cluster `Secret` and ServiceAccount credential in plaintext (`K03`); anonymous `kube-apiserver` or `kubelet` ports allow unauthenticated pod exec and credential extraction (`K09`); unguarded cross-namespace Gateway API routes risk confused-deputy backend exposure (`K06`); missing `ResourceQuota`/`LimitRange` lets one compromised pod starve the entire node; and missing eBPF runtime telemetry blinds detection of post-compromise container escapes (`K10`).
-- **Fix:** Encrypt `etcd` at rest via **`EncryptionConfiguration` (`kms` v2)** + mutual TLS; enforce `kube-apiserver --anonymous-auth=false` + structured Audit Policy and `kubelet --anonymous-auth=false --authorization-mode=Webhook --read-only-port=0`; enforce strict pod-to-pod mTLS (**Istio `PeerAuthentication: STRICT`** or **Cilium WireGuard/SPIFFE**); apply `ResourceQuota` + `LimitRange` per namespace; gate cross-namespace Gateway API `HTTPRoute` backends explicitly via **`ReferenceGrant`**; and deploy eBPF runtime threat detection (**Falco** / **Cilium Tetragon**) forwarding alerts to SIEM (`CLD-07`, `CLD-08`, `CLD-09`, `CLD-13`, `CLD-14`):
+- **Tell:** Running self-managed or cluster-managed Kubernetes without `etcd` secret encryption at rest (`EncryptionConfiguration` KMS v2) or peer/client mTLS; leaving `kube-apiserver` with `--anonymous-auth=true` or missing API audit policy, or `KubeletConfiguration` with `authentication.anonymous.enabled: true` / `readOnlyPort: 10255`; running unpatched control-plane/CNI components (e.g., `kube-apiserver` CRD `additionalPrinterColumns` JSONPath RCE `CVE-2026-124275`, `kube-controller-manager` GC `ownerReference` SA token disclosure `CVE-2026-126533`, or legacy FlexVolume path traversal `CVE-2026-129109`); exposing cross-namespace Gateway API routes without explicit `ReferenceGrant` scoping; running plaintext pod-to-pod east-west traffic without service-mesh/CNI mTLS; omitting namespace `ResourceQuota`/`LimitRange`; or running clusters with zero runtime syscall/eBPF anomaly detection.
+- **Why:** Unencrypted `etcd` snapshots expose every cluster `Secret` and ServiceAccount credential in plaintext (`K03`); anonymous `kube-apiserver` or `kubelet` ports allow unauthenticated pod exec and credential extraction (`K09`), while unpatched control-plane flaws (`CVE-2026-124275`, `CVE-2026-126533`) and legacy FlexVolume plugins (`CVE-2026-129109`) escalate CRD/namespace writers to cluster takeover or host rootfs mounts; unguarded cross-namespace Gateway API routes risk confused-deputy backend exposure (`K06`); missing `ResourceQuota`/`LimitRange` lets one compromised pod starve the entire node; and missing eBPF runtime telemetry blinds detection of post-compromise container escapes (`K10`).
+- **Fix:** Encrypt `etcd` at rest via **`EncryptionConfiguration` (`kms` v2)** + mutual TLS; enforce `kube-apiserver --anonymous-auth=false` + structured Audit Policy and **`KubeletConfiguration`** (`authentication.anonymous.enabled: false`, `authorization.mode: Webhook`, `readOnlyPort: 0`); patch control-plane/CNI components promptly, restrict CRD write RBAC, and ban legacy FlexVolume plugins; enforce strict pod-to-pod mTLS (**Istio `PeerAuthentication: STRICT`** or **Cilium WireGuard/SPIFFE**); apply `ResourceQuota` + `LimitRange` per namespace; gate cross-namespace Gateway API `HTTPRoute` backends explicitly via GA **`ReferenceGrant`** (`gateway.networking.k8s.io/v1`); and deploy eBPF runtime threat detection (**Falco** / **Cilium Tetragon**) forwarding alerts to SIEM (`CLD-07`, `CLD-08`, `CLD-09`, `CLD-13`, `CLD-14`):
   ```yaml
-  # Gateway API HTTPRoute + explicit ReferenceGrant (replaces retired ingress-nginx safely across namespaces)
+  # Gateway API HTTPRoute + explicit GA ReferenceGrant (replaces retired ingress-nginx safely across namespaces)
   apiVersion: gateway.networking.k8s.io/v1
   kind: HTTPRoute
   metadata:
@@ -111,7 +114,7 @@
       - matches: [{ path: { type: PathPrefix, value: /v1/checkout } }]
         backendRefs: [{ name: checkout-svc, namespace: payments, port: 8443 }]
   ---
-  apiVersion: gateway.networking.k8s.io/v1beta1
+  apiVersion: gateway.networking.k8s.io/v1
   kind: ReferenceGrant
   metadata:
     name: allow-edge-to-checkout
@@ -123,13 +126,14 @@
 
 ### Insecure Dockerfiles, Mutable `:latest` Tags & Unverified Image Supply Chain (`CLD-12`)
 
-- **Tell:** Using mutable base tags (`FROM node:latest`, `FROM python:3.12` without `@sha256:`), running the final stage as `root` (omitting `USER`), fetching remote scripts via `ADD https://...` or `curl -fsSL ... | sh`, or omitting Cosign/Sigstore signature verification and SBOM generation.
-- **Why:** Mutable tags allow silent upstream registry poisoning; `ADD` over HTTP/HTTPS executes without checksum verification and auto-unpacks archives; running as root inside containers amplifies kernel/runtime escape impact (`K07`, `SLSA v1.2`, `CWE-494`).
-- **Fix:** Use multi-stage builds targeting distroless or minimal final images pinned by immutable `@sha256:` digest, switch to an explicit numeric non-root `USER 10001:10001`, verify downloaded binaries against pinned SHA-256 hashes, sign images with **Cosign/Sigstore** + SBOM/SLSA provenance, and enforce signature checks in cluster admission (`CLD-12`):
+- **Tell:** Using mutable base tags (`FROM node:latest`, `FROM python:3.12` without `@sha256:`), running the final stage as `root` (omitting `USER`), fetching remote scripts via `ADD https://...` or `curl -fsSL ... | sh`, pushing to mutable container registry tags, sharing a privileged `buildkitd` daemon across untrusted build jobs (`CVE-2026-147367`, `CVE-2026-147368`), or omitting Cosign/Sigstore signature verification and SBOM generation.
+- **Why:** Mutable tags allow silent upstream registry poisoning; `ADD` over HTTP/HTTPS executes without checksum verification and auto-unpacks archives; shared unpatched `buildkitd` instances allowed crafted build contexts to write outside the BuildKit state directory onto host binaries (`CVE-2026-147367`, `CVE-2026-147368`); and running as root inside containers amplifies kernel/runtime escape impact (`K07`, `SLSA v1.2`, `CWE-494`).
+- **Fix:** Use multi-stage builds targeting distroless or minimal final images pinned by immutable `@sha256:` digest, make the binary root-owned read/exec (`--chown=0:0 --chmod=0555`) and switch to an explicit numeric non-root `USER 65532:65532`, verify downloaded binaries against pinned SHA-256 hashes, isolate untrusted builds in ephemeral rootless BuildKit per job, enable immutable registry tags (ECR `IMMUTABLE`), sign images with **Cosign/Sigstore** + SBOM/SLSA provenance, and enforce signature checks in cluster admission (`CLD-12`):
   ```dockerfile
+  # Final runtime stage (assumes earlier AS builder stage compiled /out/server)
   FROM gcr.io/distroless/static-debian12@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  COPY --from=builder --chown=0:0 --chmod=0555 /out/server /server
   USER 65532:65532
-  COPY --from=builder --chown=65532:65532 /out/server /server
   ENTRYPOINT ["/server"]
   ```
 
@@ -143,8 +147,8 @@
 
 - [ ] Every workload enforces PSS `restricted` (`runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `readOnlyRootFilesystem: true`, `seccompProfile.type: RuntimeDefault`) (`CLD-05`).
 - [ ] Zero pods or Compose services use `privileged: true`, `hostPID`/`hostNetwork`/`hostIPC`, dangerous capabilities, or `/var/run/docker.sock` mounts (`CLD-05`).
-- [ ] `automountServiceAccountToken: false` is set on default ServiceAccounts and non-API pods; zero wildcard RBAC `verbs`/`resources` or workload `cluster-admin` bindings exist (`CLD-07`).
+- [ ] `automountServiceAccountToken: false` is set on default ServiceAccounts and non-API pods (using short-lived projected tokens when API access is needed); zero wildcard RBAC `verbs`/`resources`, indirect escalation verbs (`serviceaccounts/token`, `bind`/`escalate`, `nodes/proxy`), or workload `cluster-admin` bindings exist (`CLD-07`).
 - [ ] Default-deny ingress/egress `NetworkPolicy` is deployed per namespace, snippet annotations are disabled, and retired `ingress-nginx` is migrated to Gateway API (`CLD-08`).
-- [ ] Cluster admission policies (`pod-security.kubernetes.io/enforce: restricted` + Kyverno/OPA/`ValidatingAdmissionPolicy` with `failurePolicy: Fail`) verify Cosign image signatures and reject non-compliant specs (`CLD-09`, `CLD-12`).
-- [ ] Control plane hardens `etcd` (`EncryptionConfiguration` KMS v2 + mTLS), `kube-apiserver` (`--anonymous-auth=false` + audit policy), and `kubelet` (`--anonymous-auth=false`, `Webhook` authz, `readOnlyPort: 0`); workloads enforce pod-to-pod mTLS (Istio/Cilium), `ResourceQuota`/`LimitRange`, explicit Gateway API `ReferenceGrant`, and eBPF runtime detection (Falco/Tetragon) (`CLD-07`, `CLD-08`, `CLD-09`, `CLD-13`, `CLD-14`).
-- [ ] Dockerfiles use multi-stage minimal/distroless bases pinned by `@sha256:`, non-root `USER`, zero `ADD https://` or `curl | sh`, CRIU checkpoint/restore disabled for untrusted workloads, and `containerd`/`runc` nodes patched past `CVE-2026-156993` / `CVE-2026-151720` (`CLD-12`).
+- [ ] Cluster admission policies (`pod-security.kubernetes.io/enforce: restricted` + Kyverno/OPA/`ValidatingAdmissionPolicy` with `failurePolicy: Fail` checking `containers`, `initContainers`, and `ephemeralContainers` with regex `@sha256:` digest matching) verify Cosign image signatures and restrict policy CRD authorship to cluster admins (`CLD-09`, `CLD-12`).
+- [ ] Control plane hardens `etcd` (`EncryptionConfiguration` KMS v2 + mTLS), `kube-apiserver` (`--anonymous-auth=false` + audit policy), and `KubeletConfiguration` (`anonymous.enabled: false`, `Webhook` authz, `readOnlyPort: 0`); workloads enforce pod-to-pod mTLS (Istio/Cilium), `ResourceQuota`/`LimitRange`, explicit GA `gateway.networking.k8s.io/v1` `ReferenceGrant`, and eBPF runtime detection (Falco/Tetragon) (`CLD-07`, `CLD-08`, `CLD-09`, `CLD-13`, `CLD-14`).
+- [ ] Dockerfiles use multi-stage minimal/distroless bases pinned by `@sha256:`, `--chown=0:0 --chmod=0555` binaries with non-root `USER`, zero `ADD https://` or `curl | sh`, isolated rootless BuildKit per job, CRIU checkpoint/restore disabled for untrusted workloads, and `containerd`/`runc` nodes patched past `CVE-2026-156993` / `CVE-2026-151720` (`CLD-12`).

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-26",
+  "last_updated": "2026-12-31",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -13,7 +13,7 @@
   "ecosystems": {
     "iac_and_gitops": {
       "packages": {
-        "opentofu": "1.13.13",
+        "opentofu": "1.13.14",
         "helm_v4": "4.3.3",
         "helm_v3": "3.22.2",
         "argo_cd_v3": "3.6.7",
