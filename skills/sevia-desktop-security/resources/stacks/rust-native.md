@@ -65,11 +65,12 @@
 
   // On wry::WebViewBuilder (parse via url::Url — never raw prefix .starts_with(); note Windows maps custom schemes to http://<scheme>.localhost):
   // .with_devtools(cfg!(debug_assertions))
-  // .with_new_window_req_handler(|_| false)
+  // .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
   // .with_navigation_handler(|raw| {
   //     url::Url::parse(&raw).is_ok_and(|u| {
-  //         (u.scheme() == "app" && u.host_str() == Some("localhost") && u.port().is_none())
-  //             || (cfg!(windows) && u.scheme() == "http" && u.host_str() == Some("app.localhost") && u.port().is_none())
+  //         u.username().is_empty() && u.password().is_none()
+  //             && ((u.scheme() == "app" && u.host_str() == Some("localhost") && u.port().is_none())
+  //                 || (cfg!(windows) && u.scheme() == "http" && u.host_str() == Some("app.localhost") && u.port().is_none()))
   //     })
   // })
   ```

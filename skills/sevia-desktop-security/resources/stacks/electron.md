@@ -28,7 +28,7 @@
 ### Production `@electron/fuses`, Linux ASAR Caveat & `asarUnpack` Gap (`DSK-13`, `DSK-16`)
 
 - **Tell:** Shipping packaged Electron apps with default fuses (leaving `ELECTRON_RUN_AS_NODE=1` and `NODE_OPTIONS` active), omitting `OnlyLoadAppFromAsar`, assuming ASAR integrity protects Linux builds, or unpacking sensitive scripts/helpers into `app.asar.unpacked` via broad `asarUnpack` rules.
-- **Why:** Without fuses, any local process can hijack a signed Electron binary via `ELECTRON_RUN_AS_NODE=1` or `NODE_OPTIONS=--require=...` and inherit its OS permissions (e.g., macOS TCC camera/microphone/files). Embedded ASAR integrity (`EnableEmbeddedAsarIntegrityValidation`) is enforced on **macOS and Windows only (not Linux)**, and loose files inside `app.asar.unpacked` (native `.node` addons/helpers) live outside `app.asar` and are **not covered** by ASAR header hashes (`DSK-13`, `DSK-16`).
+- **Why:** Without fuses, any local process can hijack a signed Electron binary via `ELECTRON_RUN_AS_NODE=1` or `NODE_OPTIONS=--require=...` and inherit its OS permissions (e.g., macOS TCC camera/microphone/files). Embedded ASAR integrity (`EnableEmbeddedAsarIntegrityValidation`) is enforced on **macOS and Windows only (not Linux)**, loose files inside `app.asar.unpacked` (native `.node` addons/helpers) live outside `app.asar` and are **not covered** by ASAR header hashes, and `EnableCookieEncryption` encrypts Chromium's HTTP cookie database only—**not** `localStorage`, `IndexedDB`, or app JSON files (`DSK-13`, `DSK-16`).
 - **Fix:** Flip all production fuses at packaging time (`@electron-forge/plugin-fuses` or `electron-builder` `afterPack`), disable `GrantFileProtocolExtraPrivileges` when serving via `app://`, keep `asarUnpack` minimal (relying on full-bundle OS signing/notarization for `.node` addons), and use signed Flatpak/strict Snap/distro packages for integrity on Linux (`DSK-13`, `DSK-16`):
   ```js
   // forge.config.js (production fuses)
@@ -57,24 +57,32 @@
 - **Why:** Compromised iframes or navigated pages can invoke privileged `ipcMain` channels unless `senderFrame === mainFrame` is enforced. In unpatched Electron builds, a Service Worker in the same session could spoof `executeJavaScript()` IPC replies (`CVE-2026-34778`). In `setPermissionCheckHandler`, `webContents` can be **`null`**, and iframe origin-attribution bugs (`CVE-2026-70599`, `CVE-2026-34777`, `CVE-2026-114121`, `CVE-2026-113800`, `CVE-2026-113798`) misattributed iframe permission checks to the main frame. Popups opened from links or sandboxed iframes dropped inherited `session`, `webPreferences`, `SameSite`, and HTML sandbox flags (`GHSA-9vrx-2w5f-5mw4`, `CVE-2026-113796`, `CVE-2026-102673`, `CVE-2026-102674`, `CVE-2026-70608`), while HTTP redirects could follow into local file loaders (`CVE-2026-70605`) (`DSK-02`, `DSK-07`).
 - **Fix:** Validate `!mainWindow.isDestroyed()` and non-null `event.senderFrame === mainWindow.webContents.mainFrame` + exact origin on every IPC handler; avoid security decisions from `executeJavaScript()` return values; pair `setPermissionRequestHandler` with a null-safe `setPermissionCheckHandler` checking `details.securityOrigin` / `requestingOrigin`; disable DevTools in production (`CVE-2026-70611`); and enforce strict allowlists in `will-navigate`, `will-redirect`, `will-attach-webview`, and `setWindowOpenHandler` (`{ action: 'deny' }` or explicitly locked `overrideBrowserWindowOptions`) (`DSK-02`, `DSK-07`):
   ```js
+  // Custom non-special schemes (e.g., app://) yield url.origin === 'null' in Node.js URL; validate parsed components directly
+  function isTrustedAppUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl) return false;
+    try {
+      const url = new URL(rawUrl);
+      return url.protocol === 'app:' && url.hostname === 'bundle' && !url.port && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  }
+
   function assertTrustedMainFrame(event, mainWindow) {
     if (!mainWindow || mainWindow.isDestroyed() || !event.senderFrame || event.senderFrame !== mainWindow.webContents.mainFrame) {
       throw new Error('Blocked non-main-frame IPC caller');
     }
-    let url;
-    try {
-      url = new URL(event.senderFrame.url);
-    } catch {
-      throw new Error('Blocked malformed IPC origin');
-    }
-    if (url.origin !== 'app://bundle') {
+    if (!isTrustedAppUrl(event.senderFrame.url)) {
       throw new Error('Blocked untrusted IPC origin');
     }
   }
 
   session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
-    const origin = details?.securityOrigin || requestingOrigin || '';
-    return origin === 'app://bundle' && ALLOWED_PERMISSIONS.has(permission);
+    // Do NOT fall back to requestingOrigin when details.securityOrigin is explicitly '' (opaque/sandboxed iframe)
+    const rawOrigin = details && Object.prototype.hasOwnProperty.call(details, 'securityOrigin')
+      ? details.securityOrigin
+      : requestingOrigin;
+    return isTrustedAppUrl(rawOrigin) && ALLOWED_PERMISSIONS.has(permission);
   });
 
   webContents.on('will-redirect', (event, url) => {
@@ -92,7 +100,7 @@
 ### Custom `protocol.handle()`, `will-download` Traversal & `openExternal` / `openPath` Safety (`DSK-02`, `DSK-05`)
 
 - **Tell:** Slicing `request.url` straight into `path.join` + `net.fetch`, registering custom fetchable protocols (`supportFetchAPI: true`, `protocol.handle`, or `protocol.registerSource`) without `corsEnabled: true`, passing `item.getFilename()` from `session.on('will-download')` directly into `path.join(dir, item.getFilename())` + `item.setSavePath()`, passing unvalidated URLs to `shell.openExternal()`, or passing strings with unchecked NUL bytes/traversal to `shell.openPath()`.
-- **Why:** Uncanonicalized `protocol.handle()` URLs allow `../` arbitrary local file reads. Omitting `corsEnabled: true` on fetch-capable or source-registered custom protocols enabled cross-origin reads (`GHSA-5q23-9fhh-mfv4`, `CVE-2026-102675`, `CVE-2026-70604`). Untrusted `Content-Disposition` filenames in `will-download` can contain traversal segments or Windows reserved names (`../`, `..\\`), overwriting startup files via `item.setSavePath()`. Unvalidated `shell.openExternal()` launches `file:`, `smb:`, `ms-msdt:`, or UNC paths, and embedded NUL bytes bypassed `shell.openPath()` path checks (`CVE-2026-70603`) (`DSK-02`, `DSK-05`).
+- **Why:** Uncanonicalized `protocol.handle()` URLs allow `../` arbitrary local file reads, and unpatched `protocol.registerSource()` followed ASAR links outside the served root directory (keep Electron patched per `baselines.json`). Omitting `corsEnabled: true` on fetch-capable or source-registered custom protocols enabled cross-origin reads (`GHSA-5q23-9fhh-mfv4`, `CVE-2026-102675`, `CVE-2026-70604`). Untrusted `Content-Disposition` filenames in `will-download` can contain traversal segments or Windows reserved names (`../`, `..\\`), overwriting startup files via `item.setSavePath()`. Unvalidated `shell.openExternal()` launches `file:`, `smb:`, `ms-msdt:`, or UNC paths, and embedded NUL bytes bypassed `shell.openPath()` path checks (`CVE-2026-70603`) (`DSK-02`, `DSK-05`).
 - **Fix:** Register app schemes with `{ standard: true, secure: true, corsEnabled: true }`, canonicalize both `safeRoot` and target paths via `decodeURIComponent` + `fs.realpathSync` and enforce `resolvedPath === realSafeRoot || resolvedPath.startsWith(realSafeRoot + path.sep)` before `net.fetch(pathToFileURL(resolvedPath).toString())`, sanitize `will-download` targets with `path.basename` + reserved-name rejection + `realpathSync` containment before `item.setSavePath()`, reject NUL bytes (`\0`) and verify containment before `shell.openPath()`, and parse `shell.openExternal()` targets with `new URL(raw)` allowing only `https:` (and `mailto:` if required) (`DSK-02`, `DSK-05`).
 
 ### Deep-Link `second-instance`, `setAsDefaultProtocolClient`, `moveToApplicationsFolder` & `setLoginItemSettings` (`DSK-05`, `DSK-08`)
@@ -105,16 +113,20 @@
 
 - **Tell:** Relying on `safeStorage.isEncryptionAvailable()` alone on Linux without checking `getSelectedStorageBackend()`, omitting Ed25519 manifest signing (`updateManifestPublicKey`) in `electron-updater`, or shipping unpatched Electron / `electron-builder` / `builder-util-runtime` / `app-builder-lib` releases (`CVE-2024-39698`, `CVE-2026-54673`, `CVE-2026-54672`).
 - **Why:** On Linux without GNOME Keyring/KWallet, `safeStorage.isEncryptionAvailable()` still returns `true` while silently falling back to `basic_text` (a hardcoded key). Unpatched `builder-util-runtime` leaked `PRIVATE-TOKEN` and mixed-case `Authorization` headers across cross-origin update redirects (`CVE-2026-54673`), unpatched `app-builder-lib` injected empty `LD_LIBRARY_PATH` segments in Linux AppImages (`CVE-2026-54672`), and outdated Electron builds expose macOS ASAR integrity bypasses (`GHSA-296p-m29w-w257`), Squirrel.Mac update races (`CVE-2026-102672`), and renderer sandbox escapes (`DSK-03`, `DSK-04`, `DSK-09`, `DSK-12`).
-- **Fix:** Reject `basic_text` explicitly on Linux before storing secrets, configure `updateManifestPublicKey` (Ed25519) + Windows publisher verification in `electron-updater`, keep Electron and `electron-builder` toolchains current, and verify lockfiles via `npm audit` on every release (`DSK-03`, `DSK-04`, `DSK-09`, `DSK-12`):
+- **Fix:** Reject both `basic_text` and `unknown` explicitly on Linux (after `app.whenReady()`) before storing secrets, configure `updateManifestPublicKey` (Ed25519) + Windows publisher verification in `electron-updater`, keep Electron and `electron-builder` toolchains current per `baselines.json`, and verify lockfiles via `npm audit` on every release (`DSK-03`, `DSK-04`, `DSK-09`, `DSK-12`):
   ```js
   const { safeStorage } = require('electron');
 
+  // Call only after app.whenReady() so Linux backend detection has completed
   function assertSecureDesktopVault() {
     if (!safeStorage.isEncryptionAvailable()) {
       throw new Error('OS credential encryption unavailable');
     }
-    if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
-      throw new Error('Refusing basic_text fallback: install GNOME Keyring (libsecret) or KWallet');
+    if (process.platform === 'linux') {
+      const backend = safeStorage.getSelectedStorageBackend();
+      if (backend === 'basic_text' || backend === 'unknown') {
+        throw new Error(`Refusing insecure safeStorage backend (${backend}): require GNOME Keyring (libsecret) or KWallet`);
+      }
     }
   }
   ```

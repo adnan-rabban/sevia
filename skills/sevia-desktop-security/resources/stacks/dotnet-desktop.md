@@ -8,9 +8,9 @@
 
 ### Unsafe Binary & Polymorphic Deserialization (`BinaryFormatter` & `TypeNameHandling`) (`DSK-02`, `DA1`/`DA2`, CWE-502)
 
-- **Tell:** Instantiating `BinaryFormatter`, `SoapFormatter`, `NetDataContractSerializer`, `LosFormatter`, or `ObjectStateFormatter` to read local project files, clipboard data, drag-and-drop payloads, or IPC streams, or configuring `Newtonsoft.Json` with `TypeNameHandling.All`, `.Auto`, `.Objects`, or `.Arrays` without a strict allowlisting `ISerializationBinder`.
-- **Why:** Opening a malicious `.proj`, `.bak`, or IPC payload triggers arbitrary CLR gadget chains and immediate local RCE under the desktop user's account (`BinaryFormatter` is obsolete and removed from modern .NET 9/10 runtimes due to irremediable RCE risk) (`DSK-02`).
-- **Fix:** Migrate entirely to `System.Text.Json` with strongly typed DTOs (using `[JsonDerivedType]` closed allowlists for polymorphism), or keep `TypeNameHandling = TypeNameHandling.None` in `Newtonsoft.Json` (`DSK-02`):
+- **Tell:** Instantiating `BinaryFormatter`, `SoapFormatter`, `NetDataContractSerializer`, `LosFormatter`, or `ObjectStateFormatter` to read local project files, clipboard data, drag-and-drop payloads, or IPC streams; configuring `Newtonsoft.Json` with `TypeNameHandling.All`, `.Auto`, `.Objects`, or `.Arrays` without a strict allowlisting `ISerializationBinder`; or parsing untrusted XML project files with `XmlDocument` / `XmlReader` using a non-null `XmlResolver` or `DtdProcessing.Parse`.
+- **Why:** Opening a malicious `.proj`, `.bak`, or IPC payload triggers arbitrary CLR gadget chains and immediate local RCE under the desktop user's account (`BinaryFormatter` is obsolete and removed from modern .NET 9/10 runtimes due to irremediable RCE risk), while DTD/XXE expansion reads local files or leaks NTLM hashes (`DSK-02`).
+- **Fix:** Migrate entirely to `System.Text.Json` with strongly typed DTOs (using `[JsonDerivedType]` closed allowlists for polymorphism), keep `TypeNameHandling = TypeNameHandling.None` in `Newtonsoft.Json`, and configure XML parsers with `DtdProcessing = DtdProcessing.Prohibit` and `XmlResolver = null` (`DSK-02`):
   ```csharp
   using System.Text.Json;
   using System.Text.Json.Serialization;
@@ -20,8 +20,17 @@
   public abstract record WorkspaceBlock;
   public sealed record NoteBlock(string Title, string Body) : WorkspaceBlock;
 
-  var options = new JsonSerializerOptions { MaxDepth = 32, PropertyNameCaseInsensitive = false };
-  var block = JsonSerializer.Deserialize<WorkspaceBlock>(untrustedJson, options);
+  public static class WorkspaceCodec
+  {
+      private static readonly JsonSerializerOptions Options = new()
+      {
+          MaxDepth = 32,
+          PropertyNameCaseInsensitive = false,
+      };
+
+      public static WorkspaceBlock? Parse(string untrustedJson) =>
+          JsonSerializer.Deserialize<WorkspaceBlock>(untrustedJson, Options);
+  }
   ```
 
 ### Untrusted XAML Loading (`XamlReader.Load` / `AvaloniaRuntimeXamlLoader`) (`DSK-01`, `DSK-02`, `DA1`, CWE-94)
@@ -49,11 +58,11 @@
   using var proc = Process.Start(psi);
   ```
 
-### Per-User DPAPI, Credential Manager & Strict TLS Validation (`DSK-03`, `DSK-07`, `DA3`/`DA7`, CWE-295 / CWE-312)
+### Per-User DPAPI, Local IPC (`NamedPipeServerStream`), Credential Manager & Strict TLS (`DSK-03`, `DSK-06`, `DSK-07`, `DA3`/`DA7`, CWE-295 / CWE-312)
 
-- **Tell:** Storing API tokens in plaintext `appsettings.json` / `%APPDATA%\*.json` / `Properties.Settings.Default`, calling `ProtectedData.Protect(..., DataProtectionScope.LocalMachine)` for per-user secrets, or attaching `HttpClientHandler.DangerousAcceptAnyServerCertificateValidator` (or `(_, _, _, _) => true`) in release builds.
-- **Why:** `LocalMachine` DPAPI lets any local user or low-privilege process on the host decrypt the secret; disabling TLS validation allows trivial MitM interception of enterprise APIs and auto-updates (`DSK-03`, `DSK-07`).
-- **Fix:** Encrypt per-user secrets with `DataProtectionScope.CurrentUser` + non-empty application entropy (or Windows Credential Manager / macOS Keychain / Linux Secret Service on Avalonia), and keep default OS certificate validation enabled in `SocketsHttpHandler`/`HttpClientHandler` (`DSK-03`, `DSK-07`):
+- **Tell:** Storing API tokens in plaintext `appsettings.json` / `%APPDATA%\*.json` / `Properties.Settings.Default`, calling `ProtectedData.Protect(..., DataProtectionScope.LocalMachine)` for per-user secrets, opening `NamedPipeServerStream` without `PipeOptions.CurrentUserOnly` / explicit `PipeSecurity` ACLs, or attaching `HttpClientHandler.DangerousAcceptAnyServerCertificateValidator` (or `(_, _, _, _) => true`) or leaving `CheckCertificateRevocationList = false` (the .NET default) on sensitive TLS clients in release builds.
+- **Why:** `LocalMachine` DPAPI lets any local user or low-privilege process on the host decrypt the secret; default `NamedPipeServerStream` grants broad access across local users and remote SMB clients; disabling TLS validation or omitting CRL/OCSP revocation checks allows MitM interception or acceptance of revoked server certificates (`DSK-03`, `DSK-06`, `DSK-07`).
+- **Fix:** Encrypt per-user secrets with `DataProtectionScope.CurrentUser` + non-empty application entropy (or Windows Credential Manager / macOS Keychain / Linux Secret Service on Avalonia), harden local Named Pipes with `PipeOptions.CurrentUserOnly` (or `NamedPipeServerStreamAcl.Create` with a current-user `PipeSecurity` DACL and `PipeOptions.FirstPipeInstance`), and keep default OS certificate validation active with `CheckCertificateRevocationList = true` in `SocketsHttpHandler`/`HttpClientHandler` (`DSK-03`, `DSK-06`, `DSK-07`):
   ```csharp
   using System.Security.Cryptography;
 
@@ -78,9 +87,9 @@
 
 ## .NET Desktop Security Checklist
 
-- [ ] Zero usage of `BinaryFormatter`, `SoapFormatter`, `NetDataContractSerializer`, `LosFormatter`, `ObjectStateFormatter`, or unsafe `TypeNameHandling` (`All`/`Auto`/`Objects`/`Arrays`); deserialization uses `System.Text.Json` with strict DTOs (`DSK-02`).
+- [ ] Zero usage of `BinaryFormatter`, `SoapFormatter`, `NetDataContractSerializer`, `LosFormatter`, `ObjectStateFormatter`, unsafe `TypeNameHandling` (`All`/`Auto`/`Objects`/`Arrays`), or DTD/XXE-enabled XML parsers (`DtdProcessing.Prohibit`, `XmlResolver = null`); deserialization uses `System.Text.Json` with strict DTOs (`DSK-02`).
 - [ ] `XamlReader.Load` is never invoked on external, downloaded, or user-editable files (`DSK-02`).
 - [ ] Subprocesses use `UseShellExecute = false` and `ProcessStartInfo.ArgumentList` with `--` delimiters; external URL launches validate `https:` scheme (`DSK-02`, `DSK-05`).
-- [ ] Per-user secrets use `DataProtectionScope.CurrentUser` (or OS Credential Manager/Keychain) and release `HttpClient` never uses `DangerousAcceptAnyServerCertificateValidator` (`DSK-03`, `DSK-07`).
+- [ ] Per-user secrets use `DataProtectionScope.CurrentUser` (or OS Credential Manager/Keychain), local Named Pipes enforce `PipeOptions.CurrentUserOnly` / `NamedPipeServerStreamAcl.Create`, and release `HttpClient` sets `CheckCertificateRevocationList = true` without `DangerousAcceptAnyServerCertificateValidator` (`DSK-03`, `DSK-06`, `DSK-07`).
 - [ ] WebView2 startup scrubs `WEBVIEW2_*` env vars, restricts virtual host mappings, and validates origins in `NavigationStarting`/`WebMessageReceived` (`DSK-01`, `DSK-07`).
 - [ ] `app.manifest` runs `asInvoker`, updates use signed HTTPS Velopack/MSIX releases, and `dotnet list package --vulnerable` passes in CI (`DSK-04`, `DSK-08`, `DSK-12`).

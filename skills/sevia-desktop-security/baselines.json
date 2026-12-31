@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-26",
+  "last_updated": "2026-12-30",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -13,7 +13,7 @@
   "ecosystems": {
     "electron": {
       "packages": {
-        "electron": "45.8.2",
+        "electron": "45.8.3",
         "app_builder_lib": "26.18.0"
       },
       "audit_command": "npm audit --json"
@@ -32,13 +32,13 @@
     },
     "updaters": {
       "packages": {
-        "sparkle": "2.11.1",
+        "sparkle": "2.11.2",
         "velopack": "1.2.161"
       },
       "manual_review_metadata": {
         "native_updaters": {
-          "last_reviewed": "2026-12-26",
-          "scope": "Sparkle 2 (macOS EdDSA/XPC, post-GHSA-gp69-q8j4-86h7) and Velopack (Windows/cross-platform) verified via GitHub Releases and NuGet"
+          "last_reviewed": "2026-12-30",
+          "scope": "Sparkle 2 (macOS EdDSA/XPC, post-GHSA-gp69-q8j4-86h7 & GHSA-x8vx-9cjg-vr2f) and Velopack (Windows/cross-platform) verified via GitHub Releases and NuGet"
         }
       }
     }

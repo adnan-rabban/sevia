@@ -48,6 +48,7 @@ const PROJECT_MANIFEST_NAMES = new Set([
   'build.sbt',
   'wails.json',
   'tauri.conf.json',
+  'tauri.conf.toml',
 ]);
 function isProjectManifestEntry(entry) {
   if (PROJECT_MANIFEST_NAMES.has(entry.name)) return true;
@@ -86,6 +87,9 @@ const CODE_EXTS = new Set([
   '.dart',
   '.qml',
   '.py',
+  '.java',
+  '.kt',
+  '.kts',
   '.entitlements',
   '.plist',
   '.policy',
@@ -122,13 +126,17 @@ const C_STYLE_COMMENT_EXTS = new Set([
   '.go',
   '.dart',
   '.qml',
+  '.java',
+  '.kt',
+  '.kts',
 ]);
-const NATIVE_WIN_EXTS = new Set(['.c', '.cpp', '.h', '.hpp', '.cs', '.rs']);
+const NATIVE_WIN_EXTS = new Set(['.c', '.cc', '.cpp', '.cxx', '.h', '.hpp', '.hxx', '.cs', '.rs']);
 const APPLE_DESKTOP_EXTS = new Set(['.entitlements', '.plist', '.swift', '.m', '.mm']);
-const XML_COMMENT_EXTS = new Set(['.entitlements', '.plist', '.policy', '.manifest', '.wxs', '.wixproj']);
-const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml', '.py', '.toml']);
+const XML_COMMENT_EXTS = new Set(['.entitlements', '.plist', '.policy', '.manifest', '.wxs', '.wixproj', '.xml', '.csproj', '.xaml', '.config']);
+const HASH_COMMENT_EXTS = new Set(['.yml', '.yaml', '.py', '.toml', '.pro', '.spec', '.conf', '.cfg']);
+const NO_SPACE_HASH_EXTS = new Set(['.py', '.toml', '.pro', '.spec']);
 const FLATPAK_MANIFEST_RE = /(?:^|\/)flatpak\/.+\.(?:json|ya?ml)$|flatpak[^/]*\.(?:json|ya?ml)$/i;
-const REVERSE_DNS_FLATPAK_RE = /^(?:com|org|io|net|app|dev|me|edu|gov)\.[a-z0-9_-]+\.[a-z0-9_.-]+\.(?:json|ya?ml)$/i;
+const REVERSE_DNS_FLATPAK_RE = /^[a-z]{2,12}\.[a-z0-9_-]+\.[a-z0-9_.-]+\.(?:json|ya?ml)$/i;
 const FLATPAK_ID_KEY_RE = /["']?(?:app-id|id)["']?\s*:/;
 const FLATPAK_FINISH_ARGS_RE = /["']?finish-args["']?\s*:/;
 
@@ -1217,7 +1225,7 @@ function analyzeShellCommandTokens(cmdTokens, hits) {
   }
 }
 
-function scanShellRange(codeLines, startIdx, endIdx, hits, heredocIndexRef, depth) {
+function scanShellRange(codeLines, startIdx, endIdx, hits, heredocIndexRef, depth, passiveLines = null) {
   let i = startIdx;
   while (i < endIdx) {
     const raw = codeLines[i];
@@ -1244,18 +1252,20 @@ function scanShellRange(codeLines, startIdx, endIdx, hits, heredocIndexRef, dept
     const joinedText = joinedParts.join('\n');
     const pendingHeredocs = extractHeredocDelimiters(joinedText);
 
-    const streams = tokenizeShellCommandGroup(joinedText, lineNumbers);
-    for (const tokens of streams) {
-      let cmd = [];
-      for (const tk of tokens) {
-        if (tk.sep) {
-          if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
-          cmd = [];
-        } else {
-          cmd.push(tk);
+    if (hits) {
+      const streams = tokenizeShellCommandGroup(joinedText, lineNumbers);
+      for (const tokens of streams) {
+        let cmd = [];
+        for (const tk of tokens) {
+          if (tk.sep) {
+            if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
+            cmd = [];
+          } else {
+            cmd.push(tk);
+          }
         }
+        if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
       }
-      if (cmd.length > 0) analyzeShellCommandTokens(cmd, hits);
     }
 
     for (const hd of pendingHeredocs) {
@@ -1266,8 +1276,12 @@ function scanShellRange(codeLines, startIdx, endIdx, hits, heredocIndexRef, dept
       let closeIdx = exactHit;
       if (tabHit >= 0 && (closeIdx < 0 || tabHit < closeIdx)) closeIdx = tabHit;
       if (closeIdx >= i && closeIdx < endIdx) {
-        if (!hd.skipBody && depth < MAX_HEREDOC_SCAN_DEPTH) {
-          scanShellRange(codeLines, i, closeIdx, hits, heredocIndexRef, depth + 1);
+        if (hd.skipBody) {
+          if (passiveLines) {
+            for (let p = i; p < closeIdx; p++) passiveLines.add(p);
+          }
+        } else if (depth < MAX_HEREDOC_SCAN_DEPTH) {
+          scanShellRange(codeLines, i, closeIdx, hits, heredocIndexRef, depth + 1, passiveLines);
         }
         i = closeIdx + 1;
       }
@@ -1275,9 +1289,17 @@ function scanShellRange(codeLines, startIdx, endIdx, hits, heredocIndexRef, dept
   }
 }
 
+function getPassiveShellHeredocLines(codeLines, fileCtx) {
+  if (fileCtx && fileCtx.passiveShellHeredocLines) return fileCtx.passiveShellHeredocLines;
+  const passiveLines = new Set();
+  scanShellRange(codeLines, 0, codeLines.length, null, { index: null }, 0, passiveLines);
+  if (fileCtx) fileCtx.passiveShellHeredocLines = passiveLines;
+  return passiveLines;
+}
+
 function scanShellOllamaExposure(codeLines) {
   const hits = [];
-  scanShellRange(codeLines, 0, codeLines.length, hits, { index: null }, 0);
+  scanShellRange(codeLines, 0, codeLines.length, hits, { index: null }, 0, null);
   return hits;
 }
 
@@ -1286,10 +1308,12 @@ function scanOllamaDockerExposure(codeLines, ext, base) {
   if (ext === '.sh' || ext === '.bash') return scanShellOllamaExposure(codeLines);
   return [];
 }
+const INFO_PLIST_RE = /(?:^|[-_A-Za-z0-9])Info(?:-[A-Za-z0-9_.]+)?\.plist$/i;
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
-const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
+const MACOS_PLIST_CONTENT_RE =
+  /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass|SUFeedURL|SUPublicEDKey|LSUIElement|LSApplicationCategoryType|NSAppleScriptEnabled)\s*<\/key>/i;
 const ELECTRON_CONTEXT_RE =
-  /\b(?:BrowserWindow|WebContentsView|webPreferences|electron|webviewTag|contextIsolation|nodeIntegration|preload|webSecurity|allowRunningInsecureContent)\b/;
+  /\b(?:BrowserWindow|WebContentsView|webPreferences|electron|webviewTag|contextIsolation|nodeIntegration|webSecurity|allowRunningInsecureContent|ipcMain|ipcRenderer|contextBridge)\b|\bpreload\s*:/;
 const JS_REGEX_PREV_KEYWORDS = new Set([
   'return',
   'case',
@@ -1331,25 +1355,241 @@ const RED_FLAGS_NOTE =
 const ENTRY_POINT_PATTERNS = [
   {
     type: 'desktop_ipc_or_preload',
-    regex: /\b(?:ipcMain\.(?:handle|handleOnce|on|once)|ipcRenderer\.(?:invoke|send|sendSync|postMessage|on|once)|contextBridge\.exposeInMainWorld|utilityProcess|senderFrame|executeJavaScript|NSXPCConnection|setCodeSigningRequirement|LOCAL_PEERTOKEN|LOCAL_PEERPID|NSDistributedNotificationCenter|CreateNamedPipe[AW]?|SO_PEERCRED|send_destination|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|WKScriptMessageHandler|with_ipc_handler|with_custom_protocol|register_(?:asynchronous_)?uri_scheme_protocol|TcpListener::bind|BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|TypeNameHandling|XamlReader\.Load|UseShellExecute|QWebChannel|QProcess|QSettings|QQmlApplicationEngine|AssetServer|BrowserOpenURL|mcpServers|bincode::deserialize)\b|#\[tauri::command\]|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\b/,
+    regex: /\b(?:ipcMain\.(?:handle|handleOnce|on|once)|ipcRenderer\.(?:invoke|send|sendSync|postMessage|on|once)|contextBridge\.exposeInMainWorld|utilityProcess|senderFrame|executeJavaScript|NSXPCConnection|setCodeSigningRequirement|LOCAL_PEERTOKEN|LOCAL_PEERPID|NSDistributedNotificationCenter|CreateNamedPipe[AW]?|NamedPipeServerStream(?:Acl)?|UnixListener::bind|QLocalServer|SO_PEERCRED|send_destination|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|WKScriptMessageHandler|with_ipc_handler|with_custom_protocol|register_(?:asynchronous_)?uri_scheme_protocol|TcpListener::bind|BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|TypeNameHandling|XamlReader\.Load|UseShellExecute|QWebChannel|QProcess|QSettings|QQmlApplicationEngine|AssetServer|BrowserOpenURL|mcpServers|bincode::deserialize|JSObject\.setMember|ObjectInputStream|XMLDecoder|CefMessageRouter|pickle\.loads?|yaml\.load)\b|#\[tauri::command\]|\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked(?:_mut)?\b/,
   },
   {
     type: 'desktop_webview_or_window',
-    regex: /\b(?:BrowserWindow|WebContentsView|nodeIntegration|contextIsolation|webSecurity|webviewTag|commandLineSwitches|appendSwitch|appendArgument|onHeadersReceived|will-navigate|will-redirect|will-attach-webview|setWindowOpenHandler|setPermissionRequestHandler|setPermissionCheckHandler|setCertificateVerifyProc|certificate-error|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|WEBVIEW2_BROWSER_EXECUTABLE_FOLDER|WEBVIEW2_USER_DATA_FOLDER|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS|CoreWebView2|assetProtocol|withGlobalTauri|scopeRedirects|WebViewBuilder|with_navigation_handler|with_new_window_req_handler|with_devtools|eframe::run_native|QtWebEngine|QWebEngineView|QWebEngineSettings|LocalContentCanAccessRemoteUrls|QTWEBENGINE_DISABLE_SANDBOX|QTWEBENGINE_CHROMIUM_FLAGS|ignoreSslErrors)\b|\.starts_with\(\s*"(?:https?:\/\/[a-z0-9_-]+\.localhost|app:\/\/|tauri:\/\/|wails:\/\/)/,
+    regex: /\b(?:BrowserWindow|WebContentsView|nodeIntegration|contextIsolation|webSecurity|webviewTag|commandLineSwitches|appendSwitch|appendArgument|onHeadersReceived|will-navigate|will-redirect|will-attach-webview|setWindowOpenHandler|setPermissionRequestHandler|setPermissionCheckHandler|setCertificateVerifyProc|certificate-error|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS|WEBVIEW2_BROWSER_EXECUTABLE_FOLDER|WEBVIEW2_USER_DATA_FOLDER|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS|CoreWebView2|assetProtocol|withGlobalTauri|scopeRedirects|WebViewBuilder|with_navigation_handler|with_new_window_req_handler|with_devtools|eframe::run_native|QtWebEngine|QWebEngineView|QWebEngineSettings|QWebEngineUrlSchemeHandler|QDataStream|LocalContentCanAccessRemoteUrls|QTWEBENGINE_DISABLE_SANDBOX|QTWEBENGINE_CHROMIUM_FLAGS|ignoreSslErrors)\b|\.starts_with\(\s*"(?:https?:\/\/[a-z0-9_-]+\.localhost|app:\/\/|tauri:\/\/|wails:\/\/)/,
   },
   {
     type: 'desktop_credential_or_storage',
-    regex: /\b(?:safeStorage|getSelectedStorageBackend|CryptProtectData|ProtectedData\.Protect|CRYPTPROTECT_LOCAL_MACHINE|DataProtectionScope|SecItemAdd|SecItemCopyMatching|kSecUseDataProtectionKeychain|kSecAttrAccessible|plugin-store|tauri_plugin_store|keyring::Entry|arboard::Clipboard|PR_SET_DUMPABLE|ExcludeClipboardContentFromMonitorProcessing|ConcealedType|WDA_EXCLUDEFROMCAPTURE)\b/,
+    regex: /\b(?:safeStorage|getSelectedStorageBackend|CryptProtectData|ProtectedData\.Protect|CRYPTPROTECT_LOCAL_MACHINE|DataProtectionScope|SecItemAdd|SecItemCopyMatching|kSecUseDataProtectionKeychain|kSecAttrAccessible|plugin-store|tauri_plugin_store|keyring::Entry|ChainerBackend|java\.util\.prefs\.Preferences|arboard::Clipboard|PR_SET_DUMPABLE|RLIMIT_CORE|x-kde-passwordManagerHint|ExcludeClipboardContentFromMonitorProcessing|ConcealedType|WDA_EXCLUDEFROMCAPTURE)\b/,
   },
   {
     type: 'desktop_protocol_or_updater',
-    regex: /\b(?:protocol\.handle|protocol\.registerSource|setAsDefaultProtocolClient|shell\.openExternal|shell\.openPath|ShellExecute(?:Ex)?[AW]?|NSWorkspace\.shared\.open|setSavePath|xdg-open|second-instance|open-url|moveToApplicationsFolder|setLoginItemSettings|autoUpdater|electron-updater|updateManifestPublicKey|allowDowngrades|dangerousInsecureTransportProtocol|SUFeedURL|SUPublicEDKey|LSFileQuarantineEnabled|open::that(?:_detached)?|webbrowser::open|self_update::backends|(?:astral_)?tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract)\b/,
+    regex: /\b(?:protocol\.handle|protocol\.registerSource|setAsDefaultProtocolClient|shell\.openExternal|shell\.openPath|ShellExecute(?:Ex)?[AW]?|NSWorkspace\.shared\.open|setSavePath|xdg-open|second-instance|open-url|moveToApplicationsFolder|setLoginItemSettings|autoUpdater|electron-updater|updateManifestPublicKey|allowDowngrades?|dangerousInsecureTransportProtocol|SUFeedURL|SUPublicEDKey|LSFileQuarantineEnabled|authorization_endpoint|open::that(?:_detached)?|webbrowser::open|self_update::backends|(?:astral_)?tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract)\b|opener:allow-open-path/,
   },
   {
     type: 'desktop_os_sandbox_or_privilege',
-    regex: /\b(?:FuseV1Options|EnableEmbeddedAsarIntegrityValidation|SetDefaultDllDirectories|LOAD_LIBRARY_SEARCH_SYSTEM32|ProcessImageLoadPolicy|FILE_FLAG_OPEN_REPARSE_POINT|GetFinalPathNameByHandleW|ImpersonateLoggedOnUser|CustomAction|SetWindowDisplayAffinity|SMAppService|SMJobBless|LaunchAgents|com\.apple\.security\.|allow_any|allow_inactive|libloading::Library::new|wasmtime::Engine|cap_std::fs::Dir|Command::new|ProcessStartInfo|OLLAMA_HOST|OLLAMA_ORIGINS)\b/,
+    regex: /\b(?:FuseV1Options|EnableEmbeddedAsarIntegrityValidation|SetDefaultDllDirectories|LOAD_LIBRARY_SEARCH_SYSTEM32|ProcessImageLoadPolicy|FILE_FLAG_OPEN_REPARSE_POINT|GetFinalPathNameByHandleW|ImpersonateLoggedOnUser|CustomAction|SetWindowDisplayAffinity|SMAppService|SMJobBless|LaunchAgents|com\.apple\.security\.|allow_any|allow_inactive|libloading::Library::new|wasmtime::Engine|cap_std::fs::Dir|Command::new|ProcessStartInfo|OLLAMA_HOST|OLLAMA_ORIGINS|_MEIPASS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|runFullTrust)\b|org\.a11y\.Bus/,
   },
 ];
+
+function hasUnclosedTernaryBefore(lineText, matchIdx) {
+  let quote = null;
+  let escaped = false;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let qMarks = 0;
+  let colons = 0;
+  for (let i = matchIdx - 1; i >= 0; i--) {
+    const ch = lineText[i];
+    if (quote) {
+      if (ch === quote) {
+        let bs = 0;
+        for (let b = i - 1; b >= 0 && lineText[b] === '\\'; b--) bs++;
+        if (bs % 2 === 0) quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === ')') {
+      parenDepth++;
+      continue;
+    }
+    if (ch === ']') {
+      bracketDepth++;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth++;
+      continue;
+    }
+    if (ch === '(') {
+      if (parenDepth > 0) {
+        parenDepth--;
+        continue;
+      }
+      break;
+    }
+    if (ch === '[') {
+      if (bracketDepth > 0) {
+        bracketDepth--;
+        continue;
+      }
+      break;
+    }
+    if (ch === '{') {
+      if (braceDepth > 0) {
+        braceDepth--;
+        continue;
+      }
+      break;
+    }
+    if (parenDepth > 0 || bracketDepth > 0 || braceDepth > 0) continue;
+    if (ch === ';' || ch === ',') break;
+    if (ch === ':' && lineText[i - 1] !== ':' && lineText[i + 1] !== ':') {
+      colons++;
+    } else if (ch === '?') {
+      const next = lineText[i + 1];
+      const prev = lineText[i - 1];
+      // Ignore optional chaining (?.) and nullish coalescing (??)
+      if (next === '.' || next === '?' || prev === '?') continue;
+      if (colons > 0) colons--;
+      else qMarks++;
+    }
+  }
+  return qMarks > 0;
+}
+
+function isNotTernaryColon(codeLines, idx, match) {
+  if (!match[0].includes(':')) return true;
+  return !hasUnclosedTernaryBefore(codeLines[idx], match.index);
+}
+
+function checkElectronCommandLineSwitches(codeLines, idx, match) {
+  const line = codeLines[idx];
+  if (hasUnclosedTernaryBefore(line, match.index)) return false;
+  const before = line.slice(0, match.index).trim();
+  if (/\b(?:interface|type)\b/.test(before)) return false;
+  const after = line.slice(match.index + match[0].length).trim();
+  // Skip TypeScript type annotations (string[], readonly string[], Array<string>) and empty arrays []
+  if (/^(?:readonly\s+)?(?:string\s*\[\]|Array\s*<|unknown\b|any\b|\[\s*\](?:\s*[,;}\)]|$))/.test(after)) return false;
+  return true;
+}
+
+function checkElectronCertErrorBypass(codeLines, idx, match, fileCtx) {
+  const line = codeLines[idx];
+  const matched = match[0];
+  if (/setCertificateVerifyProc/.test(matched)) {
+    // Check unconditional 0 approval in callback
+    const end = Math.min(codeLines.length, idx + 8);
+    const braceState = { depth: 0, sawOpen: false };
+    for (let look = idx; look < end; look++) {
+      const seg = look === idx ? codeLines[look].slice(match.index + matched.length) : codeLines[look];
+      if (!seg.trim()) continue;
+      if (/=>\s*0\b|\b[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*0\s*\)/.test(seg)) return true;
+      updateBraceDepth(seg, braceState);
+      if ((braceState.sawOpen && braceState.depth <= 0) || (!braceState.sawOpen && (braceState.depth < 0 || /;\s*$/.test(seg)))) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // Must be attached to .on / .once / .addListener (avoids FP on plain event-name string arrays)
+  const prefix = line.slice(Math.max(0, match.index - 40), match.index);
+  if (!/\.(?:on|once|addListener|prependListener)\s*\(\s*$/.test(prefix)) return false;
+
+  const cacheKey = `cert_miss:${idx}`;
+  if (fileCtx && fileCtx.failedLookaheadLines.has(cacheKey)) return false;
+
+  const tail = line.slice(match.index + matched.length);
+  // Extract 6th callback parameter name if declared inline: (e, wc, u, err, cert, allowCb) =>
+  let dynamicParam = null;
+  const sigMatch = /^\s*,\s*(?:async\s+)?(?:function\s*[A-Za-z0-9_$]*\s*)?\(([^)\n]{1,256})\)/.exec(tail);
+  if (sigMatch) {
+    const params = sigMatch[1].split(',').map((p) => p.trim().replace(/^\.\.\./, '').split(/[:=\s]/)[0]).filter(Boolean);
+    if (params.length >= 6 && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(params[5])) {
+      dynamicParam = params[5];
+    }
+  }
+  const cbNames = dynamicParam
+    ? new RegExp(`\\b(?:${dynamicParam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|cb|callback)\\s*\\(\\s*true\\s*\\)`)
+    : /\b(?:cb|callback|verify|done|allow|approve|accept|trust)\s*\(\s*true\s*\)/;
+
+  const end = Math.min(codeLines.length, idx + 8);
+  const braceState = { depth: 0, sawOpen: false };
+  let stoppedEarly = false;
+  let scannedChars = 0;
+  for (let look = idx; look < end; look++) {
+    const seg = look === idx ? tail : codeLines[look];
+    if (!seg.trim()) continue;
+    scannedChars += seg.length;
+    if (scannedChars > 16384) break;
+    if (cbNames.test(seg)) return true;
+    updateBraceDepth(seg, braceState);
+    if ((braceState.sawOpen && braceState.depth <= 0) || (!braceState.sawOpen && braceState.depth < 0)) {
+      stoppedEarly = true;
+      break;
+    }
+    if (look === idx && !braceState.sawOpen && /(?:;\s*$|(?:\}\s*\)|=>\s*[^{][^;]*\))\s*;?\s*$)/.test(seg)) {
+      stoppedEarly = true;
+      break;
+    }
+  }
+  if (!stoppedEarly && !dynamicParam && fileCtx) fileCtx.failedLookaheadLines.add(cacheKey);
+  return false;
+}
+
+function checkPolkitAllowAny(codeLines, idx, match) {
+  const sameLineTail = codeLines[idx].slice(match.index + match[0].length);
+  const closeOnSame = sameLineTail.indexOf('</allow_');
+  if (closeOnSame >= 0) {
+    return /^\s*yes\s*$/i.test(sameLineTail.slice(0, closeOnSame));
+  }
+  const chunks = [sameLineTail];
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 4); look++) {
+    const seg = codeLines[look];
+    const closeIdx = seg.indexOf('</allow_');
+    if (closeIdx >= 0) {
+      chunks.push(seg.slice(0, closeIdx));
+      return /^\s*yes\s*$/i.test(chunks.join(' '));
+    }
+    chunks.push(seg);
+  }
+  return false;
+}
+
+function checkWebkitSandboxNotScrub(codeLines, idx, match) {
+  const line = codeLines[idx];
+  const before = line.slice(0, match.index);
+  const after = line.slice(match.index + match[0].length);
+  // Skip defensive scrubbing/clearing or explicitly disabling (= "0" / = false / = "")
+  if (/\b(?:remove_var|unsetenv|unset|delete|del)\s*\(?\s*['"]?$/.test(before) || /\.(?:pop|delete|unset)\s*\(\s*['"]?$/.test(before)) {
+    return false;
+  }
+  if (/^['"]?\s*(?:\]\s*)?(?:[:=]|,\s*)(?:['"]?\s*(?:0|false)\s*['"]?|""|''|\bNone\b|\bnull\b|\bundefined\b)(?=$|[\s,;}\)\]])/i.test(after)) {
+    return false;
+  }
+  return true;
+}
+
+function checkLoopbackBind(codeLines, idx, match) {
+  const matched = match[0];
+  if (!/\.listen\s*\(\s*\{/.test(matched)) return true;
+  // Multiline .listen({ host: '0.0.0.0', ... })
+  const end = Math.min(codeLines.length, idx + 6);
+  const braceState = { depth: 1, sawOpen: true };
+  for (let look = idx; look < end; look++) {
+    const seg = look === idx ? codeLines[look].slice(match.index + matched.length) : codeLines[look];
+    if (/\b(?:host|hostname)\s*:\s*['"](?:0\.0\.0\.0|::)['"]/.test(seg)) return true;
+    updateBraceDepth(seg, braceState);
+    if (braceState.depth <= 0) return false;
+  }
+  return false;
+}
+
+function checkRustlsRingContext(codeLines, idx, match, fileCtx) {
+  if (/rustls::/.test(match[0])) return true;
+  if (fileCtx) {
+    if (fileCtx.hasRustlsImport === undefined) {
+      fileCtx.hasRustlsImport = codeLines.some((l) => l && /\brustls\b/.test(l));
+    }
+    return fileCtx.hasRustlsImport;
+  }
+  return codeLines.some((l) => l && /\brustls\b/.test(l));
+}
+
+function checkOllamaNotPassiveHeredoc(codeLines, idx, _match, fileCtx) {
+  if (!fileCtx || (fileCtx.ext !== '.sh' && fileCtx.ext !== '.bash')) return true;
+  const passive = getPassiveShellHeredocLines(codeLines, fileCtx);
+  return !passive.has(idx);
+}
 
 const RED_FLAG_RULES = [
   {
@@ -1357,7 +1597,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\bnodeIntegration(?:InWorker|InSubFrames)?\s*:\s*true\b/,
+    regex: /(?:(?:['"]nodeIntegration(?:InWorker|InSubFrames)?['"]|\bnodeIntegration(?:InWorker|InSubFrames)?)\s*:\s*true\b|\.\s*nodeIntegration(?:InWorker|InSubFrames)?\s*=\s*true\b)/,
+    customCheck: isNotTernaryColon,
     message: 'Electron renderer enables nodeIntegration/nodeIntegrationInWorker/nodeIntegrationInSubFrames (must be false)',
   },
   {
@@ -1365,7 +1606,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\bcontextIsolation\s*:\s*false\b/,
+    regex: /(?:(?:['"]contextIsolation['"]|\bcontextIsolation)\s*:\s*false\b|\.\s*contextIsolation\s*=\s*false\b)/,
+    customCheck: isNotTernaryColon,
     message: 'Electron disables contextIsolation (must be true)',
   },
   {
@@ -1374,7 +1616,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
     requiresElectronContext: true,
-    regex: /\bsandbox\s*:\s*false\b/,
+    regex: /(?:(?:['"]sandbox['"]|\bsandbox)\s*:\s*false\b|\.\s*sandbox\s*=\s*false\b)/,
+    customCheck: isNotTernaryColon,
     message: 'Electron disables Chromium renderer sandbox (must be true in webPreferences)',
   },
   {
@@ -1382,7 +1625,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\bwebSecurity\s*:\s*false\b/,
+    regex: /(?:(?:['"]webSecurity['"]|\bwebSecurity)\s*:\s*false\b|\.\s*webSecurity\s*=\s*false\b)/,
+    customCheck: isNotTernaryColon,
     message: 'Electron disables webSecurity / Same-Origin Policy (must be true)',
   },
   {
@@ -1390,7 +1634,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\ballowRunningInsecureContent\s*:\s*true\b/,
+    regex: /(?:(?:['"]allowRunningInsecureContent['"]|\ballowRunningInsecureContent)\s*:\s*true\b|\.\s*allowRunningInsecureContent\s*=\s*true\b)/,
+    customCheck: isNotTernaryColon,
     message: 'Electron enables allowRunningInsecureContent (permits mixed active HTTP content)',
   },
   {
@@ -1398,7 +1643,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\bwebviewTag\s*:\s*true\b/,
+    regex: /(?:(?:['"]webviewTag['"]|\bwebviewTag)\s*:\s*true\b|\.\s*webviewTag\s*=\s*true\b)/,
+    customCheck: isNotTernaryColon,
     message: 'Electron enables legacy <webview> tag (keep webviewTag: false)',
   },
   {
@@ -1407,7 +1653,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
     requiresElectronRepoOrContext: true,
-    regex: /\bcommandLineSwitches\s*:/,
+    regex: /(?:(?:['"]commandLineSwitches['"]|\bcommandLineSwitches)\s*:|\.\s*commandLineSwitches\s*=\s*)/,
+    customCheck: checkElectronCommandLineSwitches,
     message: 'Electron webPreferences sets undocumented commandLineSwitches (CVE-2026-34769 renderer sandbox risk)',
   },
   {
@@ -1415,7 +1662,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\b(?:appendSwitch|appendArgument)\s*\(\s*['"](?:--)?(?:ignore-certificate-errors|no-sandbox|disable-web-security|allow-running-insecure-content|remote-debugging-port(?:=\d+)?)['"]/,
+    regex: /\b(?:appendSwitch|appendArgument)\s*\(\s*['"`](?:--)?(?:ignore-certificate-errors|no-sandbox|disable-web-security|allow-running-insecure-content|disable-site-isolation-trials|allow-file-access-from-files|unsafely-treat-insecure-origin-as-secure|remote-allow-origins|remote-debugging-(?:port(?:=\d+)?|pipe))['"`]/,
     message: 'Electron appends security-weakening Chromium command-line switch/argument',
   },
   {
@@ -1423,7 +1670,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-13',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /FuseV1Options\.(?:RunAsNode|EnableNodeOptionsEnvironmentVariable|EnableNodeCliInspectArguments|GrantFileProtocolExtraPrivileges)\s*\]\s*:\s*true\b|FuseV1Options\.(?:EnableEmbeddedAsarIntegrityValidation|OnlyLoadAppFromAsar|EnableCookieEncryption)\s*\]\s*:\s*false\b/,
+    regex: /FuseV1Options\.(?:RunAsNode|EnableNodeOptionsEnvironmentVariable|EnableNodeCliInspectArguments|GrantFileProtocolExtraPrivileges)\s*\]\s*(?::|=(?!=))\s*true\b|FuseV1Options\.(?:EnableEmbeddedAsarIntegrityValidation|OnlyLoadAppFromAsar|EnableCookieEncryption)\s*\]\s*(?::|=(?!=))\s*false\b/,
     message: 'Electron production Fuse config weakens binary/ASAR/cookie isolation (flip RunAsNode/NodeOptions/CliInspect/GrantFileProtocol false and ASAR/CookieEncryption fuses true)',
   },
   {
@@ -1431,16 +1678,16 @@ const RED_FLAG_RULES = [
     rule: 'DSK-07',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /['"]certificate-error['"]/,
-    codeLookaheadRegex: /\b(?:cb|callback)\s*\(\s*true\s*\)/,
-    message: 'Electron certificate-error handler approves untrusted TLS certificate (verify dev-only !app.isPackaged guard in Pass 2)',
+    regex: /['"`]certificate-error['"`]|\bsetCertificateVerifyProc\s*\(/,
+    customCheck: checkElectronCertErrorBypass,
+    message: 'Electron certificate-error or setCertificateVerifyProc handler approves untrusted TLS certificate (verify dev-only !app.isPackaged guard in Pass 2)',
   },
   {
     id: 'tauri_csp_null',
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /"csp"\s*:\s*null\b/,
+    regex: /(?:['"]csp['"]|\bcsp)\s*:\s*null\b/,
     message: 'Tauri disables Content-Security-Policy ("csp": null)',
   },
   {
@@ -1448,8 +1695,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /"csp"\s*:\s*"[^"]*"|"(?:script-src|default-src)"\s*:\s*(?:"[^"]*"|\[)/i,
-    customCheck: (codeLines, idx, match) => checkTauriCspDataBlob(codeLines, idx, match),
+    regex: /(?:['"]csp['"]|\bcsp)\s*[:=]\s*(?:"[^"]*"|'[^']*')|(?:['"](?:script-src|default-src)['"]|\b(?:script-src|default-src))\s*[:=]\s*(?:"[^"]*"|'[^']*'|\[)/i,
+    customCheck: (codeLines, idx, match, fileCtx) => checkTauriCspDataBlob(codeLines, idx, match, fileCtx),
     message: 'Tauri CSP script-src (or default-src fallback) includes data: or blob:, bypassing automatic CSP nonce hardening (CVE-2026-95626)',
   },
   {
@@ -1457,7 +1704,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /(?:"dangerousDisableAssetCspModification"|\bdangerousDisableAssetCspModification)\s*[:=]\s*true\b/,
+    regex: /(?:['"]dangerousDisableAssetCspModification['"]|\bdangerousDisableAssetCspModification)\s*[:=]\s*true\b/,
     message: 'Tauri disables asset CSP modification protection',
   },
   {
@@ -1465,7 +1712,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /(?:"dangerousInsecureTransportProtocol"|\bdangerousInsecureTransportProtocol)\s*[:=]\s*true\b/,
+    regex: /(?:['"]dangerousInsecureTransportProtocol['"]|\bdangerousInsecureTransportProtocol)\s*[:=]\s*true\b/,
     message: 'Tauri updater permits insecure HTTP transport protocol',
   },
   {
@@ -1473,10 +1720,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => TAURI_CONF_RE.test(base),
-    regex: /"scope"\s*:\s*\[/,
-    codeLookaheadRegex: /"\*\*"/,
-    lookaheadStopRegex: /\]/,
-    lookaheadMaxLines: 12,
+    regex: /(?:['"]scope['"]|\bscope)\s*[:=]\s*(?:\[|\{)/,
+    customCheck: (codeLines, idx, match, fileCtx) => checkTauriWildcardAssetScope(codeLines, idx, match, fileCtx),
     message: 'Tauri assetProtocol/fs scope uses unrestricted wildcard "**"',
   },
   {
@@ -1484,8 +1729,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => TAURI_CAP_RE.test(posixRel),
-    regex: /"(?:path|url)"\s*:\s*"(?:\*\*|\*(?::\/\/\*{1,2})?|https?:\/\/\*{1,2})"|"(?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)"|(?:^|[\[,]\s*)"(?:\*\*|https?:\/\/\*{1,2})"/,
-    customCheck: (codeLines, idx, match) => checkTauriCapabilityWildcard(codeLines, idx, match),
+    regex: /(?:['"](?:path|url)['"]|\b(?:path|url))\s*[:=]\s*['"](?:\/?\*\*|file:\/\/\*\*|\*(?::\/\/\*{1,2})?|https?:\/\/\*{1,2})['"]|['"](?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)['"]|(?:^|[\[,])\s*['"](?:\/?\*\*|file:\/\/\*\*|https?:\/\/\*{1,2})['"]/,
+    customCheck: (codeLines, idx, match, fileCtx) => checkTauriCapabilityWildcard(codeLines, idx, match, fileCtx),
     message: 'Tauri capability grants wildcard filesystem/URL scope or legacy shell:allow-open (use narrow paths and tauri-plugin-opener)',
   },
   {
@@ -1493,7 +1738,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, _base, posixRel) => TAURI_CAP_RE.test(posixRel),
-    regex: /"cmd"\s*:\s*"(?:\/bin\/|\/usr\/bin\/|[A-Za-z]:\\\\(?:Windows\\\\System32\\\\(?:WindowsPowerShell\\\\v1\.0\\\\)?)?)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?|python3?(?:\.exe)?|node(?:\.exe)?)"/i,
+    regex: /(?:['"]cmd['"]|\bcmd)\s*[:=]\s*['"](?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/|[A-Za-z]:\\\\(?:Windows\\\\System32\\\\(?:WindowsPowerShell\\\\v1\.0\\\\)?)?)?(?:sh|bash|zsh|dash|ash|fish|env|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?|wscript(?:\.exe)?|cscript(?:\.exe)?|mshta(?:\.exe)?|python3?(?:\.exe)?|node(?:\.exe)?|ruby(?:\.exe)?|perl(?:\.exe)?|deno(?:\.exe)?|bun(?:\.exe)?)['"]/i,
     message: 'Tauri capability exposes generic shell/script interpreter via shell:allow-execute (CVE-2026-17497)',
   },
   {
@@ -1501,8 +1746,9 @@ const RED_FLAG_RULES = [
     rule: 'DSK-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /\ballowDowngrades\s*(?::|=(?!=))\s*true\b/,
-    message: 'Updater config enables allowDowngrades (CVE-2026-95624 rollback risk)',
+    regex: /(?:['"]allowDowngrades?['"]|\ballowDowngrades?)\s*(?::|=(?!=))\s*true\b/,
+    customCheck: isNotTernaryColon,
+    message: 'Updater config enables allowDowngrades/allowDowngrade (CVE-2026-95624 rollback risk)',
   },
   {
     id: 'windows_dpapi_local_machine',
@@ -1527,15 +1773,15 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.cs',
     regex:
-      /\bDangerousAcceptAnyServerCertificateValidator\b|\bServerCertificate(?:Custom)?ValidationCallback\s*(?:\+?=)\s*(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>\s*true\b/,
-    message: '.NET desktop HTTP client disables TLS certificate validation (DangerousAcceptAnyServerCertificateValidator or unconditional => true callback)',
+      /\bDangerousAcceptAnyServerCertificateValidator\b|\b(?:ServerCertificate(?:Custom)?ValidationCallback|RemoteCertificateValidationCallback)\s*(?:\+?=)\s*(?:(?:\([^)\n]{0,256}\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>\s*(?:true\b|\{\s*return\s+true\s*;\s*\})|delegate\s*(?:\([^)\n]{0,256}\))?\s*\{\s*return\s+true\s*;\s*\})/,
+    message: '.NET desktop HTTP client disables TLS certificate validation (DangerousAcceptAnyServerCertificateValidator or unconditional true callback)',
   },
   {
     id: 'dotnet_unsafe_deserialization',
     rule: 'DSK-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.cs',
-    regex: /\b(?:new\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)\s*\(|TypeNameHandling\.(?:All|Auto|Objects|Arrays)\b)/,
+    regex: /\b(?:new\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)\s*\(|(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*new\s*\(|new\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)*JavaScriptSerializer\s*\(\s*new\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)*SimpleTypeResolver\s*\(|TypeNameHandling\.(?:All|Auto|Objects|Arrays)\b)/,
     message: '.NET desktop uses unsafe polymorphic/binary deserializer (use System.Text.Json with strict DTOs or allowlisted ISerializationBinder)',
   },
   {
@@ -1552,9 +1798,9 @@ const RED_FLAG_RULES = [
     rule: 'DSK-07',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, _base, posixRel) => ext === '.plist' && !IOS_PATH_RE.test(posixRel),
-    regex: /<key>\s*NSAllowsArbitraryLoads\s*<\/key>/i,
+    regex: /<key>\s*(?:NSAllowsArbitraryLoads(?:InWebContent)?|NS(?:ThirdParty)?ExceptionAllowsInsecureHTTPLoads)\s*<\/key>/i,
     nextLineRegex: /<true\s*\/>/i,
-    message: 'macOS Info.plist disables App Transport Security (NSAllowsArbitraryLoads = true)',
+    message: 'macOS Info.plist disables App Transport Security (NSAllowsArbitraryLoads* / insecure HTTP exception = true)',
   },
   {
     id: 'macos_sparkle_http_feed',
@@ -1579,7 +1825,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base, posixRel) => FLATPAK_MANIFEST_RE.test(posixRel) || REVERSE_DNS_FLATPAK_RE.test(base),
     requiresFlatpakContent: true,
-    regex: /--(?:filesystem=(?:host(?:-os|-etc)?|home|xdg-config(?:\/autostart)?)|socket=(?:session|system)-bus|allow=devel|device=all|talk-name=org\.freedesktop\.(?:Flatpak|systemd1|secrets))\b/,
+    regex: /--(?:filesystem=(?:host(?:-os|-etc)?|home|xdg-config(?:\/autostart)?|\/|~)|socket=(?:session|system)-bus|allow=devel|device=all|talk-name=org\.freedesktop\.(?:Flatpak|systemd1|secrets|DBus))(?=$|[\s'",:\]})])/,
     message: 'Flatpak manifest opens broad sandbox escape or keyring hole (prefer XDG Desktop Portals)',
   },
   {
@@ -1587,15 +1833,16 @@ const RED_FLAG_RULES = [
     rule: 'DSK-14',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => base === 'snapcraft.yaml',
-    regex: /^\s*confinement\s*:\s*["']?classic["']?(?:\s|$)/,
-    message: 'Snapcraft manifest uses classic confinement (disables Snap sandbox)',
+    regex: /^\s*confinement\s*:\s*["']?(?:classic|devmode)["']?(?:\s|$)/,
+    message: 'Snapcraft manifest uses classic/devmode confinement (disables strict Snap sandbox)',
   },
   {
     id: 'linux_polkit_allow_any_yes',
     rule: 'DSK-08',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.policy',
-    regex: /<allow_(?:any|inactive)>\s*yes\s*<\/allow_(?:any|inactive)>/,
+    regex: /<allow_(?:any|inactive)>/,
+    customCheck: checkPolkitAllowAny,
     message: 'Polkit policy grants privileged action without auth (<allow_any>/<allow_inactive> yes)',
   },
   {
@@ -1612,8 +1859,15 @@ const RED_FLAG_RULES = [
     rule: 'DSK-14',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base, posixRel) =>
-      CODE_EXTS.has(ext) || FLATPAK_MANIFEST_RE.test(posixRel) || REVERSE_DNS_FLATPAK_RE.test(base) || base === 'snapcraft.yaml',
+      CODE_EXTS.has(ext) ||
+      ext === '.sh' ||
+      ext === '.bash' ||
+      (base.startsWith('.env') && !ENV_TEMPLATE_FILE_RE.test(base)) ||
+      FLATPAK_MANIFEST_RE.test(posixRel) ||
+      REVERSE_DNS_FLATPAK_RE.test(base) ||
+      base === 'snapcraft.yaml',
     regex: /\bWEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS\b/,
+    customCheck: checkWebkitSandboxNotScrub,
     message: 'Disables WebKitGTK renderer sandbox via WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS',
   },
   {
@@ -1622,7 +1876,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs' || JS_TS_EXTS.has(ext),
     requiresElectronRepoOrContext: true,
-    regex: /\b(?:TcpListener::bind|Server::http)\s*\(\s*"(?:0\.0\.0\.0|\[::\]):|\.listen\s*\([^)\n]*['"](?:0\.0\.0\.0|::)['"]/,
+    regex: /\b(?:TcpListener::bind|Server::http)\s*\(\s*(?:"(?:0\.0\.0\.0|\[::\]):|\(\s*(?:\[\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\]|Ipv[46]Addr::UNSPECIFIED))|\.listen\s*\((?:[^)\n]{0,512}['"](?:0\.0\.0\.0|::)['"]|\s*\{)/,
+    customCheck: checkLoopbackBind,
     message: 'Desktop local helper/OAuth server binds to 0.0.0.0 / :: instead of loopback 127.0.0.1 / ::1',
   },
   {
@@ -1638,7 +1893,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\bCommand::new\s*\(\s*"(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)"\s*\)/i,
+    regex: /\bCommand::new\s*\(\s*(?:r#*)?"(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh|dash|ash|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)"#*\s*\)/i,
     message: 'Rust desktop Command::new() invokes a shell interpreter (pass binary and args directly with -- delimiter)',
   },
   {
@@ -1646,7 +1901,8 @@ const RED_FLAG_RULES = [
     rule: 'DSK-12',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\brustls::crypto::ring::default_provider\s*\(/,
+    regex: /\b(?:rustls::crypto::)?ring::default_provider\s*\(/,
+    customCheck: checkRustlsRingContext,
     message: 'Rust desktop app selects deprecated rustls ring crypto provider (lacks hybrid PQC; triage as HARDENING toward aws-lc-rs unless constrained by CMake/NASM-free targets)',
   },
   {
@@ -1654,7 +1910,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked\s*(?:::<[^(\n]+>)?\s*\(/,
+    regex: /\brkyv::(?:[a-z_]+::)*(?:access|from_bytes|archived_root)_unchecked(?:_mut)?\s*(?:::<[^(\n]{1,256}>)?\s*\(/,
     message: 'Unchecked rkyv deserialization on desktop boundary (use checked rkyv::access / from_bytes with bytecheck on untrusted bytes)',
   },
   {
@@ -1662,7 +1918,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\bbincode::deserialize(?:_from)?\s*(?:::<[^(\n]+>)?\s*\(/,
+    regex: /\bbincode::deserialize(?:_from)?\s*(?:::<[^(\n]{1,256}>)?\s*\(/,
     message: 'Unbounded/unmaintained bincode::deserialize() on desktop boundary (migrate to bounded postcard/prost or checked rkyv)',
   },
   {
@@ -1670,7 +1926,7 @@ const RED_FLAG_RULES = [
     rule: 'DSK-12',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\b(?:astral_)?tokio_tar::Archive\b/,
+    regex: /\b(?:astral_)?tokio_tar::(?:Archive\b|\{)|\buse\s+(?:astral_)?tokio_tar::/,
     message: 'Abandoned/unmaintained tokio-tar / astral-tokio-tar archive extractor (RUSTSEC-2025-0111 / RUSTSEC-2026-0440; use patched sync tar inside spawn_blocking)',
   },
   {
@@ -1679,14 +1935,15 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => CODE_EXTS.has(ext) || isOllamaConfigFile(ext, base),
     regex:
-      /(?:(?:['"]OLLAMA_HOST['"](?:\s*\])?|\bOLLAMA_HOST)\s*[:=]\s*|\b(?:env|Setenv|setenv|setdefault)\s*\(\s*['"]OLLAMA_HOST['"]\s*,\s*)['"]?(?:https?:\/\/)?(?:(?:0\.0\.0\.0|\[::\]|::)(?::\d+)?|:\d+)\/?['"]?(?=$|[\s,;}\)\]])|(?:(?:['"]OLLAMA_ORIGINS['"](?:\s*\])?|\bOLLAMA_ORIGINS)\s*[:=]\s*|\b(?:env|Setenv|setenv|setdefault)\s*\(\s*['"]OLLAMA_ORIGINS['"]\s*,\s*)(?:['"](?:[^'"\n]{0,1024},)?\s*\*(?=\s*(?:,|['"]))|(?:[^\s'"\n;]{0,512},)?\*(?=$|[\s,;}\)\]]))/,
+      /(?:(?:['"]OLLAMA_HOST['"](?:\s*\])?|\bOLLAMA_HOST)\s*[:=]\s*|\b(?:env|Setenv|setenv|set_var|SetEnvironmentVariable|setdefault)\s*\(\s*['"]OLLAMA_HOST['"]\s*,\s*)['"]?(?:https?:\/\/)?(?:(?:0\.0\.0\.0|\[::\]|::)(?::\d+)?|:\d+)\/?['"]?(?=$|[\s,;}\)\]])|(?:(?:['"]OLLAMA_ORIGINS['"](?:\s*\])?|\bOLLAMA_ORIGINS)\s*[:=]\s*|\b(?:env|Setenv|setenv|set_var|SetEnvironmentVariable|setdefault)\s*\(\s*['"]OLLAMA_ORIGINS['"]\s*,\s*)(?:['"](?:[^'"\n]{0,1024},)?\s*(?:https?:\/\/)?\*(?=\s*(?:,|['"]))|(?:[^\s'"\n;]{0,512},)?(?:https?:\/\/)?\*(?=$|[\s,;}\)\]]))/,
+    customCheck: checkOllamaNotPassiveHeredoc,
     message: 'Local AI Ollama daemon exposed on 0.0.0.0/:: (OLLAMA_HOST) or wildcard CORS (OLLAMA_ORIGINS=*) without authentication',
   },
   {
     id: 'qt_webengine_insecure_setting',
     rule: 'DSK-01',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) =>
+    matchFile: (ext, base) =>
       ext === '.cpp' ||
       ext === '.cc' ||
       ext === '.cxx' ||
@@ -1695,20 +1952,33 @@ const RED_FLAG_RULES = [
       ext === '.hpp' ||
       ext === '.hxx' ||
       ext === '.py' ||
-      ext === '.qml',
+      ext === '.qml' ||
+      ext === '.sh' ||
+      ext === '.bash' ||
+      ext === '.desktop' ||
+      (base.startsWith('.env') && !ENV_TEMPLATE_FILE_RE.test(base)),
     regex:
-      /(?:['"]QTWEBENGINE_DISABLE_SANDBOX['"](?:\s*\])?|\bQTWEBENGINE_DISABLE_SANDBOX)\s*[:=]\s*['"]?1['"]?(?=\s*(?:[,;}\)\]]|$))|\b(?:qputenv|setenv|setdefault|insert|setValue)\s*\(\s*['"]QTWEBENGINE_DISABLE_SANDBOX['"]\s*,\s*(?:(?:QByteArray|QStringLiteral)\s*\(\s*)?['"]1['"]\s*\)?\s*(?:,|\))|\bLocalContentCanAccess(?:Remote|File)Urls\s*,\s*(?:true|True)\b|\blocalContentCanAccess(?:Remote|File)Urls\s*:\s*true\b/,
-    message: 'QtWebEngine disables Chromium sandbox (QTWEBENGINE_DISABLE_SANDBOX=1) or enables LocalContentCanAccessRemoteUrls/FileUrls',
+      /(?:['"]QTWEBENGINE_DISABLE_SANDBOX['"](?:\s*\])?|\bQTWEBENGINE_DISABLE_SANDBOX)\s*[:=]\s*['"]?1['"]?(?=\s*(?:[,;}\)\]]|$))|\b(?:qputenv|setenv|_putenv_s|setdefault|insert|setValue)\s*\(\s*['"]QTWEBENGINE_DISABLE_SANDBOX['"]\s*,\s*(?:(?:QByteArray(?:Literal)?|QStringLiteral)\s*\(\s*)?['"]1['"]\s*\)?\s*(?:,|\))|(?:['"]QTWEBENGINE_CHROMIUM_FLAGS['"]|\bQTWEBENGINE_CHROMIUM_FLAGS)[^\n]{0,256}(?:--no-sandbox|--disable-web-security|--allow-running-insecure-content)|\bLocalContentCanAccess(?:Remote|File)Urls\s*,\s*(?:true|True)\b|\blocalContentCanAccess(?:Remote|File)Urls\s*[:=]\s*true\b/,
+    message: 'QtWebEngine disables Chromium sandbox (QTWEBENGINE_DISABLE_SANDBOX=1 / QTWEBENGINE_CHROMIUM_FLAGS) or enables LocalContentCanAccessRemoteUrls/FileUrls',
   },
 ];
 
+for (const rf of RED_FLAG_RULES) {
+  const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
+  rf._globalRegex = new RegExp(rf.regex.source, matchFlags);
+}
+
 function checkDesktopExecUnsafe(execValue) {
   if (!execValue) return false;
-  if (/(?:--no-sandbox|\b(?:sh|bash)\s+-c\b.*%[uUfF]|"%[uUfF]")/.test(execValue)) {
+  if (/(?:--no-sandbox|\b(?:sh|bash|zsh|dash|ash)\s+-[a-zA-Z]*c\b.*%[uUfF]|["']%[uUfF]["'])/.test(execValue)) {
     return true;
   }
-  if (/(?:\s|^)%[uU](?:\s|$)/.test(execValue) && !/\s--\s[^\n]*%[uU](?:\s|$)/.test(execValue)) {
-    return true;
+  const tokens = execValue.trim().split(/\s+/);
+  const dashIdx = tokens.indexOf('--');
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] === '%u' || tokens[i] === '%U') {
+      if (dashIdx < 0 || i < dashIdx) return true;
+    }
   }
   return false;
 }
@@ -1748,141 +2018,327 @@ function readJsRegexLiteralEnd(src, startIdx, budgetRef = null) {
   return -1;
 }
 
-function checkTauriCspDataBlob(codeLines, idx, match) {
+function checkTauriCspDataBlob(codeLines, idx, match, fileCtx) {
   const matched = match[0];
-  if (/^"csp"/i.test(matched)) {
+  if (/^['"]?csp['"]?\s*[:=]/i.test(matched)) {
+    const quoteChar = matched.endsWith("'") ? "'" : '"';
+    const segRe = quoteChar === '"' ? /script-src[^";]*(?:\bdata:|\bblob:)/i : /script-src[^';]*(?:\bdata:|\bblob:)/i;
+    const defRe = quoteChar === '"' ? /default-src[^";]*(?:\bdata:|\bblob:)/i : /default-src[^';]*(?:\bdata:|\bblob:)/i;
     if (/script-src/i.test(matched)) {
-      return /script-src[^";]*(?:\bdata:|\bblob:)/i.test(matched);
+      return segRe.test(matched);
     }
-    return /default-src[^";]*(?:\bdata:|\bblob:)/i.test(matched);
+    return defRe.test(matched);
   }
-  const isDefaultSrc = /^"default-src"/i.test(matched);
+  const isDefaultSrc = /^['"]?default-src/i.test(matched);
   if (isDefaultSrc) {
-    const winStart = Math.max(0, idx - 15);
-    const winEnd = Math.min(codeLines.length, idx + 16);
-    for (let k = winStart; k < winEnd; k++) {
-      if (/"script-src"\s*:/i.test(codeLines[k])) return false;
+    let scriptSrcLines = fileCtx && fileCtx.scriptSrcLines;
+    if (!scriptSrcLines) {
+      scriptSrcLines = [];
+      for (let k = 0; k < codeLines.length; k++) {
+        if (/(?:['"]script-src['"]|\bscript-src)\s*[:=]/i.test(codeLines[k])) {
+          scriptSrcLines.push(k);
+        }
+      }
+      if (fileCtx) fileCtx.scriptSrcLines = scriptSrcLines;
+    }
+    // Binary search for any script-src line within [idx - 15, idx + 15]
+    let lo = 0;
+    let hi = scriptSrcLines.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const v = scriptSrcLines[mid];
+      if (v < idx - 15) lo = mid + 1;
+      else if (v > idx + 15) hi = mid - 1;
+      else return false;
     }
   }
   if (!matched.endsWith('[')) {
     return /(?:\bdata:|\bblob:)/i.test(matched);
   }
-  for (let look = idx; look < Math.min(codeLines.length, idx + 12); look++) {
-    const seg = look === idx ? codeLines[look].slice(match.index + matched.length) : codeLines[look];
+  const dataBlobItemRe = /(?:"[^"]*(?:\bdata:|\bblob:)[^"]*"|'[^']*(?:\bdata:|\bblob:)[^']*')/i;
+  const line = codeLines[idx];
+  const afterOpen = match.index + matched.length;
+  const closeOnSame = line.indexOf(']', afterOpen);
+  if (closeOnSame >= 0) {
+    const seg = line.slice(afterOpen, closeOnSame);
+    return dataBlobItemRe.test(seg);
+  }
+  // Unclosed '[' on this line: check remainder of line, then memoized lookahead of next 11 lines
+  const tail = line.slice(afterOpen);
+  if (dataBlobItemRe.test(tail)) return true;
+  if (fileCtx && fileCtx.cspFollowCache.has(idx)) {
+    return fileCtx.cspFollowCache.get(idx);
+  }
+  let found = false;
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 12); look++) {
+    const seg = codeLines[look];
     const closePos = seg.indexOf(']');
     const checkPart = closePos >= 0 ? seg.slice(0, closePos) : seg;
-    if (/"[^"]*(?:\bdata:|\bblob:)[^"]*"/i.test(checkPart)) return true;
-    if (closePos >= 0) return false;
+    if (dataBlobItemRe.test(checkPart)) {
+      found = true;
+      break;
+    }
+    if (closePos >= 0) break;
   }
-  return false;
+  if (fileCtx) fileCtx.cspFollowCache.set(idx, found);
+  return found;
 }
 
-function findEnclosingCapArray(codeLines, idx, matchOffset) {
-  let depth = 0;
-  for (let lineIdx = idx; lineIdx >= Math.max(0, idx - 25); lineIdx--) {
-    const text = lineIdx === idx ? codeLines[lineIdx].slice(0, matchOffset) : codeLines[lineIdx];
-    for (let i = text.length - 1; i >= 0; i--) {
-      const ch = text[i];
-      if (ch === ']') {
-        depth++;
-      } else if (ch === '[') {
-        if (depth > 0) {
+function checkTauriWildcardAssetScope(codeLines, idx, match, fileCtx) {
+  const matched = match[0];
+  const line = codeLines[idx];
+  const afterOpen = match.index + matched.length;
+  const isObjectScope = matched.endsWith('{');
+  const closeChar = isObjectScope ? '}' : ']';
+
+  if (!isObjectScope) {
+    const closeOnSame = line.indexOf(']', afterOpen);
+    if (closeOnSame >= 0) {
+      return /['"]\/?\*\*['"]/.test(line.slice(afterOpen, closeOnSame));
+    }
+    if (/['"]\/?\*\*['"]/.test(line.slice(afterOpen))) return true;
+    const cacheKey = `scope_arr:${idx}`;
+    if (fileCtx && fileCtx.scopeFollowCache.has(cacheKey)) {
+      return fileCtx.scopeFollowCache.get(cacheKey);
+    }
+    let found = false;
+    for (let look = idx + 1; look < Math.min(codeLines.length, idx + 12); look++) {
+      const seg = codeLines[look];
+      const closePos = seg.indexOf(']');
+      const checkPart = closePos >= 0 ? seg.slice(0, closePos) : seg;
+      if (/['"]\/?\*\*['"]/.test(checkPart)) {
+        found = true;
+        break;
+      }
+      if (closePos >= 0) break;
+    }
+    if (fileCtx) fileCtx.scopeFollowCache.set(cacheKey, found);
+    return found;
+  }
+
+  // Tauri v2 object form: "scope": { "allow": ["**"], "deny": [...] }
+  let body = line.slice(afterOpen);
+  const closeOnSame = body.indexOf(closeChar);
+  if (closeOnSame >= 0) {
+    body = body.slice(0, closeOnSame);
+  } else {
+    const cacheKey = `scope_obj:${idx}`;
+    if (fileCtx && fileCtx.scopeFollowCache.has(cacheKey)) {
+      return fileCtx.scopeFollowCache.get(cacheKey);
+    }
+    const parts = [body];
+    let depth = 1;
+    let totalChars = body.length;
+    for (let look = idx + 1; look < Math.min(codeLines.length, idx + 20) && depth > 0 && totalChars < 8192; look++) {
+      const seg = codeLines[look];
+      totalChars += seg.length;
+      for (let c = 0; c < seg.length; c++) {
+        if (seg[c] === '{') depth++;
+        else if (seg[c] === '}') {
           depth--;
-        } else {
-          const prefix = text.slice(0, i);
-          const keyMatch = /"(allow|deny)"\s*:\s*$/.exec(prefix);
-          if (keyMatch) return { kind: keyMatch[1], lineIdx, col: keyMatch.index };
-          // Check preceding line if `[` started on its own line
-          if (!prefix.trim() && lineIdx > 0) {
-            const prevMatch = /"(allow|deny)"\s*:\s*$/.exec(codeLines[lineIdx - 1]);
-            if (prevMatch) return { kind: prevMatch[1], lineIdx: lineIdx - 1, col: prevMatch.index };
+          if (depth === 0) {
+            parts.push(seg.slice(0, c));
+            break;
           }
-          return null;
         }
       }
+      if (depth > 0) parts.push(seg);
     }
+    body = parts.join('\n');
+    const allowM = /(?:['"]allow['"]|\ballow)\s*[:=]\s*\[([^\]]{0,2048})\]/.exec(body);
+    const hit = Boolean(allowM && /['"]\/?\*\*['"]/.test(allowM[1]));
+    if (fileCtx) fileCtx.scopeFollowCache.set(cacheKey, hit);
+    return hit;
+  }
+  const allowM = /(?:['"]allow['"]|\ballow)\s*[:=]\s*\[([^\]]{0,2048})\]/.exec(body);
+  return Boolean(allowM && /['"]\/?\*\*['"]/.test(allowM[1]));
+}
+
+function buildTauriCapIndex(codeLines) {
+  const lineStarts = new Array(codeLines.length);
+  let offset = 0;
+  for (let i = 0; i < codeLines.length; i++) {
+    lineStarts[i] = offset;
+    offset += codeLines[i].length + 1;
+  }
+  const allowDenyArrays = [];
+  const objects = [];
+  const stack = [];
+  let inString = false;
+  let strEsc = false;
+  let strBuf = '';
+  let lastString = null;
+
+  for (let lineIdx = 0; lineIdx < codeLines.length; lineIdx++) {
+    const line = codeLines[lineIdx];
+    const baseOff = lineStarts[lineIdx];
+    for (let col = 0; col < line.length; col++) {
+      const ch = line[col];
+      const absOff = baseOff + col;
+      if (inString) {
+        if (strEsc) {
+          strEsc = false;
+          if (strBuf.length < 128) strBuf += ch;
+        } else if (ch === '\\') {
+          strEsc = true;
+        } else if (ch === '"') {
+          inString = false;
+          const top = stack.length > 0 ? stack[stack.length - 1] : null;
+          if (top && top.type === 'obj' && top.awaitingValueFor === 'identifier') {
+            top.identifier = strBuf;
+            top.awaitingValueFor = null;
+          } else {
+            lastString = strBuf;
+          }
+        } else if (strBuf.length < 128) {
+          strBuf += ch;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        strEsc = false;
+        strBuf = '';
+        continue;
+      }
+      if (ch === ' ' || ch === '\t') continue;
+      const top = stack.length > 0 ? stack[stack.length - 1] : null;
+      if (ch === ':') {
+        if (top && top.type === 'obj' && lastString !== null) {
+          top.awaitingValueFor = lastString;
+          lastString = null;
+        }
+        continue;
+      }
+      if (ch === '{') {
+        if (top && top.type === 'obj') top.awaitingValueFor = null;
+        const obj = { type: 'obj', startOffset: absOff, endOffset: Infinity, identifier: null, awaitingValueFor: null };
+        objects.push(obj);
+        stack.push(obj);
+        lastString = null;
+        continue;
+      }
+      if (ch === '[') {
+        const key = top && top.type === 'obj' ? top.awaitingValueFor : null;
+        if (top && top.type === 'obj') top.awaitingValueFor = null;
+        const arrayKind = key === 'allow' || key === 'deny' ? key : null;
+        const arr = {
+          type: 'arr',
+          arrayKind,
+          parentObj: top && top.type === 'obj' ? top : null,
+          startOffset: absOff,
+          endOffset: Infinity,
+        };
+        if (arrayKind) allowDenyArrays.push(arr);
+        stack.push(arr);
+        lastString = null;
+        continue;
+      }
+      if (ch === '}' || ch === ']') {
+        lastString = null;
+        if (stack.length > 0) {
+          const expected = ch === '}' ? 'obj' : 'arr';
+          for (let s = stack.length - 1; s >= 0; s--) {
+            if (stack[s].type === expected) {
+              stack[s].endOffset = absOff;
+              stack.length = s;
+              break;
+            }
+          }
+        }
+        continue;
+      }
+      if (ch === ',') {
+        lastString = null;
+        if (top && top.type === 'obj') top.awaitingValueFor = null;
+        continue;
+      }
+      // Primitive token (number/bool/null) clears pending key value expectation
+      if (top && top.type === 'obj' && top.awaitingValueFor) {
+        top.awaitingValueFor = null;
+      }
+      lastString = null;
+    }
+  }
+  return { lineStarts, allowDenyArrays, objects };
+}
+
+function findInnermostSpan(spans, absOff) {
+  if (!spans || spans.length === 0) return null;
+  // Binary search for rightmost span with startOffset <= absOff
+  let lo = 0;
+  let hi = spans.length - 1;
+  let pos = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid].startOffset <= absOff) {
+      pos = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  for (let i = pos; i >= 0; i--) {
+    const s = spans[i];
+    if (absOff <= s.endOffset) return s;
+    // If span ended far before and no outer span contains absOff, keep scanning bounded ancestors
+    if (pos - i > 64) break;
+  }
+  // Fallback linear scan only if heavily nested (still tiny because allowDenyArrays.length is bounded)
+  for (let i = pos - 65; i >= 0; i--) {
+    if (absOff <= spans[i].endOffset) return spans[i];
   }
   return null;
 }
 
-function findEnclosingCapIdentifier(codeLines, startLine, startCol) {
-  let braceDepth = 0;
-  let objStartLine = -1;
-  let objStartCol = -1;
-  for (let lineIdx = startLine; lineIdx >= Math.max(0, startLine - 15); lineIdx--) {
-    const text = lineIdx === startLine ? codeLines[lineIdx].slice(0, startCol) : codeLines[lineIdx];
-    for (let i = text.length - 1; i >= 0; i--) {
-      const ch = text[i];
-      if (ch === '}') {
-        braceDepth++;
-      } else if (ch === '{') {
-        if (braceDepth > 0) {
-          braceDepth--;
-        } else {
-          objStartLine = lineIdx;
-          objStartCol = i;
-          break;
-        }
-      }
+function checkTauriTomlCapWildcard(codeLines, idx, match) {
+  const matched = match[0];
+  // Inspect enclosing [[permissions.*]] or allow/deny key on same/preceding TOML lines
+  let kind = null;
+  let identifier = null;
+  for (let k = idx; k >= Math.max(0, idx - 60); k--) {
+    const t = codeLines[k].trim();
+    if (!t) continue;
+    if (!kind) {
+      if (/\bdeny\s*=\s*\[/.test(t) || /^\[\[permissions\.deny\]\]/i.test(t)) kind = 'deny';
+      else if (/\ballow\s*=\s*\[/.test(t) || /^\[\[permissions\.allow\]\]/i.test(t)) kind = 'allow';
     }
-    if (objStartLine >= 0) break;
+    const idM = /^identifier\s*=\s*['"]([^'"]+)['"]/.exec(t);
+    if (idM && !identifier) identifier = idM[1];
+    if (/^\[\[permissions\]\]/i.test(t)) break;
   }
-  if (objStartLine < 0) return null;
-
-  let depth = 0;
-  let quote = null;
-  let escaped = false;
-  const parts = [];
-  const endLine = Math.min(codeLines.length, objStartLine + 20);
-  for (let lineIdx = objStartLine; lineIdx < endLine; lineIdx++) {
-    const lineText = codeLines[lineIdx];
-    const colBegin = lineIdx === objStartLine ? objStartCol : 0;
-    for (let i = colBegin; i < lineText.length; i++) {
-      const ch = lineText[i];
-      parts.push(ch);
-      if (quote) {
-        if (escaped) escaped = false;
-        else if (ch === '\\') escaped = true;
-        else if (ch === quote) quote = null;
-        continue;
-      }
-      if (ch === '"') {
-        quote = ch;
-        continue;
-      }
-      if (ch === '{') {
-        depth++;
-      } else if (ch === '}') {
-        depth--;
-        if (depth === 0) {
-          const idMatch = /"identifier"\s*:\s*"([^"]+)"/.exec(parts.join(''));
-          return idMatch ? idMatch[1] : null;
-        }
-      }
-    }
-    parts.push('\n');
-  }
-  const idMatch = /"identifier"\s*:\s*"([^"]+)"/.exec(parts.join(''));
-  return idMatch ? idMatch[1] : null;
+  if (kind === 'deny') return false;
+  if (!/(?:path|url)\s*=/.test(matched) && kind !== 'allow') return false;
+  if (/['"]https:\/\/\*{1,2}['"]/.test(matched) && identifier === 'opener:allow-open-url') return false;
+  return true;
 }
 
-function checkTauriCapabilityWildcard(codeLines, idx, match) {
+function checkTauriCapabilityWildcard(codeLines, idx, match, fileCtx) {
   const matched = match[0];
-  if (/"(?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)"/.test(matched)) {
+  if (/['"](?:shell:allow-open|fs:allow-read-file-all|fs:allow-write-file-all)['"]/.test(matched)) {
     return true;
   }
-  const quoteOffset = match.index + Math.max(0, match[0].indexOf('"'));
-  const enclosing = findEnclosingCapArray(codeLines, idx, quoteOffset);
-  if (enclosing && enclosing.kind === 'deny') return false;
-  // Bare string shorthand ("**" / "http://*" / "https://*") only flags inside an "allow" array
-  if (!/"(?:path|url)"\s*:/.test(matched) && (!enclosing || enclosing.kind !== 'allow')) {
+  if (fileCtx && fileCtx.ext === '.toml') {
+    return checkTauriTomlCapWildcard(codeLines, idx, match);
+  }
+  let capIndex = fileCtx && fileCtx.tauriCapIndex;
+  if (!capIndex) {
+    capIndex = buildTauriCapIndex(codeLines);
+    if (fileCtx) fileCtx.tauriCapIndex = capIndex;
+  }
+  const quotePos = match[0].indexOf('"') >= 0 ? match[0].indexOf('"') : match[0].indexOf("'");
+  const absOff = capIndex.lineStarts[idx] + match.index + Math.max(0, quotePos);
+  const enclosingArr = findInnermostSpan(capIndex.allowDenyArrays, absOff);
+  if (enclosingArr && enclosingArr.arrayKind === 'deny') return false;
+  if (!/(?:['"](?:path|url)['"]|\b(?:path|url))\s*[:=]/.test(matched) && (!enclosingArr || enclosingArr.arrayKind !== 'allow')) {
     return false;
   }
-  // Allow "https://*" / "https://**" specifically for external browser opener:allow-open-url
-  if (/"https:\/\/\*{1,2}"/.test(matched)) {
-    const anchorLine = enclosing ? enclosing.lineIdx : idx;
-    const anchorCol = enclosing ? enclosing.col : quoteOffset;
-    const identifier = findEnclosingCapIdentifier(codeLines, anchorLine, anchorCol);
+  if (/['"]https:\/\/\*{1,2}['"]/.test(matched)) {
+    let identifier = enclosingArr && enclosingArr.parentObj ? enclosingArr.parentObj.identifier : null;
+    if (!identifier) {
+      const obj = findInnermostSpan(capIndex.objects, absOff);
+      if (obj) identifier = obj.identifier;
+    }
     if (identifier === 'opener:allow-open-url') return false;
   }
   return true;
@@ -1890,6 +2346,7 @@ function checkTauriCapabilityWildcard(codeLines, idx, match) {
 
 function maskMultilineXmlComments(lines) {
   let inXmlComment = false;
+  let inCdata = false;
   return lines.map((lineText) => {
     if (lineText.length > MAX_LINE_LENGTH) {
       if (inXmlComment) {
@@ -1900,10 +2357,15 @@ function maskMultilineXmlComments(lines) {
         }
         return '';
       }
+      if (inCdata) {
+        const end = lineText.indexOf(']]>');
+        if (end >= 0) inCdata = false;
+      }
       return lineText;
     }
-    if (!inXmlComment && !lineText.includes('<!--')) return lineText;
+    if (!inXmlComment && !inCdata && !lineText.includes('<!--') && !lineText.includes('<![CDATA[')) return lineText;
     const out = [];
+    let quote = null;
     let i = 0;
     while (i < lineText.length) {
       if (inXmlComment) {
@@ -1914,63 +2376,196 @@ function maskMultilineXmlComments(lines) {
         i = end + 3;
         continue;
       }
+      if (inCdata) {
+        const end = lineText.indexOf(']]>', i);
+        if (end < 0) {
+          out.push(lineText.slice(i));
+          break;
+        }
+        out.push(lineText.slice(i, end + 3));
+        inCdata = false;
+        i = end + 3;
+        continue;
+      }
+      const ch = lineText[i];
+      if (quote) {
+        out.push(ch);
+        if (ch === quote) quote = null;
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out.push(ch);
+        i++;
+        continue;
+      }
+      if (lineText.startsWith('<![CDATA[', i)) {
+        inCdata = true;
+        out.push('<![CDATA[');
+        i += 9;
+        continue;
+      }
       if (lineText.startsWith('<!--', i)) {
         inXmlComment = true;
         i += 4;
         continue;
       }
-      out.push(lineText[i]);
+      out.push(ch);
       i++;
     }
     return out.join('');
   });
 }
 
+function maskPythonDocstrings(lines) {
+  let docDelim = null;
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (docDelim) {
+        const end = lineText.indexOf(docDelim);
+        if (end >= 0) {
+          docDelim = null;
+          return lineText.slice(end + 3);
+        }
+        return '';
+      }
+      return lineText;
+    }
+    if (docDelim) {
+      const end = lineText.indexOf(docDelim);
+      if (end < 0) return '';
+      docDelim = null;
+      return lineText.slice(end + 3);
+    }
+    const m = /^\s*(?:[rRuUbBfF]{0,2})("""|''')/.exec(lineText);
+    if (!m) return lineText;
+    const delim = m[1];
+    const openEnd = m.index + m[0].length;
+    const closeIdx = lineText.indexOf(delim, openEnd);
+    if (closeIdx >= 0) {
+      const after = lineText.slice(closeIdx + 3).trim();
+      // Only mask standalone statement docstrings (not concatenated expressions)
+      if (!after || after.startsWith('#')) return '';
+      return lineText;
+    }
+    docDelim = delim;
+    return '';
+  });
+}
+
 function maskMultilineBlockComments(lines, ext) {
-  let inBlock = false;
+  let blockDepth = 0;
   let inBacktick = false;
   let inCsVerbatim = false;
+  let rustRawHashes = -1;
+  let swiftRawHashes = -1;
+  let tripleQuoteCount = 0;
+  let cppRawEnd = null;
+  const nestedBlocks = ext === '.rs' || ext === '.swift';
   const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
   const supportsJsRegex = JS_TS_EXTS.has(ext);
   const goRawBacktick = ext === '.go';
+  const isCpp = ext === '.c' || ext === '.cc' || ext === '.cpp' || ext === '.cxx' || ext === '.h' || ext === '.hpp' || ext === '.hxx';
+  const isRust = ext === '.rs';
+  const isSwift = ext === '.swift';
+  const isCs = ext === '.cs';
+  const isDart = ext === '.dart';
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+
   return lines.map((lineText) => {
+    const startedInMultilineStr =
+      inBacktick || inCsVerbatim || rustRawHashes >= 0 || swiftRawHashes >= 0 || tripleQuoteCount > 0 || cppRawEnd !== null;
     if (lineText.length > MAX_LINE_LENGTH) {
-      if (inBlock) {
+      if (blockDepth > 0) {
         const end = lineText.indexOf('*/');
         if (end >= 0) {
-          inBlock = false;
-          return lineText.slice(end + 2);
+          blockDepth = Math.max(0, blockDepth - 1);
+          return blockDepth === 0 ? lineText.slice(end + 2) : '';
         }
         return '';
       }
       if (inBacktick && lineText.includes('`')) inBacktick = false;
       if (inCsVerbatim && lineText.includes('"')) inCsVerbatim = false;
+      if (rustRawHashes >= 0 && lineText.includes(`"${'#'.repeat(rustRawHashes)}`)) rustRawHashes = -1;
+      if (swiftRawHashes >= 0 && lineText.includes(`"${'#'.repeat(swiftRawHashes)}`)) swiftRawHashes = -1;
+      if (tripleQuoteCount > 0 && lineText.includes('"'.repeat(tripleQuoteCount))) tripleQuoteCount = 0;
+      if (cppRawEnd !== null && lineText.includes(cppRawEnd)) cppRawEnd = null;
       return lineText;
     }
     if (
-      !inBlock &&
-      !inBacktick &&
-      !inCsVerbatim &&
+      blockDepth === 0 &&
+      !startedInMultilineStr &&
       !lineText.includes('/*') &&
       !(supportsBacktick && lineText.includes('`')) &&
-      !(ext === '.cs' && lineText.includes('@'))
+      !(isCs && (lineText.includes('@') || lineText.includes('"""'))) &&
+      !(isRust && lineText.includes('r')) &&
+      !(isSwift && (lineText.includes('#"') || lineText.includes('"""'))) &&
+      !(isCpp && lineText.includes('R"')) &&
+      !(isDart && (lineText.includes("r'") || lineText.includes('r"')))
     ) {
       return lineText;
     }
     const out = [];
     let quote = null;
+    let dartRaw = false;
     let escaped = false;
     let prevTokenType = 'op';
-    const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
     const regexBudget = { remaining: lineText.length };
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
-      if (inBlock) {
-        if (ch === '*' && lineText[i + 1] === '/') {
-          inBlock = false;
-          out.push(' ');
+      if (blockDepth > 0) {
+        if (nestedBlocks && ch === '/' && lineText[i + 1] === '*') {
+          blockDepth++;
+          i++;
+        } else if (ch === '*' && lineText[i + 1] === '/') {
+          blockDepth--;
+          if (blockDepth === 0) out.push(' ');
           i++;
         }
+        continue;
+      }
+      if (cppRawEnd !== null) {
+        if (lineText.startsWith(cppRawEnd, i)) {
+          out.push(cppRawEnd);
+          i += cppRawEnd.length - 1;
+          cppRawEnd = null;
+          continue;
+        }
+        out.push(ch);
+        continue;
+      }
+      if (rustRawHashes >= 0) {
+        const closer = `"${'#'.repeat(rustRawHashes)}`;
+        if (lineText.startsWith(closer, i)) {
+          out.push(closer);
+          i += closer.length - 1;
+          rustRawHashes = -1;
+          continue;
+        }
+        out.push(ch);
+        continue;
+      }
+      if (swiftRawHashes >= 0) {
+        const closer = `"${'#'.repeat(swiftRawHashes)}`;
+        if (lineText.startsWith(closer, i)) {
+          out.push(closer);
+          i += closer.length - 1;
+          swiftRawHashes = -1;
+          continue;
+        }
+        out.push(ch);
+        continue;
+      }
+      if (tripleQuoteCount > 0) {
+        const closer = '"'.repeat(tripleQuoteCount);
+        if (lineText.startsWith(closer, i)) {
+          out.push(closer);
+          i += closer.length - 1;
+          tripleQuoteCount = 0;
+          continue;
+        }
+        out.push(ch);
         continue;
       }
       if (inBacktick) {
@@ -2002,17 +2597,87 @@ function maskMultilineBlockComments(lines, ext) {
       }
       if (quote) {
         out.push(ch);
-        if (escaped) escaped = false;
-        else if (ch === '\\') escaped = true;
-        else if (ch === quote) {
+        if (dartRaw) {
+          if (ch === quote) {
+            quote = null;
+            dartRaw = false;
+          }
+        } else if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === quote) {
           quote = null;
           prevTokenType = 'value';
         }
         continue;
       }
+      // Rust raw strings: r"...", r#"..."#, br#"..."#
+      if (isRust && (ch === 'r' || (ch === 'b' && lineText[i + 1] === 'r'))) {
+        const prevCh = i > 0 ? lineText[i - 1] : '';
+        if (!/[A-Za-z0-9_]/.test(prevCh)) {
+          let j = ch === 'b' ? i + 2 : i + 1;
+          let hashes = 0;
+          while (j < lineText.length && lineText[j] === '#') {
+            hashes++;
+            j++;
+          }
+          if (lineText[j] === '"') {
+            out.push(lineText.slice(i, j + 1));
+            rustRawHashes = hashes;
+            i = j;
+            continue;
+          }
+        }
+      }
+      // Swift raw strings: #"..."#, ##"..."##
+      if (isSwift && ch === '#') {
+        let j = i;
+        let hashes = 0;
+        while (j < lineText.length && lineText[j] === '#') {
+          hashes++;
+          j++;
+        }
+        if (lineText[j] === '"') {
+          out.push(lineText.slice(i, j + 1));
+          swiftRawHashes = hashes;
+          i = j;
+          continue;
+        }
+      }
+      // C++ raw string literals: R"delim(...)delim"
+      if (isCpp && ch === 'R' && lineText[i + 1] === '"' && !(i > 0 && /[A-Za-z0-9_]/.test(lineText[i - 1]))) {
+        const parenIdx = lineText.indexOf('(', i + 2);
+        if (parenIdx >= i + 2 && parenIdx - (i + 2) <= 16) {
+          const delim = lineText.slice(i + 2, parenIdx);
+          if (!/[\s()\\]/.test(delim)) {
+            cppRawEnd = `)${delim}"`;
+            out.push(lineText.slice(i, parenIdx + 1));
+            i = parenIdx;
+            continue;
+          }
+        }
+      }
+      // Dart raw strings: r'...' / r"..."
+      if (isDart && ch === 'r' && (lineText[i + 1] === "'" || lineText[i + 1] === '"') && !(i > 0 && /[A-Za-z0-9_]/.test(lineText[i - 1]))) {
+        quote = lineText[i + 1];
+        dartRaw = true;
+        out.push(ch, quote);
+        i++;
+        continue;
+      }
+      // C# / Swift multi-line raw/triple-quoted strings ("""...""")
+      if ((isCs || isSwift) && ch === '"' && lineText[i + 1] === '"' && lineText[i + 2] === '"') {
+        let qCount = 3;
+        while (isCs && lineText[i + qCount] === '"') qCount++;
+        tripleQuoteCount = qCount;
+        out.push(lineText.slice(i, i + qCount));
+        i += qCount - 1;
+        continue;
+      }
       if (ch === '"') {
         const isCsVerbatimOpen =
-          ext === '.cs' &&
+          isCs &&
           (lineText[i - 1] === '@' ||
             (lineText[i - 1] === '$' && lineText[i - 2] === '@') ||
             (lineText[i - 1] === '@' && lineText[i - 2] === '$'));
@@ -2028,22 +2693,35 @@ function maskMultilineBlockComments(lines, ext) {
         continue;
       }
       if (ch === "'") {
-        const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
+        const isRustLifetime = isRust && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
         if (!isRustLifetime) quote = ch;
         out.push(ch);
         continue;
       }
       if (ch === '/' && lineText[i + 1] === '/') {
+        // In JSX/TSX text nodes, preserve protocol URLs like https://... (not comments)
+        if (isMarkupJsx && i > 0 && lineText[i - 1] === ':' && i > 1 && /[A-Za-z0-9+.-]/.test(lineText[i - 2])) {
+          out.push('//');
+          i++;
+          continue;
+        }
+        // When a multiline string closed earlier on this line, strip trailing // right here so per-line stripInlineComment isn't fooled by the closing delimiter
+        if (startedInMultilineStr) break;
         out.push(lineText.slice(i));
         break;
       }
       if (ch === '/' && lineText[i + 1] === '*') {
-        inBlock = true;
+        blockDepth = 1;
         out.push(' ');
         i++;
         continue;
       }
-      if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+      if (
+        supportsJsRegex &&
+        ch === '/' &&
+        prevTokenType === 'op' &&
+        !(isMarkupJsx && ((i > 0 && lineText[i - 1] === '<') || lineText[i + 1] === '>'))
+      ) {
         const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
         if (reEnd > i) {
           out.push(lineText.slice(i, reEnd));
@@ -2072,6 +2750,7 @@ function maskMultilineBlockComments(lines, ext) {
 
 function maskFileComments(rawLines, ext) {
   if (XML_COMMENT_EXTS.has(ext)) return maskMultilineXmlComments(rawLines);
+  if (ext === '.py') return maskPythonDocstrings(rawLines);
   if (C_STYLE_COMMENT_EXTS.has(ext)) return maskMultilineBlockComments(rawLines, ext);
   return rawLines;
 }
@@ -2080,17 +2759,39 @@ function stripDelimitedComment(text, openToken, closeToken) {
   if (!text.includes(openToken)) return text;
   let out = '';
   let pos = 0;
+  let quote = null;
   while (pos < text.length) {
-    const start = text.indexOf(openToken, pos);
-    if (start < 0) {
-      out += text.slice(pos);
-      break;
+    if (quote) {
+      out += text[pos];
+      if (text[pos] === quote) quote = null;
+      pos++;
+      continue;
     }
-    out += text.slice(pos, start);
-    const end = text.indexOf(closeToken, start + openToken.length);
-    if (end < 0) break;
-    out += ' ';
-    pos = end + closeToken.length;
+    if (openToken === '<!--' && text.startsWith('<![CDATA[', pos)) {
+      const cEnd = text.indexOf(']]>', pos + 9);
+      if (cEnd < 0) {
+        out += text.slice(pos);
+        break;
+      }
+      out += text.slice(pos, cEnd + 3);
+      pos = cEnd + 3;
+      continue;
+    }
+    if (openToken === '<!--' && (text[pos] === '"' || text[pos] === "'")) {
+      quote = text[pos];
+      out += text[pos];
+      pos++;
+      continue;
+    }
+    if (text.startsWith(openToken, pos)) {
+      const end = text.indexOf(closeToken, pos + openToken.length);
+      if (end < 0) break;
+      out += ' ';
+      pos = end + closeToken.length;
+      continue;
+    }
+    out += text[pos];
+    pos++;
   }
   return out;
 }
@@ -2098,40 +2799,80 @@ function stripDelimitedComment(text, openToken, closeToken) {
 function hasUnclosedXmlComment(text) {
   if (!text.includes('<!--')) return false;
   let pos = 0;
+  let quote = null;
   while (pos < text.length) {
-    const start = text.indexOf('<!--', pos);
-    if (start < 0) return false;
-    const end = text.indexOf('-->', start + 4);
-    if (end < 0) return true;
-    pos = end + 3;
+    if (quote) {
+      if (text[pos] === quote) quote = null;
+      pos++;
+      continue;
+    }
+    if (text.startsWith('<![CDATA[', pos)) {
+      const cEnd = text.indexOf(']]>', pos + 9);
+      if (cEnd < 0) return false;
+      pos = cEnd + 3;
+      continue;
+    }
+    if (text[pos] === '"' || text[pos] === "'") {
+      quote = text[pos];
+      pos++;
+      continue;
+    }
+    if (text.startsWith('<!--', pos)) {
+      const end = text.indexOf('-->', pos + 4);
+      if (end < 0) return true;
+      pos = end + 3;
+      continue;
+    }
+    pos++;
   }
   return false;
 }
 
 function stripInlineComment(lineText, ext, base = '') {
+  if (ext === '.json') return lineText;
   if (ext === '.bat' || ext === '.cmd') {
     const trimmed = lineText.trim();
     return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed) ? '' : lineText;
   }
-  if (ext === '.service') {
+  if (ext === '.service' || ext === '.ini' || ext === '.cfg' || ext === '.conf') {
     const trimmed = lineText.trim();
     if (trimmed.startsWith('#') || trimmed.startsWith(';')) return '';
   }
+  if (ext === '.properties') {
+    const trimmed = lineText.trim();
+    if (trimmed.startsWith('#') || trimmed.startsWith('!')) return '';
+    return lineText;
+  }
+  const isCmake = base === 'CMakeLists.txt' || ext === '.cmake';
   if (
     HASH_COMMENT_EXTS.has(ext) ||
+    isCmake ||
     ext === '.sh' ||
     ext === '.bash' ||
     ext === '.ps1' ||
     ext === '.service' ||
+    ext === '.ini' ||
     base === 'snapcraft.yaml' ||
     base.startsWith('.env')
   ) {
     if (!lineText.includes('#')) return lineText;
+    const allowNoSpaceHash = NO_SPACE_HASH_EXTS.has(ext) || isCmake;
+    const rawSingleQuote =
+      ext === '.yml' || ext === '.yaml' || ext === '.sh' || ext === '.bash' || ext === '.toml' || base === 'snapcraft.yaml';
+    const isYaml = ext === '.yml' || ext === '.yaml' || base === 'snapcraft.yaml';
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
       if (quote) {
+        if (quote === "'" && rawSingleQuote) {
+          if (isYaml && ch === "'" && lineText[i + 1] === "'") {
+            i++;
+          } else if (ch === "'") {
+            quote = null;
+          }
+          continue;
+        }
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
         else if (ch === quote) quote = null;
@@ -2141,7 +2882,7 @@ function stripInlineComment(lineText, ext, base = '') {
         quote = ch;
         continue;
       }
-      if (ch === '#' && (i === 0 || /\s/.test(lineText[i - 1]))) return lineText.slice(0, i);
+      if (ch === '#' && (allowNoSpaceHash || i === 0 || /\s/.test(lineText[i - 1]))) return lineText.slice(0, i);
     }
     return lineText;
   }
@@ -2178,9 +2919,15 @@ function stripInlineComment(lineText, ext, base = '') {
   const out = [];
   let quote = null;
   let verbatim = false;
+  let rawQuote = false;
   let escaped = false;
   const supportsJsRegex = JS_TS_EXTS.has(ext);
   const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  const isGo = ext === '.go';
+  const isRust = ext === '.rs';
+  const isSwift = ext === '.swift';
+  const isCpp = ext === '.c' || ext === '.cc' || ext === '.cpp' || ext === '.cxx' || ext === '.h' || ext === '.hpp' || ext === '.hxx';
+  const isDart = ext === '.dart';
   let prevTokenType = 'op';
   const regexBudget = { remaining: lineText.length };
   for (let i = 0; i < lineText.length; i++) {
@@ -2198,12 +2945,86 @@ function stripInlineComment(lineText, ext, base = '') {
         }
         continue;
       }
+      if (rawQuote) {
+        if (ch === quote) {
+          quote = null;
+          rawQuote = false;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
       else if (ch === quote) {
         quote = null;
         prevTokenType = 'value';
       }
+      continue;
+    }
+    // Rust raw strings r#"..."#
+    if (isRust && (ch === 'r' || (ch === 'b' && lineText[i + 1] === 'r')) && !(i > 0 && /[A-Za-z0-9_]/.test(lineText[i - 1]))) {
+      let j = ch === 'b' ? i + 2 : i + 1;
+      let hashes = 0;
+      while (j < lineText.length && lineText[j] === '#') {
+        hashes++;
+        j++;
+      }
+      if (lineText[j] === '"') {
+        const closer = `"${'#'.repeat(hashes)}`;
+        const end = lineText.indexOf(closer, j + 1);
+        if (end >= 0) {
+          out.push(lineText.slice(i, end + closer.length));
+          i = end + closer.length - 1;
+          continue;
+        }
+        out.push(lineText.slice(i));
+        break;
+      }
+    }
+    // Swift raw strings #"..."#
+    if (isSwift && ch === '#') {
+      let j = i;
+      let hashes = 0;
+      while (j < lineText.length && lineText[j] === '#') {
+        hashes++;
+        j++;
+      }
+      if (lineText[j] === '"') {
+        const closer = `"${'#'.repeat(hashes)}`;
+        const end = lineText.indexOf(closer, j + 1);
+        if (end >= 0) {
+          out.push(lineText.slice(i, end + closer.length));
+          i = end + closer.length - 1;
+          continue;
+        }
+        out.push(lineText.slice(i));
+        break;
+      }
+    }
+    // C++ raw string R"delim(...)delim"
+    if (isCpp && ch === 'R' && lineText[i + 1] === '"' && !(i > 0 && /[A-Za-z0-9_]/.test(lineText[i - 1]))) {
+      const parenIdx = lineText.indexOf('(', i + 2);
+      if (parenIdx >= i + 2 && parenIdx - (i + 2) <= 16) {
+        const delim = lineText.slice(i + 2, parenIdx);
+        if (!/[\s()\\]/.test(delim)) {
+          const closer = `)${delim}"`;
+          const end = lineText.indexOf(closer, parenIdx + 1);
+          if (end >= 0) {
+            out.push(lineText.slice(i, end + closer.length));
+            i = end + closer.length - 1;
+            continue;
+          }
+          out.push(lineText.slice(i));
+          break;
+        }
+      }
+    }
+    // Dart raw strings r'...' / r"..."
+    if (isDart && ch === 'r' && (lineText[i + 1] === "'" || lineText[i + 1] === '"') && !(i > 0 && /[A-Za-z0-9_]/.test(lineText[i - 1]))) {
+      quote = lineText[i + 1];
+      rawQuote = true;
+      out.push(ch, quote);
+      i++;
       continue;
     }
     if (ch === '"') {
@@ -2218,17 +3039,25 @@ function stripInlineComment(lineText, ext, base = '') {
     }
     if (ch === '`') {
       quote = ch;
+      rawQuote = isGo;
       out.push(ch);
       continue;
     }
     if (ch === "'") {
       // In Rust, skip lifetime ticks like 'a / 'static so trailing // comments still strip cleanly.
-      const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
+      const isRustLifetime = isRust && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
       if (!isRustLifetime) quote = ch;
       out.push(ch);
       continue;
     }
-    if (ch === '/' && lineText[i + 1] === '/') break;
+    if (ch === '/' && lineText[i + 1] === '/') {
+      if (isMarkupJsx && i > 0 && lineText[i - 1] === ':' && i > 1 && /[A-Za-z0-9+.-]/.test(lineText[i - 2])) {
+        out.push('//');
+        i++;
+        continue;
+      }
+      break;
+    }
     if (ch === '/' && lineText[i + 1] === '*') {
       const end = lineText.indexOf('*/', i + 2);
       if (end < 0) break;
@@ -2236,7 +3065,12 @@ function stripInlineComment(lineText, ext, base = '') {
       i = end + 1;
       continue;
     }
-    if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+    if (
+      supportsJsRegex &&
+      ch === '/' &&
+      prevTokenType === 'op' &&
+      !(isMarkupJsx && ((i > 0 && lineText[i - 1] === '<') || lineText[i + 1] === '>'))
+    ) {
       const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
       if (reEnd > i) {
         out.push(lineText.slice(i, reEnd));
@@ -2265,9 +3099,12 @@ function stripInlineComment(lineText, ext, base = '') {
 function isCommentLine(lineText, ext, base = '') {
   const trimmed = lineText.trim();
   if (!trimmed) return true;
+  if (ext === '.json') return false;
   if (ext === '.bat' || ext === '.cmd') return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed);
   if (
     HASH_COMMENT_EXTS.has(ext) ||
+    base === 'CMakeLists.txt' ||
+    ext === '.cmake' ||
     ext === '.sh' ||
     ext === '.bash' ||
     ext === '.ps1' ||
@@ -2275,10 +3112,13 @@ function isCommentLine(lineText, ext, base = '') {
     base.startsWith('.env') ||
     ext === '.desktop'
   ) {
-    return trimmed.startsWith('#');
+    return trimmed.startsWith('#') || ((ext === '.conf' || ext === '.cfg') && trimmed.startsWith(';'));
   }
-  if (ext === '.nsi' || ext === '.service') {
+  if (ext === '.nsi' || ext === '.service' || ext === '.ini') {
     return trimmed.startsWith(';') || trimmed.startsWith('#');
+  }
+  if (ext === '.properties') {
+    return trimmed.startsWith('#') || trimmed.startsWith('!');
   }
   if (XML_COMMENT_EXTS.has(ext)) {
     return trimmed.startsWith('<!--') && !stripInlineComment(trimmed, ext, base).trim();
@@ -2340,7 +3180,7 @@ function matchesCodeLookahead(codeLines, idx, match, rule) {
   return false;
 }
 
-function matchesNextLine(lines, codeLines, idx, keyMatch, nextLineRegex, ext, base) {
+function matchesNextLine(_lines, codeLines, idx, keyMatch, nextLineRegex) {
   const afterKey = codeLines[idx].slice(keyMatch.index + keyMatch[0].length);
   const hasFollowingKey = /<key\b/i.test(afterKey);
   const sameLineTail = afterKey.split(/<key\b/i)[0];
@@ -2348,31 +3188,10 @@ function matchesNextLine(lines, codeLines, idx, keyMatch, nextLineRegex, ext, ba
   if (nextLineRegex.test(sameLineTail)) return true;
   if (hasFollowingKey || /<(?:string|integer|real|data|date|dict|array)\b/i.test(sameLineTail)) return false;
 
-  let inXmlComment = false;
-  if (XML_COMMENT_EXTS.has(ext)) {
-    const rawPos = lines[idx].indexOf(keyMatch[0]);
-    const rawAfterKey = rawPos >= 0 ? lines[idx].slice(rawPos + keyMatch[0].length) : lines[idx];
-    if (hasUnclosedXmlComment(rawAfterKey)) inXmlComment = true;
-  }
-
-  for (let look = idx + 1; look < Math.min(lines.length, idx + 6); look++) {
-    let rawLine = lines[look];
-    if (rawLine.length > MAX_LINE_LENGTH) {
-      if (inXmlComment) {
-        const closeIdx = rawLine.indexOf('-->');
-        if (closeIdx >= 0) inXmlComment = false;
-      }
-      continue;
-    }
-    if (inXmlComment) {
-      const closeIdx = rawLine.indexOf('-->');
-      if (closeIdx < 0) continue;
-      rawLine = rawLine.slice(closeIdx + 3);
-      inXmlComment = false;
-    }
-    const candidate = stripDelimitedComment(rawLine, '<!--', '-->').trim();
-    if (hasUnclosedXmlComment(rawLine)) inXmlComment = true;
-    if (!candidate || isCommentLine(candidate, ext, base)) continue;
+  // codeLines already has multi-line XML comments masked out; scan up to 30 lines for the paired plist value
+  for (let look = idx + 1; look < Math.min(codeLines.length, idx + 30); look++) {
+    const candidate = codeLines[look].trim();
+    if (!candidate) continue;
     if (/<key\b/i.test(candidate) || /<false\s*\/>/i.test(candidate)) return false;
     return nextLineRegex.test(candidate);
   }
@@ -2581,7 +3400,7 @@ function safeReadText(filePath) {
   try {
     const stat = fs.statSync(filePath);
     if (stat.size > MAX_FILE_BYTES) return null;
-    return fs.readFileSync(filePath, 'utf8');
+    return fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -2697,15 +3516,48 @@ function computeRootIosOnly(relEntries, baseNames, fileCache) {
   if (hasExplicitMacosDir) return false;
   let hasMacosPlist = false;
   let hasIosPlist = false;
+  let hasIosOnlyXcode = false;
+  let hasIosOnlySwiftPm = false;
+  let hasMacosXcodeOrSpm = false;
   for (const e of nonIosEntries) {
-    if (!/(?:^|-)Info\.plist$/i.test(e.base)) continue;
-    const raw = getCachedText(e.full, fileCache);
-    if (!raw) continue;
-    if (MACOS_PLIST_CONTENT_RE.test(raw)) hasMacosPlist = true;
-    else if (IOS_PLIST_CONTENT_RE.test(raw)) hasIosPlist = true;
+    if (INFO_PLIST_RE.test(e.base)) {
+      const raw = getCachedText(e.full, fileCache);
+      if (raw) {
+        if (MACOS_PLIST_CONTENT_RE.test(raw)) hasMacosPlist = true;
+        else if (IOS_PLIST_CONTENT_RE.test(raw)) hasIosPlist = true;
+      }
+      continue;
+    }
+    if (e.base === 'project.pbxproj') {
+      const raw = getCachedText(e.full, fileCache);
+      if (raw) {
+        const hasMac = /\bSDKROOT\s*=\s*macosx\b/.test(raw);
+        const hasIos = /\bSDKROOT\s*=\s*iphoneos\b/.test(raw);
+        if (hasMac) hasMacosXcodeOrSpm = true;
+        else if (hasIos) hasIosOnlyXcode = true;
+      }
+      continue;
+    }
+    if (e.base === 'Package.swift') {
+      const raw = getCachedText(e.full, fileCache);
+      if (raw) {
+        const hasMac = /\.macOS\s*\(|\bAppKit\b|\bCocoa\b/.test(raw);
+        const hasIos = /\.iOS\s*\(|\bUIKit\b/.test(raw);
+        if (hasMac) hasMacosXcodeOrSpm = true;
+        else if (hasIos) hasIosOnlySwiftPm = true;
+      }
+    }
   }
-  if (hasMacosPlist) return false;
-  return baseNames.has('Podfile') || baseNames.has('PrivacyInfo.xcprivacy') || hasIosPlist;
+  if (hasMacosPlist || hasMacosXcodeOrSpm) return false;
+  const hasKmpIosApp = relEntries.some((e) => /(?:^|\/)(?:iosApp|iosMain)\//i.test(e.rel));
+  return (
+    baseNames.has('Podfile') ||
+    baseNames.has('PrivacyInfo.xcprivacy') ||
+    hasIosPlist ||
+    hasIosOnlyXcode ||
+    hasIosOnlySwiftPm ||
+    hasKmpIosApp
+  );
 }
 
 function detectStacks(files, fileCache, resolvedRoot) {
@@ -2751,19 +3603,40 @@ function detectStacks(files, fileCache, resolvedRoot) {
   ) {
     stacks.add('tauri');
   }
-  if (baseNames.has('wails.json')) {
+  if (
+    baseNames.has('wails.json') ||
+    relEntries.some((e) => {
+      if (e.base !== 'go.mod') return false;
+      const raw = getCachedText(e.full, fileCache);
+      return Boolean(raw && /\bgithub\.com\/wailsapp\/wails(?:\/v[23])?\b/.test(raw));
+    })
+  ) {
     stacks.add('wails');
   }
+  const csprojEntries = relEntries.filter((e) => e.base.endsWith('.csproj'));
+  const hasDesktopCsproj = csprojEntries.some((e) => {
+    const raw = getCachedText(e.full, fileCache);
+    return Boolean(raw && CSPROJ_DESKTOP_RE.test(raw));
+  });
+  const hasAspNetWebOnlyCsproj =
+    csprojEntries.length > 0 &&
+    !hasDesktopCsproj &&
+    csprojEntries.every((e) => {
+      const raw = getCachedText(e.full, fileCache);
+      return Boolean(raw && /Sdk\s*=\s*["']Microsoft\.NET\.Sdk\.Web["']/i.test(raw));
+    });
   const hasDesktopCs = relEntries.some((e) => {
     if (!e.base.endsWith('.cs')) return false;
     if (/(?:^|\/)(?:win|win32|windows|desktop|wpf|winui|avalonia|native\/win)(?:\/|$)/i.test(e.rel)) return true;
     const raw = getCachedText(e.full, fileCache);
-    return Boolean(raw && /\b(?:ProtectedData|DataProtectionScope|CoreWebView2|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|DangerousAcceptAnyServerCertificateValidator|BinaryFormatter|XamlReader\.Load|Avalonia)\b/.test(raw));
-  });
-  const hasDesktopCsproj = relEntries.some((e) => {
-    if (!e.base.endsWith('.csproj')) return false;
-    const raw = getCachedText(e.full, fileCache);
-    return Boolean(raw && CSPROJ_DESKTOP_RE.test(raw));
+    if (!raw) return false;
+    if (/\b(?:ProtectedData|DataProtectionScope|CoreWebView2|AddHostObjectToScript|SetVirtualHostNameToFolderMapping|XamlReader\.Load|Avalonia)\b/.test(raw)) {
+      return true;
+    }
+    if (!hasAspNetWebOnlyCsproj && /\b(?:DangerousAcceptAnyServerCertificateValidator|BinaryFormatter)\b/.test(raw)) {
+      return true;
+    }
+    return false;
   });
   if (hasDesktopCs || hasDesktopCsproj) {
     stacks.add('dotnet_desktop');
@@ -2802,7 +3675,8 @@ function detectStacks(files, fileCache, resolvedRoot) {
       e.base === 'build.gradle' ||
       e.base === 'build.gradle.kts' ||
       e.base.endsWith('.java') ||
-      e.base.endsWith('.kt')
+      e.base.endsWith('.kt') ||
+      e.base.endsWith('.kts')
     ) {
       const raw = getCachedText(e.full, fileCache);
       return Boolean(raw && JVM_DESKTOP_RE.test(raw));
@@ -2816,7 +3690,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
     relEntries.some((e) => {
       if (MCP_DESKTOP_CONFIG_RE.test(e.base)) return true;
       const ext = path.extname(e.base).toLowerCase();
-      if (!isOllamaConfigFile(ext, e.base)) return false;
+      if (!isOllamaConfigFile(ext, e.base) && !CODE_EXTS.has(ext)) return false;
       const raw = getCachedText(e.full, fileCache);
       return Boolean(raw && OLLAMA_ANY_MARKER_RE.test(raw));
     })
@@ -2833,7 +3707,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
         /(?:^|\/)windows\/CMakeLists\.txt$/i.test(e.rel) ||
         (e.base.endsWith('.manifest') && isWindowsAssemblyManifest(e.full, fileCache))
     ) ||
-    relEntries.some((e) => (e.base.endsWith('.c') || e.base.endsWith('.cpp')) && /(?:^|\/)(?:win32|windows)(?:\/|$)/i.test(e.rel))
+    relEntries.some((e) => (e.base.endsWith('.c') || e.base.endsWith('.cc') || e.base.endsWith('.cpp') || e.base.endsWith('.cxx')) && /(?:^|\/)(?:win32|windows)(?:\/|$)/i.test(e.rel))
   ) {
     stacks.add('windows');
   }
@@ -2846,7 +3720,7 @@ function detectStacks(files, fileCache, resolvedRoot) {
         /(?:^|\/)macos\//i.test(e.rel) ||
         e.base.endsWith('.entitlements') ||
         e.base.endsWith('.swift') ||
-        /(?:^|-)Info\.plist$/i.test(e.base)
+        INFO_PLIST_RE.test(e.base)
     )
   ) {
     stacks.add('macos');
@@ -2871,7 +3745,7 @@ function isDesktopManifest(base, posixRel, fullPath, fileCache, rootIsIosOnly) {
   if (base.endsWith('.manifest')) {
     return isWindowsAssemblyManifest(fullPath, fileCache);
   }
-  if (base.endsWith('.entitlements') || /(?:^|-)Info\.plist$/i.test(base)) {
+  if (base.endsWith('.entitlements') || INFO_PLIST_RE.test(base)) {
     if (IOS_PATH_RE.test(posixRel)) return false;
     if (rootIsIosOnly && !/(?:^|\/)macos\//i.test(posixRel)) return false;
     if (base.endsWith('.plist') && isIosPlistContent(getCachedText(fullPath, fileCache))) return false;
@@ -3032,7 +3906,7 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
 ]);
 
 const DIAGNOSTIC_CALL_RE =
-  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:Console|Debug|Trace)\.Write(?:Line)?|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf|LogError|LogWarning|LogInformation|LogDebug|LogCritical|LogTrace)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint|q(?:Warning|Debug|Critical|Fatal|Info)|fatalError|preconditionFailure|assertionFailure|print)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
 
 const JS_REGEX_PREFIX_CHARS = new Set([
   '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '~', '^', '+', '-', '*', '%', '<', '>',
@@ -3127,12 +4001,15 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
   const isRust = ext === '.rs';
   const isGo = ext === '.go';
   const isPy = ext === '.py';
+  const isSwift = ext === '.swift';
+  const isCs = ext === '.cs';
   const isAtString = ext === '.cs' || ext === '.m' || ext === '.mm';
   const MAX_DIAG_SPAN_LINES = 8;
 
   let diagDepth = 0;
   let spanRemaining = 0;
   let inBacktick = false;
+  let inGoBacktick = false;
   let interpDepth = 0;
   let interpQuote = null;
   let interpEsc = false;
@@ -3142,6 +4019,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       if (diagDepth > 0 && --spanRemaining <= 0) {
         diagDepth = 0;
         inBacktick = false;
+        inGoBacktick = false;
         interpDepth = 0;
         interpQuote = null;
         interpEsc = false;
@@ -3161,6 +4039,15 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
       let pos = startIdx;
       while (pos < lineText.length && diagDepth > 0) {
         const ch = lineText[pos];
+        if (inGoBacktick) {
+          if (ch === '`') {
+            inGoBacktick = false;
+          } else if (diagDepth === 1) {
+            chars[pos] = ' ';
+          }
+          pos++;
+          continue;
+        }
         if (inBacktick) {
           if (interpDepth > 0) {
             if (interpQuote) {
@@ -3216,8 +4103,31 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
           continue;
         }
         if (isAtString && ch === '@' && lineText[pos + 1] === '"') {
+          const isCsInterpVerbatim = isCs && pos > 0 && lineText[pos - 1] === '$';
           let j = pos + 2;
+          let csBrace = 0;
           while (j < lineText.length) {
+            if (isCsInterpVerbatim) {
+              if (csBrace > 0) {
+                if (lineText[j] === '{') csBrace++;
+                else if (lineText[j] === '}') csBrace--;
+                j++;
+                continue;
+              }
+              if (lineText[j] === '{') {
+                if (lineText[j + 1] === '{') {
+                  if (diagDepth === 1) {
+                    chars[j] = ' ';
+                    chars[j + 1] = ' ';
+                  }
+                  j += 2;
+                  continue;
+                }
+                csBrace = 1;
+                j++;
+                continue;
+              }
+            }
             if (ext === '.cs' && lineText[j] === '"' && lineText[j + 1] === '"') {
               if (diagDepth === 1) {
                 chars[j] = ' ';
@@ -3227,6 +4137,44 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
               continue;
             }
             if (ext !== '.cs' && lineText[j] === '\\' && j + 1 < lineText.length) {
+              if (diagDepth === 1) {
+                chars[j] = ' ';
+                chars[j + 1] = ' ';
+              }
+              j += 2;
+              continue;
+            }
+            if (lineText[j] === '"') break;
+            if (diagDepth === 1) chars[j] = ' ';
+            j++;
+          }
+          pos = j < lineText.length ? j + 1 : lineText.length;
+          continue;
+        }
+        if (isCs && ch === '$' && lineText[pos + 1] === '@' && lineText[pos + 2] === '"') {
+          let j = pos + 3;
+          let csBrace = 0;
+          while (j < lineText.length) {
+            if (csBrace > 0) {
+              if (lineText[j] === '{') csBrace++;
+              else if (lineText[j] === '}') csBrace--;
+              j++;
+              continue;
+            }
+            if (lineText[j] === '{') {
+              if (lineText[j + 1] === '{') {
+                if (diagDepth === 1) {
+                  chars[j] = ' ';
+                  chars[j + 1] = ' ';
+                }
+                j += 2;
+                continue;
+              }
+              csBrace = 1;
+              j++;
+              continue;
+            }
+            if (lineText[j] === '"' && lineText[j + 1] === '"') {
               if (diagDepth === 1) {
                 chars[j] = ' ';
                 chars[j + 1] = ' ';
@@ -3253,7 +4201,12 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
             if (diagDepth === 1) chars[j] = ' ';
             j++;
           }
-          pos = j < lineText.length ? j + 1 : lineText.length;
+          if (j >= lineText.length) {
+            inGoBacktick = true;
+            pos = lineText.length;
+          } else {
+            pos = j + 1;
+          }
           continue;
         }
         if (isJs && ch === '/') {
@@ -3269,14 +4222,16 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
             isPy &&
             pos > 0 &&
             /(?:^|[^A-Za-z0-9_])(?:[rRuUbB]?[fF]|[fF][rR])$/.test(lineText.slice(Math.max(0, pos - 3), pos));
+          const isCsInterp = isCs && quote === '"' && pos > 0 && lineText[pos - 1] === '$';
           let j = pos + 1;
-          let pyBrace = 0;
+          let interpBrace = 0;
+          let swiftParen = 0;
           while (j < lineText.length) {
             const c = lineText[j];
-            if (isPyFString) {
-              if (pyBrace > 0) {
-                if (c === '{') pyBrace++;
-                else if (c === '}') pyBrace--;
+            if (isPyFString || isCsInterp) {
+              if (interpBrace > 0) {
+                if (c === '{') interpBrace++;
+                else if (c === '}') interpBrace--;
                 j++;
                 continue;
               }
@@ -3289,8 +4244,21 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
                   j += 2;
                   continue;
                 }
-                pyBrace = 1;
+                interpBrace = 1;
                 j++;
+                continue;
+              }
+            }
+            if (isSwift && quote === '"') {
+              if (swiftParen > 0) {
+                if (c === '(') swiftParen++;
+                else if (c === ')') swiftParen--;
+                j++;
+                continue;
+              }
+              if (c === '\\' && lineText[j + 1] === '(') {
+                swiftParen = 1;
+                j += 2;
                 continue;
               }
             }
@@ -3378,6 +4346,7 @@ function maskDiagnosticLines(codeLines, ext = '.js') {
     if (diagDepth > 0 && --spanRemaining <= 0) {
       diagDepth = 0;
       inBacktick = false;
+      inGoBacktick = false;
       interpDepth = 0;
       interpQuote = null;
       interpEsc = false;
@@ -3496,8 +4465,20 @@ function buildInventory(targetDir = '.', options = {}) {
       ext
     );
     const fileHasElectronContext = JS_TS_EXTS.has(ext)
-      ? ELECTRON_CONTEXT_RE.test(codeLines.join('\n'))
+      ? codeLines.some((l) => Boolean(l && ELECTRON_CONTEXT_RE.test(l)))
       : false;
+    const fileCtx = {
+      ext,
+      base,
+      scriptSrcLines: null,
+      cspFollowCache: new Map(),
+      scopeFollowCache: new Map(),
+      tauriCapIndex: null,
+      failedLookaheadLines: new Set(),
+      passiveShellHeredocLines: null,
+      hasRustlsImport: undefined,
+    };
+    const seenOllamaLines = new Set();
 
     lines.forEach((lineText, idx) => {
       if (lineText.length > MAX_LINE_LENGTH) {
@@ -3522,13 +4503,13 @@ function buildInventory(targetDir = '.', options = {}) {
           if (rf.requiresElectronRepoOrContext && JS_TS_EXTS.has(ext) && !fileHasElectronContext && !repoHasElectron) continue;
           if (rf.requiresWinManifestContent && !isWinManifest) continue;
           if (rf.requiresFlatpakContent && !isFlatpakManifest) continue;
-          const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
-          const lineRe = new RegExp(rf.regex.source, matchFlags);
+          const lineRe = rf._globalRegex;
+          lineRe.lastIndex = 0;
           let matchedRule = false;
           let match;
           while ((match = lineRe.exec(codeLine)) !== null) {
             if (
-              (!rf.customCheck || rf.customCheck(codeLines, idx, match)) &&
+              (!rf.customCheck || rf.customCheck(codeLines, idx, match, fileCtx)) &&
               (!rf.nextLineRegex || matchesNextLine(lines, codeLines, idx, match, rf.nextLineRegex, ext, base)) &&
               (!rf.codeLookaheadRegex || matchesCodeLookahead(codeLines, idx, match, rf))
             ) {
@@ -3538,6 +4519,7 @@ function buildInventory(targetDir = '.', options = {}) {
             if (match[0].length === 0) lineRe.lastIndex++;
           }
           if (!matchedRule) continue;
+          if (rf.id === 'desktop_ollama_unauthenticated_exposure') seenOllamaLines.add(idx + 1);
           redFlags.push({
             id: rf.id,
             rule: rf.rule,
@@ -3556,11 +4538,6 @@ function buildInventory(targetDir = '.', options = {}) {
       (COMPOSE_FILE_RE.test(base) || ext === '.sh' || ext === '.bash')
     ) {
       const dockerHits = scanOllamaDockerExposure(codeLines, ext, base);
-      const seenOllamaLines = new Set(
-        redFlags
-          .filter((rf) => rf.file === safeRel && rf.id === 'desktop_ollama_unauthenticated_exposure')
-          .map((rf) => rf.line)
-      );
       for (const hit of dockerHits) {
         if (seenOllamaLines.has(hit.line)) continue;
         seenOllamaLines.add(hit.line);
@@ -3663,6 +4640,13 @@ function isValidDesktopRule(rule) {
   return num >= 1 && num <= 16;
 }
 
+function isPathWithin(basePath, candidatePath) {
+  const normBase = process.platform === 'win32' || process.platform === 'darwin' ? basePath.toLowerCase() : basePath;
+  const normCand = process.platform === 'win32' || process.platform === 'darwin' ? candidatePath.toLowerCase() : candidatePath;
+  const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
+  return normCand === normBase || normCand.startsWith(prefix);
+}
+
 function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(trimmed);
@@ -3684,9 +4668,8 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `invalid --root directory "${rootDir}".`;
   }
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const fullPath = path.resolve(realRoot, relFile);
-  if (fullPath !== realRoot && !fullPath.startsWith(rootPrefix)) {
+  if (!isPathWithin(realRoot, fullPath)) {
     return `location "${location}" escapes --root directory.`;
   }
   let realTarget;
@@ -3695,7 +4678,7 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `location "${location}" references a file that does not exist under --root.`;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
+  if (!isPathWithin(realRoot, realTarget)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
   try {
@@ -3707,12 +4690,12 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   }
   const ext = path.extname(realTarget).toLowerCase();
   const base = path.basename(realTarget);
+  const needsMasking = XML_COMMENT_EXTS.has(ext) || ext === '.py' || C_STYLE_COMMENT_EXTS.has(ext);
   let cached = fileLinesCache.get(realTarget);
   if (cached === undefined) {
     const content = safeReadText(realTarget);
     if (content === null) return `location "${location}" could not be read under --root.`;
     const rawLines = content.split(/\r?\n/);
-    const needsMasking = XML_COMMENT_EXTS.has(ext) || C_STYLE_COMMENT_EXTS.has(ext);
     const maskedLines = needsMasking ? maskFileComments(rawLines, ext) : null;
     cached = { rawLines, maskedLines };
     fileLinesCache.set(realTarget, cached);
@@ -3738,17 +4721,34 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const snippetLineCount = Math.max(1, snippetTrimmed.split(/\r?\n/).length);
     const startIdx = lineNum - 1;
     const endIdx = Math.min(cached.rawLines.length - 1, lineNum - 1 + snippetLineCount - 1);
+    const rawSlice = cached.rawLines.slice(startIdx, endIdx + 1);
     const sourceSlice =
       options.rejectCommentLine && cached.maskedLines !== null
         ? cached.maskedLines.slice(startIdx, endIdx + 1)
-        : cached.rawLines.slice(startIdx, endIdx + 1);
+        : rawSlice;
     const comparableSlice = options.rejectCommentLine
       ? sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
       : sourceSlice;
     const windowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
     const snippetNorm = snippetTrimmed.replace(/\s+/g, ' ');
     if (!windowNorm.includes(snippetNorm)) {
-      return `code_snippet does not match actual code around "${location}" on disk.`;
+      let matchedVerbatimWithComment = false;
+      const rawWindowNorm = rawSlice.join('\n').trim().replace(/\s+/g, ' ');
+      if (options.rejectCommentLine && rawWindowNorm.includes(snippetNorm)) {
+        const snippetLines = snippetTrimmed.split(/\r?\n/);
+        const snippetMasked = needsMasking ? maskFileComments(snippetLines, ext) : snippetLines;
+        const snippetCodeNorm = snippetMasked
+          .map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
+          .join('\n')
+          .trim()
+          .replace(/\s+/g, ' ');
+        if (snippetCodeNorm.replace(/\s+/g, '').length >= MIN_CODE_SNIPPET_CHARS && windowNorm.includes(snippetCodeNorm)) {
+          matchedVerbatimWithComment = true;
+        }
+      }
+      if (!matchedVerbatimWithComment) {
+        return `code_snippet does not match actual code around "${location}" on disk.`;
+      }
     }
   }
   return null;
@@ -4875,6 +5875,199 @@ function runSelfTest() {
       execHeredocFlags.length === 4,
       `flags all 4 executed/script-writing heredocs (bash, ssh, cat|bash, cat>start.sh) (got ${execHeredocFlags.length})`
     );
+
+    // Hardened parser, FP elimination, bypass coverage, verbatim comment snippets & ReDoS/quadratic regression checks
+    const advDskDir = path.join(tmpCov, 'desktop-adv-reg');
+    fs.mkdirSync(path.join(advDskDir, 'src-tauri', 'capabilities'), { recursive: true });
+    fs.mkdirSync(path.join(advDskDir, 'flatpak'), { recursive: true });
+    fs.mkdirSync(path.join(advDskDir, 'linux'), { recursive: true });
+    fs.mkdirSync(path.join(advDskDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(advDskDir, 'dotnet'), { recursive: true });
+    fs.mkdirSync(path.join(advDskDir, 'qt'), { recursive: true });
+
+    // Safe decoys (must produce 0 red flags)
+    fs.writeFileSync(
+      path.join(advDskDir, 'src', 'preload-decoy.ts'),
+      'const preload = document.createElement("link"); const pCfg = { sandbox: false };\n'
+    );
+    fs.writeFileSync(
+      path.join(advDskDir, 'src', 'decoy.ts'),
+      [
+        'export interface WinOpts { commandLineSwitches?: string[]; }',
+        'const empty = { commandLineSwitches: [] };',
+        'const flag = isDev ? contextIsolation : false;',
+        'const flag2 = isDev ? allowDowngrades : true;',
+        'const events = ["certificate-error", "render-process-gone"];',
+        'const multi = `\nline1\n`; // nodeIntegration: true',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(advDskDir, 'flatpak', 'com.example.Narrow.yml'),
+      [
+        'app-id: com.example.Narrow',
+        'finish-args:',
+        '  - --filesystem=xdg-config/gtk-3.0:ro',
+        '  - --filesystem=home/Documents:ro',
+        '  - --socket=wayland',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(advDskDir, 'src', 'scrub.rs'),
+      [
+        '/* outer /* nested Command::new("sh") */ still comment */',
+        'let raw = r#"/* not a comment */ https://example.com"#;',
+        'unsafe { std::env::remove_var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); }',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(advDskDir, 'src', 'passive.sh'),
+      "#!/bin/sh\ncat <<'EOF'\nOLLAMA_HOST=0.0.0.0\nEOF\n"
+    );
+    const longDenyLines = ['{"permissions":[{"identifier":"fs:allow-read-file","allow":[{"path":"$APPDATA/ok/*"}],"deny":['];
+    for (let k = 0; k < 40; k++) longDenyLines.push(`  {"path":"$HOME/secret_${k}/*"},`);
+    longDenyLines.push('  {"path":"**"}');
+    longDenyLines.push(']}]}');
+    fs.writeFileSync(path.join(advDskDir, 'src-tauri', 'capabilities', 'long-deny.json'), longDenyLines.join('\n') + '\n');
+
+    const advSafeInv = buildInventory(advDskDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      advSafeInv.total_red_flags === 0,
+      `0 FP on ternary, non-Electron preload, TS commandLineSwitches, narrow Flatpak subpaths, scrub remove_var, passive heredoc OLLAMA_HOST, nested Rust comments, and >40-line deny cap (got ${advSafeInv.total_red_flags})`
+    );
+
+    // Real bypasses & new variants (must all be flagged)
+    const advVulnDir = path.join(tmpCov, 'desktop-adv-vuln');
+    fs.mkdirSync(path.join(advVulnDir, 'src-tauri', 'capabilities'), { recursive: true });
+    fs.mkdirSync(path.join(advVulnDir, 'flatpak'), { recursive: true });
+    fs.mkdirSync(path.join(advVulnDir, 'linux'), { recursive: true });
+    fs.mkdirSync(path.join(advVulnDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(advVulnDir, 'dotnet'), { recursive: true });
+    fs.mkdirSync(path.join(advVulnDir, 'qt'), { recursive: true });
+    fs.writeFileSync(path.join(advVulnDir, 'go.mod'), 'module demo\nrequire github.com/wailsapp/wails/v2 v2.10.0\n');
+    fs.writeFileSync(
+      path.join(advVulnDir, 'src', 'electron-bypasses.ts'),
+      [
+        'const w = new BrowserWindow({ webPreferences: { "contextIsolation": false } });',
+        'w.webPreferences.nodeIntegration = true;',
+        'fuses[FuseV1Options.RunAsNode] = true;',
+        'app.commandLine.appendSwitch(`remote-debugging-pipe`);',
+        'app.on("certificate-error", (e, _wc, _u, _err, _c, allow) => { e.preventDefault(); allow(true); });',
+        'autoUpdater.allowDowngrade = true;',
+        'server.listen({\n  port: 9999,\n  host: "0.0.0.0"\n});',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(advVulnDir, 'src-tauri', 'tauri.conf.toml'),
+      '[app.security.assetProtocol]\nscope = { allow = ["**"] }\n'
+    );
+    fs.writeFileSync(
+      path.join(advVulnDir, 'src-tauri', 'capabilities', 'prettier.json'),
+      '{\n  "permissions": [\n    {\n      "identifier": "fs:allow-read-file",\n      "allow": [\n        "**"\n      ]\n    },\n    {\n      "identifier": "shell:allow-execute",\n      "allow": [{ "name": "s", "cmd": "/usr/local/bin/ruby" }]\n    }\n  ]\n}\n'
+    );
+    fs.writeFileSync(
+      path.join(advVulnDir, 'dotnet', 'Bypass.cs'),
+      [
+        'BinaryFormatter bf = new();',
+        'handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => { return true; };',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(advVulnDir, 'flatpak', 'uk.co.demo.App.yml'),
+      'app-id: uk.co.demo.App\nfinish-args:\n  - --filesystem=/\n  - --talk-name=org.freedesktop.DBus\n'
+    );
+    fs.writeFileSync(path.join(advVulnDir, 'snapcraft.yaml'), '\uFEFFname: demo\nconfinement: devmode\n');
+    fs.writeFileSync(path.join(advVulnDir, 'linux', 'pol.policy'), '<defaults><allow_any>\n  yes\n</allow_any></defaults>\n');
+    fs.writeFileSync(path.join(advVulnDir, 'linux', 'app.desktop'), "\uFEFF[Desktop Entry]\nExec=/usr/bin/myapp '%u'\n");
+    fs.writeFileSync(
+      path.join(advVulnDir, 'src', 'rust-bypasses.rs'),
+      [
+        'use rustls::crypto::ring;',
+        'use tokio_tar::{Archive, Builder};',
+        'let _ = ring::default_provider().install_default();',
+        'let _ = std::process::Command::new(r#"dash"#);',
+        'let _ = unsafe { rkyv::access_unchecked_mut::<Msg>(&mut buf) };',
+        'let _ = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 8080));',
+        'std::env::set_var("OLLAMA_ORIGINS", "http://*");',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(advVulnDir, 'qt', 'flags.cpp'),
+      'qputenv("QTWEBENGINE_CHROMIUM_FLAGS", QByteArrayLiteral("--no-sandbox"));\n'
+    );
+    fs.writeFileSync(path.join(advVulnDir, 'src', 'App.java'), 'public class App { Object x = new java.io.ObjectInputStream(null); }\n');
+
+    const advVulnInv = buildInventory(advVulnDir, { maxEntries: 0, maxRedFlags: 0 });
+    const advVulnIds = new Set(advVulnInv.red_flags.map((rf) => rf.id));
+    assert(advVulnInv.detected_stacks.includes('wails'), 'detects wails stack from go.mod');
+    assert(advVulnInv.detected_stacks.includes('local_ai_mcp'), 'detects local_ai_mcp stack from OLLAMA_ORIGINS in Rust code');
+    assert(
+      !advVulnInv.coverage.unscanned_languages.some((l) => l.language === 'Java'),
+      'scans .java desktop files without listing Java as unscanned'
+    );
+    for (const reqId of [
+      'electron_context_isolation_false',
+      'electron_node_integration',
+      'electron_insecure_fuse',
+      'electron_insecure_cli_switch',
+      'electron_cert_error_bypass',
+      'tauri_updater_allow_downgrades',
+      'desktop_loopback_bind_all_interfaces',
+      'tauri_wildcard_asset_scope',
+      'tauri_capability_wildcard_scope',
+      'tauri_capability_shell_interpreter',
+      'dotnet_unsafe_deserialization',
+      'dotnet_tls_cert_bypass',
+      'linux_flatpak_sandbox_hole',
+      'linux_snap_classic_confinement',
+      'linux_polkit_allow_any_yes',
+      'linux_desktop_exec_unsafe',
+      'rust_desktop_rustls_ring',
+      'rust_desktop_tokio_tar',
+      'rust_desktop_command_shell',
+      'rust_desktop_rkyv_unchecked',
+      'desktop_ollama_unauthenticated_exposure',
+      'qt_webengine_insecure_setting',
+    ]) {
+      assert(advVulnIds.has(reqId), `detects hardened desktop bypass variant for ${reqId}`);
+    }
+
+    // Verbatim code_snippet with trailing inline comment passes validateFindings while comment-only snippet is rejected
+    const snipDir = path.join(tmpCov, 'verbatim-snip');
+    fs.mkdirSync(snipDir, { recursive: true });
+    fs.writeFileSync(path.join(snipDir, 'win.ts'), 'const prefs = { nodeIntegration: true }; // unsafe\n');
+    const verbatimOk = validateFindings(
+      mkFinding({
+        rule: 'DSK-01',
+        location: 'win.ts:1',
+        code_snippet: 'const prefs = { nodeIntegration: true }; // unsafe',
+      }),
+      { rootDir: snipDir, requireSnippet: true }
+    );
+    const commentOnlyReject = validateFindings(
+      mkFinding({
+        rule: 'DSK-01',
+        location: 'win.ts:1',
+        code_snippet: '// unsafe',
+      }),
+      { rootDir: snipDir, requireSnippet: true }
+    );
+    assert(verbatimOk.valid && !commentOnlyReject.valid, 'accepts verbatim code_snippet with trailing comment while rejecting comment-only snippet');
+
+    // Quadratic DoS regression check (must finish well under 300ms)
+    const dosDir = path.join(tmpCov, 'dos-check');
+    fs.mkdirSync(path.join(dosDir, 'src-tauri', 'capabilities'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dosDir, 'src-tauri', 'tauri.conf.json'),
+      Array.from({ length: 120 }, () => '"default-src":["a"],"script-src":["b"],"scope":["c"]'.repeat(4)).join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(dosDir, 'src-tauri', 'capabilities', 'storm.json'),
+      '{"permissions":[' + Array.from({ length: 200 }, () => '{"identifier":"fs:allow-read-file","deny":[{"path":"**"}]}').join(',') + ']}\n'
+    );
+    const dosStart = Date.now();
+    const dosInv = buildInventory(dosDir, { maxEntries: 0, maxRedFlags: 0 });
+    const dosMs = Date.now() - dosStart;
+    assert(dosMs < 400 && dosInv.total_red_flags === 0, `Tauri CSP/scope/capability storm completes in linear time with 0 FP (${dosMs}ms)`);
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
@@ -4894,6 +6087,24 @@ if (require.main === module) {
     printUsage();
     process.exit(0);
   }
+  const parseNonNegIntArg = (flagName, rawVal) => {
+    if (rawVal === undefined || rawVal.startsWith('-')) {
+      console.error(`Missing value for ${flagName}.`);
+      process.exit(1);
+    }
+    const trimmedVal = String(rawVal).trim();
+    if (!/^\d+$/.test(trimmedVal)) {
+      console.error(`Invalid ${flagName} value (expected non-negative integer).`);
+      process.exit(1);
+    }
+    const parsed = Number(trimmedVal);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      console.error(`Invalid ${flagName} value (expected non-negative integer).`);
+      process.exit(1);
+    }
+    return parsed;
+  };
+
   if (command === 'inventory') {
     let targetDir = '.';
     let targetDirSet = false;
@@ -4912,41 +6123,17 @@ if (require.main === module) {
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
       } else if (arg === '--max-entries') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
-          console.error('Missing value for --max-entries.');
-          process.exit(1);
-        }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-entries value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxEntries = parsed;
+        maxEntries = parseNonNegIntArg('--max-entries', rest[++i]);
+      } else if (arg.startsWith('--max-entries=')) {
+        maxEntries = parseNonNegIntArg('--max-entries', arg.slice('--max-entries='.length));
       } else if (arg === '--max-red-flags') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
-          console.error('Missing value for --max-red-flags.');
-          process.exit(1);
-        }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-red-flags value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxRedFlags = parsed;
+        maxRedFlags = parseNonNegIntArg('--max-red-flags', rest[++i]);
+      } else if (arg.startsWith('--max-red-flags=')) {
+        maxRedFlags = parseNonNegIntArg('--max-red-flags', arg.slice('--max-red-flags='.length));
       } else if (arg === '--max-files') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
-          console.error('Missing value for --max-files.');
-          process.exit(1);
-        }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-files value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxFiles = parsed;
+        maxFiles = parseNonNegIntArg('--max-files', rest[++i]);
+      } else if (arg.startsWith('--max-files=')) {
+        maxFiles = parseNonNegIntArg('--max-files', arg.slice('--max-files='.length));
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
@@ -4991,7 +6178,14 @@ if (require.main === module) {
         requireSnippet = true;
       } else if (arg === '--root') {
         const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        if (nextVal === undefined || !nextVal.trim() || nextVal.startsWith('-')) {
+          console.error('Missing value for --root.');
+          process.exit(1);
+        }
+        rootDir = nextVal;
+      } else if (arg.startsWith('--root=')) {
+        const nextVal = arg.slice('--root='.length);
+        if (!nextVal.trim() || nextVal.startsWith('-')) {
           console.error('Missing value for --root.');
           process.exit(1);
         }

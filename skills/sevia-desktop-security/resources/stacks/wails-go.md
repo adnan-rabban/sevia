@@ -18,8 +18,9 @@
 - **Why:** Any frontend XSS or compromised JS dependency can call every exported method on every bound Go struct with arbitrary attacker arguments; `filepath.Join` alone does not stop `../../` traversal or symlink escapes outside `baseDir` (`DSK-02`).
 - **Fix:** Bind only a minimal facade struct with narrow, validated methods, reject raw absolute paths/NUL bytes, and confine all file access using Go 1.24+ **`os.OpenRoot(baseDir)`** (which blocks `..` and symlink escapes atomically at the OS level) or `filepath.EvalSymlinks` prefix verification (`DSK-02`):
   ```go
-  // Go 1.24+ — confine bound Wails file reads safely with os.OpenRoot
+  // Go 1.24+ — confine bound Wails file reads safely with os.OpenRoot + bounded io.LimitReader
   func (a *App) ReadExport(relName string) ([]byte, error) {
+      const maxExportBytes = 10 << 20 // 10 MiB cap prevents OOM on large/special files
       if relName == "" || strings.ContainsAny(relName, "\x00\\") {
           return nil, errors.New("invalid filename")
       }
@@ -28,7 +29,19 @@
           return nil, err
       }
       defer root.Close()
-      return root.ReadFile(relName)
+      f, err := root.Open(relName)
+      if err != nil {
+          return nil, err
+      }
+      defer f.Close()
+      data, err := io.ReadAll(io.LimitReader(f, maxExportBytes+1))
+      if err != nil {
+          return nil, err
+      }
+      if len(data) > maxExportBytes {
+          return nil, errors.New("export exceeds maximum size")
+      }
+      return data, nil
   }
   ```
 
@@ -58,8 +71,8 @@
   ```go
   func (a *App) OpenExternal(raw string) error {
       u, err := url.Parse(raw)
-      if err != nil || u.Scheme != "https" || u.Host == "" {
-          return errors.New("only https URLs are permitted")
+      if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+          return errors.New("only https URLs with a valid host are permitted")
       }
       runtime.BrowserOpenURL(a.ctx, u.String())
       return nil

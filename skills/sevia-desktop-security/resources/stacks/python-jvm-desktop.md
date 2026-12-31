@@ -21,15 +21,18 @@
 
 - **Tell:** Packaging privileged or enterprise Python desktop apps with `PyInstaller --onefile` (extracting bundled `.dll`/`.so`/`.pyd` libraries into world-accessible or predictable `%TEMP%`/`/tmp/_MEI*` directories at launch), launching embedded Python helpers without isolated mode (`-I` / `PYTHONSAFEPATH=1`), or inheriting untrusted `PYTHONPATH` / `PYTHONSTARTUP` / `PYTHONHOME` environment variables.
 - **Why:** On multi-user machines or under same-user malware, `--onefile` extraction creates a TOCTOU window where an attacker races or hijacks unpacked native DLLs/shared objects in temp folders (`CWE-377`, `CWE-427`). Without `-I` / `PYTHONSAFEPATH=1`, Python prepends the current working directory (`sys.path[0]`) and honors `PYTHONPATH`, letting a malicious `.py` file dropped next to a user-opened document execute arbitrary code immediately on startup (`DSK-09`).
-- **Fix:** Prefer **`--onedir`** packaged inside a signed, read-only installation directory (`Program Files` / signed MSIX / notarized `.app` / Flatpak) so native extensions load from immutable paths rather than `%TEMP%`; pass `-I` (isolated mode) or set `PYTHONSAFEPATH=1` and scrub `PYTHONPATH`/`PYTHONSTARTUP` before spawning helper Python processes; and sign every bundled `.pyd`/`.dll`/`.dylib`/`.so` (`DSK-08`, `DSK-09`):
+- **Fix:** Prefer **`--onedir`** packaged inside a signed, read-only installation directory (`Program Files` / signed MSIX / notarized `.app` / Flatpak) so native extensions load from immutable paths rather than `%TEMP%`; pass `-I` (isolated mode) or set `PYTHONSAFEPATH=1` and scrub `PYTHON*`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, and `DYLD_*` before spawning helper processes (note: inside a frozen PyInstaller app where `getattr(sys, "frozen", False)` is `True`, `sys.executable` points to the frozen app binary rather than a standalone `python` interpreter—spawn a dedicated signed helper binary instead); and sign every bundled `.pyd`/`.dll`/`.dylib`/`.so` (`DSK-08`, `DSK-09`):
   ```python
-  # Safe helper Python subprocess launch: isolated mode (-I), scrubbed env, arg array + '--'
+  # Safe helper Python subprocess launch (unfrozen interpreter; frozen apps should spawn a signed helper binary)
   import os, subprocess, sys
 
-  SAFE_ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+  BLOCKED_PREFIXES = ("PYTHON", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_")
+  SAFE_ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith(BLOCKED_PREFIXES)}
   SAFE_ENV["PYTHONSAFEPATH"] = "1"
 
   def run_worker(script_path: str, user_file: str) -> None:
+      if getattr(sys, "frozen", False):
+          raise RuntimeError("Frozen app must invoke its signed worker binary, not sys.executable -I")
       subprocess.run(
           [sys.executable, "-I", script_path, "--", user_file],
           env=SAFE_ENV,
@@ -40,22 +43,33 @@
 
 ### 2. Python Desktop Unsafe Deserialization (`pickle`/`yaml.load`), Shell Injection & Plaintext Vaults (`DSK-02`, `DSK-03`, `DSK-10`)
 
-- **Tell:** Saving or loading local workspace files, plugin configs, or drag-and-drop bundles via `pickle.loads()`, `shelve`, `marshal`, `yaml.load()` (without `SafeLoader`), or `eval()`; calling `subprocess.run(..., shell=True)` or `os.system()` on file paths/URIs; or storing OAuth refresh tokens in plaintext `~/.config/<app>/settings.json` (or accepting `keyring.backends.fail` / plaintext file keyrings silently).
-- **Why:** Opening a shared `.proj` file deserialized with `pickle` or unsafe `yaml.load` executes arbitrary OS commands instantly on the user's desktop (`CWE-502`). Plaintext token files under `$HOME` are harvested by any local reader or backup sync (`DSK-03`).
-- **Fix:** Use JSON, TOML (`tomllib`), or `yaml.safe_load()` for all local files and IPC payloads; run subprocesses strictly with argument lists (`shell=False`, separating user paths with `--`); and store credentials via OS-native vaults using `keyring` while explicitly rejecting plaintext/null fallback backends (`DSK-02`, `DSK-03`, `DSK-10`):
+- **Tell:** Saving or loading local workspace files, plugin configs, or drag-and-drop bundles via `pickle.loads()`, `shelve`, `marshal`, `yaml.load()` (without `SafeLoader`), or `eval()`; extracting untrusted tarballs via `tarfile.extractall()` without `filter="data"`; calling `subprocess.run(..., shell=True)` or `os.system()` on file paths/URIs; or storing OAuth refresh tokens in plaintext `~/.config/<app>/settings.json` (or accepting `keyring.backends.fail` / `NullKeyring` / plaintext keyrings silently, including wrapped inside `ChainerBackend`).
+- **Why:** Opening a shared `.proj` file deserialized with `pickle` or unsafe `yaml.load` executes arbitrary OS commands instantly on the user's desktop (`CWE-502`), and unfiltered `tarfile.extractall()` enables Zip Slip / symlink escapes. Plaintext token files under `$HOME` (or a `ChainerBackend` silently delegating to a plaintext/null backend) expose credentials to any local reader or backup sync (`DSK-02`, `DSK-03`).
+- **Fix:** Use JSON, TOML (`tomllib`), or `yaml.safe_load()` for all local files and IPC payloads; pass `filter="data"` to `tarfile.extractall()` (Python 3.12+); run subprocesses strictly with argument lists (`shell=False`, separating user paths with `--`); and store credentials via OS-native vaults using `keyring` while recursively unwrapping `ChainerBackend` and allowing only verified OS vault backends (explicitly rejecting `FailKeyring`/`NullKeyring` and plaintext backends) (`DSK-02`, `DSK-03`, `DSK-10`):
   ```python
   import keyring
+  from keyring.backends.chainer import ChainerBackend
   from keyring.backends.fail import Keyring as FailKeyring
   from keyring.backends.null import Keyring as NullKeyring
 
+  ALLOWED_OS_VAULTS = {
+      "keyring.backends.Windows.WinVaultKeyring",
+      "keyring.backends.macOS.Keyring",
+      "keyring.backends.SecretService.Keyring",
+      "keyring.backends.libsecret.Keyring",
+      "keyring.backends.kwallet.DBusKeyring",
+  }
+
+  def _unwrap_backends(backend) -> list:
+      return [b for sub in backend.backends for b in _unwrap_backends(sub)] if isinstance(backend, ChainerBackend) else [backend]
+
   def save_desktop_token(service: str, account: str, token: str) -> None:
-      backend = keyring.get_keyring()
-      backend_id = f"{type(backend).__module__}.{type(backend).__qualname__}".lower()
-      if (
-          isinstance(backend, (FailKeyring, NullKeyring))
-          or any(bad in backend_id for bad in ("plaintext", "unencrypted", ".null.", ".fail."))
+      active = _unwrap_backends(keyring.get_keyring())
+      if not active or any(
+          isinstance(b, (FailKeyring, NullKeyring)) or f"{type(b).__module__}.{type(b).__qualname__}" not in ALLOWED_OS_VAULTS
+          for b in active
       ):
-          raise RuntimeError("No secure OS credential vault available; refusing insecure fallback")
+          raise RuntimeError("No verified OS credential vault available; refusing insecure fallback")
       keyring.set_password(service, account, token)
   ```
 
@@ -67,14 +81,16 @@
 
 ### 4. JVM Desktop Unsafe Deserialization (`ObjectInputStream`, `XMLDecoder`, `XStream`) (`DSK-02`, `DSK-10`)
 
-- **Tell:** Loading local workspace documents, clipboard data, drag-and-drop files, or loopback IPC messages in JavaFX, Swing, or Compose Desktop using `new ObjectInputStream(in).readObject()`, `java.beans.XMLDecoder`, `XStream` without explicit type allowlists, or `ObjectMapper.enableDefaultTyping()`.
-- **Why:** Java serialization gadget chains present on the desktop classpath turn opening an untrusted project file or receiving a local IPC message into immediate arbitrary code execution (`CWE-502`, `DA1`/`DA8`).
-- **Fix:** Use data-only formats (`Jackson` with default typing disabled, `kotlinx.serialization`, Protocol Buffers, or SQLite/SQLCipher); if legacy Java serialization cannot be removed immediately, enforce a strict `ObjectInputFilter` class allowlist rejecting everything outside exact value types (`DSK-02`, `DSK-10`):
+- **Tell:** Loading local workspace documents, clipboard data, drag-and-drop files, or loopback IPC messages in JavaFX, Swing, or Compose Desktop using `new ObjectInputStream(in).readObject()`, `java.beans.XMLDecoder`, `XStream` without explicit type allowlists, or `ObjectMapper.enableDefaultTyping()`, or persisting OAuth tokens/API keys in `java.util.prefs.Preferences`.
+- **Why:** Java serialization gadget chains present on the desktop classpath turn opening an untrusted project file or receiving a local IPC message into immediate arbitrary code execution (`CWE-502`, `DA1`/`DA8`), while `java.util.prefs.Preferences` writes plaintext entries into the Windows Registry or `~/.java/.userPrefs` XML files (`DSK-03`).
+- **Fix:** Use data-only formats (`Jackson` with default typing disabled, `kotlinx.serialization`, Protocol Buffers, or SQLite/SQLCipher), store tokens in OS vaults rather than `java.util.prefs.Preferences`, and if legacy Java serialization cannot be removed immediately, enforce a strict `ObjectInputFilter` class allowlist with explicit `maxbytes`/`maxrefs` limits rejecting everything outside exact value types (`DSK-02`, `DSK-03`, `DSK-10`):
   ```java
-  // Hardened ObjectInputFilter allowlist when legacy Java binary state cannot yet be migrated to JSON
+  // Hardened ObjectInputFilter allowlist with byte/ref caps when legacy Java binary state cannot yet migrate to JSON
   try (var ois = new java.io.ObjectInputStream(inputStream)) {
       ois.setObjectInputFilter(
-          java.io.ObjectInputFilter.Config.createFilter("com.example.app.model.*;java.lang.String;maxdepth=5;maxarray=1000;!*")
+          java.io.ObjectInputFilter.Config.createFilter(
+              "com.example.app.model.*;java.lang.String;maxdepth=5;maxarray=1000;maxbytes=65536;maxrefs=2000;!*"
+          )
       );
       return ois.readObject();
   }
@@ -82,35 +98,37 @@
 
 ### 5. `JavaFX WebEngine` (`JSObject.setMember`), `JCEF` Bridges & Permissive `X509TrustManager` (`DSK-01`, `DSK-02`, `DSK-07`)
 
-- **Tell:** Binding broad Java/Kotlin service objects into JavaFX `WebEngine` via `window.setMember("app", backendService)` or `JCEF` `CefMessageRouter` without checking the active document origin or constraining methods; or bypassing TLS certificate/hostname verification in JVM desktop HTTP clients using an empty `X509TrustManager` (`checkServerTrusted` no-op) or `HostnameVerifier` returning `true`.
-- **Why:** Every `public` method (and reachable object graph) on a `JSObject.setMember` bridge becomes callable from page JavaScript — turning any XSS or navigated external URL into local RCE via `Runtime.getRuntime().exec()` (`DSK-01`, `DSK-02`). Empty trust managers silently accept MitM certificates across updates and OAuth/API calls (`DSK-07`, `CWE-295`).
-- **Fix:** Expose a dedicated minimal facade class containing only allowlisted `@Bridge`-style methods that verify `webEngine.getLocation()` against an exact trusted origin and validate all parameters strictly (detaching the bridge before loading untrusted URLs); remove all custom no-op `X509TrustManager`/`HostnameVerifier` implementations, keep OS/default TLS trust stores and revocation checking (`System.setProperty("com.sun.net.ssl.checkRevocation", "true")`) enabled, and restrict external URL launches (`Desktop.getDesktop().browse(...)`) to exact `https:` URIs (`DSK-01`, `DSK-02`, `DSK-07`):
+- **Tell:** Binding Java/Kotlin objects into JavaFX `WebEngine` via `JSObject.setMember("app", backendService)` on any page that renders untrusted HTML or can navigate off-origin, attaching `JCEF` `CefMessageRouter` handlers without checking the active document origin or constraining methods, or bypassing TLS certificate/hostname verification in JVM desktop HTTP clients using an empty `X509TrustManager` (`checkServerTrusted` no-op) or `HostnameVerifier` returning `true`.
+- **Why:** In JavaFX `WebEngine`, **every** Java object exposed via `JSObject.setMember` inherits `Object.getClass()`—meaning any XSS or untrusted script can call `window.app.getClass().forName("java.lang.Runtime")...` for instant reflection RCE even on a "minimal" facade class (`DSK-01`, `DSK-02`). Empty trust managers silently accept MitM certificates across updates and OAuth/API calls (`DSK-07`, `CWE-295`).
+- **Fix:** **Never** expose Java objects via `JSObject.setMember` to pages that render untrusted content or can navigate to third-party origins; prefer pure string-only JSON message passing (`JCEF` `CefMessageRouter` or a dedicated CSPRNG-authenticated loopback/IPC handler) that parses the caller's exact `java.net.URI` origin (allowing `-1` or explicit `:443` on HTTPS, rejecting `userInfo`), validates inputs strictly, and dispatches `Desktop.getDesktop().browse(...)` **off** the JavaFX/UI thread (`CompletableFuture.runAsync`) to avoid GTK/AppKit deadlocks. Remove all custom no-op `X509TrustManager`/`HostnameVerifier` implementations and keep OS/default TLS trust stores and revocation checking (`System.setProperty("com.sun.net.ssl.checkRevocation", "true")`) enabled (`DSK-01`, `DSK-02`, `DSK-07`):
   ```java
-  // Minimal JavaFX bridge facade: parses exact URI origin + validates schema before performing a narrow action
-  public final class SafeBridge {
-      private final javafx.scene.web.WebEngine engine;
+  // String-only JCEF/IPC message handler (avoid JSObject.setMember on untrusted WebEngine pages due to getClass() reflection!)
+  public final class SafeBrowserAction {
       private static final String TRUSTED_HOST = "app.example.com";
-      public SafeBridge(javafx.scene.web.WebEngine engine) { this.engine = engine; }
 
-      public void openDocsPage(String slug) {
-          String loc = engine.getLocation();
+      public static void handleOpenDocsMessage(String callerOriginUrl, String slug) {
           java.net.URI current;
           try {
-              current = loc == null ? null : new java.net.URI(loc);
+              current = callerOriginUrl == null ? null : new java.net.URI(callerOriginUrl);
           } catch (java.net.URISyntaxException e) {
-              throw new SecurityException("Malformed WebEngine origin", e);
+              throw new SecurityException("Malformed caller origin", e);
           }
+          int port = current == null ? -2 : current.getPort();
           if (current == null
                   || !"https".equalsIgnoreCase(current.getScheme())
                   || !TRUSTED_HOST.equalsIgnoreCase(current.getHost())
-                  || current.getPort() != -1
+                  || (port != -1 && port != 443)
                   || current.getUserInfo() != null) {
-              throw new SecurityException("Untrusted WebEngine origin");
+              throw new SecurityException("Untrusted caller origin");
           }
           if (slug == null || !slug.matches("^[a-z0-9-]{1,64}$")) throw new IllegalArgumentException("Invalid slug");
-          try {
-              java.awt.Desktop.getDesktop().browse(new java.net.URI("https://docs.example.com/" + slug));
-          } catch (Exception e) { throw new IllegalStateException("Failed to open docs URL", e); }
+          java.net.URI target = java.net.URI.create("https://docs.example.com/" + slug);
+          // Dispatch off the JavaFX/AWT UI thread so Desktop.browse never deadlocks AppKit/GTK
+          java.util.concurrent.CompletableFuture.runAsync(() -> {
+              try {
+                  java.awt.Desktop.getDesktop().browse(target);
+              } catch (Exception ignored) { /* log redacted launcher failure */ }
+          });
       }
   }
   ```
@@ -123,9 +141,9 @@
 
 ## Python & JVM Desktop Security Checklist
 
-- [ ] Python desktop apps package with signed `--onedir` in read-only install directories (avoiding `--onefile` `_MEIPASS` temp-dir races where feasible) and launch helpers with `-I` / `PYTHONSAFEPATH=1` and scrubbed `PYTHON*` env vars (`DSK-08`, `DSK-09`).
-- [ ] Python local file/IPC parsing uses JSON/`yaml.safe_load` (zero `pickle`/`marshal`/`eval`), subprocesses pass arg arrays (`shell=False`, `--`), and `keyring` fails closed if no OS credential vault is available (`DSK-02`, `DSK-03`, `DSK-10`).
+- [ ] Python desktop apps package with signed `--onedir` in read-only install directories (avoiding `--onefile` `_MEIPASS` temp-dir races where feasible) and launch helpers with `-I` / `PYTHONSAFEPATH=1` and scrubbed `PYTHON*`/`LD_PRELOAD`/`LD_LIBRARY_PATH`/`DYLD_*` env vars (`DSK-08`, `DSK-09`).
+- [ ] Python local file/IPC parsing uses JSON/`yaml.safe_load` and `tarfile.extractall(filter="data")` (zero `pickle`/`marshal`/`eval`), subprocesses pass arg arrays (`shell=False`, `--`), and `keyring` unwraps `ChainerBackend` against an explicit OS vault allowlist (`DSK-02`, `DSK-03`, `DSK-10`).
 - [ ] `PySide6`/`PyQt6` `QWebChannel` `@Slot` handlers are minimal and origin-verified, `QTWEBENGINE_DISABLE_SANDBOX` is unset, `LocalContentCanAccessRemoteUrls` is `False`, and `acceptNavigationRequest` allowlists `https:` on user clicks (`DSK-01`, `DSK-02`, `DSK-07`).
-- [ ] JVM desktop apps ban `ObjectInputStream.readObject()`, `XMLDecoder`, and unrestricted `XStream` on untrusted files/IPC (using JSON/`kotlinx.serialization` or a strict `ObjectInputFilter` allowlist) (`DSK-02`, `DSK-10`).
-- [ ] `JavaFX WebEngine` `JSObject.setMember` / `JCEF` bridges expose minimal origin-checked facades, custom no-op `X509TrustManager` / `HostnameVerifier` bypasses are banned, and TLS revocation checks stay enabled (`DSK-01`, `DSK-02`, `DSK-07`).
+- [ ] JVM desktop apps ban `ObjectInputStream.readObject()`, `XMLDecoder`, unrestricted `XStream`, and plaintext `java.util.prefs.Preferences` for tokens (using JSON/`kotlinx.serialization` or a bounded `ObjectInputFilter` allowlist with `maxbytes`/`maxrefs`) (`DSK-02`, `DSK-03`, `DSK-10`).
+- [ ] `JavaFX WebEngine` avoids `JSObject.setMember` on untrusted pages (`Object.getClass()` reflection RCE), preferring string-only `JCEF` `CefMessageRouter`/IPC bridges with parsed `java.net.URI` origin checks and off-FX-thread `Desktop.browse()`; custom no-op `X509TrustManager` / `HostnameVerifier` bypasses are banned and TLS revocation stays enabled (`DSK-01`, `DSK-02`, `DSK-07`).
 - [ ] Signed `jpackage`/`jlink` launchers protect `.cfg` files from tampering, scrub `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS`/`JDK_JAVA_OPTIONS` on child spawns, and track/patch the bundled JRE, JCEF, and lockfile dependencies on every security release (`DSK-04`, `DSK-09`, `DSK-12`).
