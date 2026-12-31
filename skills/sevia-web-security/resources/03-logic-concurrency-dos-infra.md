@@ -89,10 +89,13 @@
       }
 
       location / {
-          if ($request_uri ~* "(?:%2e|\.)(?:%2e|\.);|%00") { return 400; } # block Tomcat ..;/ & NUL
+          if ($request_uri ~* "^[^?]*(?:;|%3b|%00)") { return 400; } # block Tomcat ..;/, bare ; WCD & NUL
           proxy_http_version 1.1;      # or proxy_pass grpc/http2 where supported end-to-end
           proxy_set_header Connection "";
-          proxy_set_header Host $host; # never forward untrusted X-Forwarded-Host from clients
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-Host ""; # explicitly strip client-spoofable forwarding/rewrite headers
+          proxy_set_header X-Original-URL "";
+          proxy_set_header X-Rewrite-URL "";
           proxy_pass http://app_backend;
       }
   }
@@ -137,9 +140,9 @@
     );
   }
 
-  export function errorHandler(err: unknown, req: Request & { id?: string }, res: Response) {
+  export function errorHandler(err: unknown, req: Request & { id?: string }, res: Response, _next: () => void) {
     logger.error({ err, traceId: req.id }, 'Unhandled request error');
-    res.status(500).json({ error: 'INTERNAL_ERROR', request_id: req.id ?? 'unknown' }); // never send err.stack
+    res.status(500).json({ error: 'INTERNAL_ERROR', request_id: req.id ?? 'unknown' }); // never send err.stack; 4 params required by Express
   }
   ```
 

@@ -21,7 +21,7 @@
 ### Livewire Property Tampering, `#[Locked]` & Hydration RCE (`SEC-03`, `SEC-04`, `SEC-12`, `SEC-13`)
 
 - **Tell:** Storing sensitive IDs, prices, or roles in unlocked public Livewire properties (`public int $orderId;`), omitting authorization checks inside Livewire action methods, or running Livewire v3/v4 below `baselines.json`.
-- **Why:** Public Livewire properties are client-modifiable on every update round-trip unless locked (`SEC-04`, `SEC-13`); unpatched Livewire v3 suffers unauthenticated property-hydration RCE (`CVE-2025-54068`, CVSS 9.8) and upload RCE (`CVE-2024-47823`), while unpatched Livewire v4 suffers `#[Authorize]` bypass via reordered parameter keys (`GHSA-mhf7-xp6r-6qrc`) (`SEC-03`, `SEC-12`).
+- **Why:** Public Livewire properties are client-modifiable on every update round-trip unless locked (`SEC-04`, `SEC-13`); unpatched Livewire v3 suffers unauthenticated property-hydration RCE (`CVE-2025-54068`, CVSS 9.8) and upload RCE (`CVE-2024-47823`), while unpatched Livewire v4 suffers unauthenticated RCE on paginated components using `WithPagination` via unsafe hydration class reflection (`GHSA-cj62-77f8-5j8p` / `PKSA-knp3-g5f8-1pwv`) and `#[Authorize]` bypass via reordered parameter keys (`GHSA-mhf7-xp6r-6qrc`) (`SEC-03`, `SEC-12`).
 - **Fix:** Mark immutable state with `#[Locked]`, call `$this->authorize(...)` / `Gate::authorize(...)` inside every Livewire action method, compute prices and roles server-side, and keep `livewire/livewire` >= `baselines.json` (`SEC-03`, `SEC-04`, `SEC-12`, `SEC-13`):
   ```php
   declare(strict_types=1);
@@ -79,7 +79,7 @@
 
 - **Tell:** Fetching caller-supplied URLs via `file_get_contents($url)`, `Http::withoutVerifying()`, or Guzzle `'verify' => false` / `'allow_redirects' => true`, relying solely on `FILTER_FLAG_NO_PRIV_RANGE` (which misses CGNAT `100.64.0.0/10` and `::ffff:` IPv4-mapped IPv6), forwarding stored secrets to caller-supplied `base_url`s, or running `guzzlehttp/guzzle` below `baselines.json`.
 - **Why:** DNS rebinding, CGNAT/IPv6-mapped addresses, and 3xx redirects reach internal services and `169.254.169.254`, while unpatched Guzzle permits `Proxy` HTTP request header hijacking on CLI application servers (`PKSA-m2sm-vwsc-j9wy`, e.g., RoadRunner/FrankenPHP/Swoole), silent HTTPS-proxy downgrade to cleartext (`CVE-2026-55568`), and host-only cookie leakage (`CVE-2026-67355`) (`SEC-08`, `SEC-12`).
-- **Fix:** Validate literal IP hosts directly or resolve DNS, unwrap IPv4-mapped IPv6 (`::ffff:`), reject private/reserved/CGNAT/NAT64 IPs, pin the resolved IP via `CURLOPT_RESOLVE` with `CURLOPT_PROTOCOLS_STR => 'https'` (libcurl `>= 7.85`; never cleartext `HTTP`), `CURLOPT_FOLLOWLOCATION => false`, explicit `CURLOPT_TIMEOUT`, verified TLS, and keep `guzzlehttp/guzzle` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
+- **Fix:** Validate literal IP hosts directly or resolve DNS, unwrap IPv4-mapped IPv6 (`::ffff:`), reject private/reserved/multicast/CGNAT/NAT64 IPs, disable ambient proxy inheritance (`CURLOPT_PROXY => ''`), pin non-IP hostnames to the resolved IP via `CURLOPT_RESOLVE` with `CURLOPT_PROTOCOLS_STR => 'https'` (libcurl `>= 7.85`; never cleartext `HTTP`), `CURLOPT_FOLLOWLOCATION => false`, explicit `CURLOPT_TIMEOUT`, verified TLS, and keep `guzzlehttp/guzzle` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
   ```php
   function resolvePublicIp(string $host): string
   {
@@ -96,6 +96,9 @@
               throw new \RuntimeException("Unparseable IP address: {$ip}");
           }
           if (strlen($packed) === 16) {
+              if (ord($packed[0]) === 0xff) {
+                  throw new \RuntimeException("Blocked IPv6 multicast address: {$ip}");
+              }
               if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
                   || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01") {
                   throw new \RuntimeException("Blocked NAT64 address: {$ip}");
@@ -116,11 +119,11 @@
       return $ips[0];
   }
   ```
-  Format `$resolveIp = str_contains($pinnedIp, ':') ? "[{$pinnedIp}]" : $pinnedIp;`, pass `["{$host}:{$port}:{$resolveIp}"]` (using the validated HTTPS URL `$port`, e.g., `443`) to `CURLOPT_RESOLVE`, set `CURLOPT_PROTOCOLS_STR => 'https'`, `CURLOPT_FOLLOWLOCATION => false`, `CURLOPT_SSL_VERIFYPEER => true`, `CURLOPT_SSL_VERIFYHOST => 2`, and `CURLOPT_TIMEOUT => 10`.
+  Set `CURLOPT_PROXY => ''` (blocks ambient `HTTPS_PROXY`/`ALL_PROXY` bypasses), `CURLOPT_PROTOCOLS_STR => 'https'`, `CURLOPT_FOLLOWLOCATION => false`, `CURLOPT_SSL_VERIFYPEER => true`, `CURLOPT_SSL_VERIFYHOST => 2`, and `CURLOPT_TIMEOUT => 10`. For non-IP hostnames (`filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false`), format `$resolveIp = str_contains($pinnedIp, ':') ? "[{$pinnedIp}]" : $pinnedIp;` and pass `["{$host}:{$port}:{$resolveIp}"]` (using the validated HTTPS URL `$port`, e.g., `443`) to `CURLOPT_RESOLVE`.
 
 ### PHP Production Hardening, Upload Execution & Composer Supply Chain (`SEC-09`, `SEC-11`, `SEC-12`, `SEC-32`)
 
-- **Tell:** Running production with `APP_DEBUG=true`, `display_errors=On`, `expose_php=On`, or `allow_url_include=On`, saving uploads inside `public/` where PHP-FPM/Apache can execute `.php`/`.phtml` files, running EOL PHP (`< 8.3`), or deploying with `composer update` instead of a locked `composer.lock`.
+- **Tell:** Running production with `APP_DEBUG=true`, `display_errors=On`, `expose_php=On`, or `allow_url_include=On`, saving uploads inside `public/` where PHP-FPM/Apache can execute `.php`/`.phtml` files, running an EOL PHP runtime (below `ecosystems.php.runtime_baselines.supported_min` in `baselines.json`), or deploying with `composer update` instead of a locked `composer.lock`.
 - **Why:** `APP_DEBUG=true` dumps `.env` secrets (`APP_KEY`, DB credentials) and exposes debug page XSS (`CVE-2026-102279`) (`SEC-11`), web-root uploads enable webshell RCE (`SEC-09`), and unlocked installs allow dependency substitution (`SEC-12`, `SEC-32`).
 - **Fix:** Enforce `APP_DEBUG=false`, `display_errors=Off`, `expose_php=Off`, `allow_url_include=Off`, store uploaded files outside `public/` under random UUID names after verifying MIME magic bytes with `finfo_file`, install via `composer install --no-dev --no-interaction --prefer-dist`, run `composer audit --format=json`, and meet `ecosystems.php` in `baselines.json` (`SEC-09`, `SEC-11`, `SEC-12`, `SEC-32`).
 

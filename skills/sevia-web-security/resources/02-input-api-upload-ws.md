@@ -150,11 +150,11 @@
   }
   ```
 
-### Prototype Pollution in Deep Merges & Dynamic Key Assignment (`SEC-04`)
+### Prototype Pollution, HTTP Parameter Pollution (HPP) & Query/Body Object Coercion (`SEC-04`, `SEC-01`, `SEC-27`)
 
-- **Tell:** Recursively merging untrusted JSON into plain JS objects (`merge(target, req.body)`) or performing `obj[userKey][subKey] = val` without blocking prototype keys.
-- **Why:** Payloads containing `{"__proto__": {"isAdmin": true}}` or `constructor.prototype` pollute `Object.prototype` process-wide, bypassing authorization or triggering template/child-process RCE gadgets (`SEC-04`).
-- **Fix:** Validate payloads through strict schemas (`Zod`/`Valibot`), reject `__proto__`, `constructor`, and `prototype` in any merge/patch helper, and use `Object.create(null)` or `Map` for untrusted dynamic dictionaries (`SEC-04`).
+- **Tell:** Recursively merging untrusted JSON into plain JS objects (`merge(target, req.body)`), performing `obj[userKey][subKey] = val` without blocking prototype keys, or relying on nested query/form parsers (`qs` / `express.urlencoded({ extended: true })`) that coerce `?email[$ne]=1` or duplicate parameters `?id=1&id=2` into nested objects or arrays (`CVE-2025-15284`, `CVE-2026-2391`).
+- **Why:** Payloads containing `{"__proto__": {"isAdmin": true}}` or `constructor.prototype` pollute `Object.prototype` process-wide, bypassing authorization or triggering template/child-process RCE gadgets (`SEC-04`). Unchecked query/form object and array coercion (**HTTP Parameter Pollution**) turns string-expected parameters into NoSQL/ORM filter objects, bypasses array-unaware checks (`req.query.role`), and triggers `qs` `arrayLimit`/depth DoS (`SEC-01`, `SEC-04`, `SEC-27`).
+- **Fix:** Validate all query, form, and JSON payloads through strict primitive/allowlist schemas (`Zod`/`Valibot`), use flat query/form parsing (`express.urlencoded({ extended: false, parameterLimit: 100 })` and Express 5's `simple` query parser where nested objects are unnecessary, or cap `qs` `depth`/`arrayLimit`), reject `__proto__`, `constructor`, and `prototype` in any merge/patch helper, and use `Object.create(null)` or `Map` for untrusted dynamic dictionaries (`SEC-04`, `SEC-27`).
 
 ### Path Traversal & Zip Slip on File Downloads & Archive Extraction (`SEC-09`, `SEC-01`)
 
@@ -177,8 +177,14 @@
     let current = realBase;
     for (const seg of relSegments) {
       current = path.join(current, seg);
-      if (!fs.existsSync(current)) break;
-      if (fs.lstatSync(current).isSymbolicLink()) throw new Error('Symlink escape blocked');
+      let st: fs.Stats;
+      try {
+        st = fs.lstatSync(current); // never existsSync() — dangling symlinks return false from existsSync()
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+        throw err;
+      }
+      if (st.isSymbolicLink()) throw new Error('Symlink escape blocked');
       const realCurrent = fs.realpathSync(current);
       if (realCurrent !== realBase && !realCurrent.startsWith(realBase + path.sep)) {
         throw new Error('Symlink escape blocked');

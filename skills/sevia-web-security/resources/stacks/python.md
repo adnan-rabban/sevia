@@ -58,7 +58,7 @@
 
 - **Tell:** Calling `httpx.get(url)` / `requests.get(url)` with `verify=False`, default redirect following, check-then-fetch DNS rebinding gaps, forwarding stored API keys to a caller-supplied `base_url`, or running `urllib3` below `baselines.json`.
 - **Why:** DNS can rebind between validation and connect, redirects pivot to `169.254.169.254` / `127.0.0.1`, forwarding stored secrets leaks keys even over public hosts, and unpatched `urllib3` leaks sensitive headers cross-origin via `ProxyManager` (`CVE-2026-44431`) (`SEC-08`, `SEC-12`).
-- **Fix:** Resolve all addresses with `socket.getaddrinfo()`, unwrap IPv4-mapped IPv6 (`ipv4_mapped`), reject non-global/multicast IPs explicitly (never via `assert`), connect directly to the pinned IP with `extensions={"sni_hostname": host}` and `follow_redirects=False`, never attach stored server credentials to caller-supplied origins, and keep `urllib3` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
+- **Fix:** Resolve all addresses with `socket.getaddrinfo()`, unwrap IPv4-mapped IPv6 (`ipv4_mapped`), reject non-global/multicast IPs explicitly (never via `assert`), connect directly to the pinned IP via `httpx.Client(trust_env=False, follow_redirects=False, timeout=10.0)` (disabling ambient `HTTP_PROXY`/`HTTPS_PROXY` inheritance) with `extensions={"sni_hostname": host}`, never attach stored server credentials to caller-supplied origins, and keep `urllib3` >= `baselines.json` (`SEC-08`, `SEC-12`, `SEC-33`):
   ```python
   import ipaddress, socket, httpx
 
@@ -87,13 +87,12 @@
       pinned_ip = resolve_public_ips(host, port)[0]
       ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
       host_header = host if port == 443 else f"{host}:{port}"
-      return httpx.get(
-          f"https://{ip_host}:{port}{path}",
-          headers={"Host": host_header},
-          extensions={"sni_hostname": host},
-          follow_redirects=False,
-          timeout=10.0,
-      )
+      with httpx.Client(trust_env=False, follow_redirects=False, timeout=10.0) as client:
+          return client.get(
+              f"https://{ip_host}:{port}{path}",
+              headers={"Host": host_header},
+              extensions={"sni_hostname": host},
+          )
   ```
 
 ### Django Production Hardening, `RawSQL`/`extra()` & `mark_safe()` (`SEC-01`, `SEC-02`, `SEC-11`, `SEC-15`, `WEB-01`)

@@ -31,16 +31,24 @@
 - **Why:** Unpinned algorithms let attackers sign forged tokens with an RSA public key as an HMAC secret; `kid` traversal to `/dev/null` forces an empty HMAC key (or triggers SQLi in key lookup tables); untrusted `jku`/`x5u` enables SSRF and verification against attacker-hosted keys; missing `typ`/`aud` permits cross-endpoint token confusion; uncapped JWE `p2c` headers (`p2c: 2147483647`) cause instant CPU DoS, and missing ECDH invalid-curve checks leak static decryption keys (`SEC-06`, `SEC-27`, ASVS V9).
 - **Fix:** Verify every JWT against a server-pinned JWKS/key map (never fetch URLs from `jku`/`x5u` and never trust inline `jwk`), validate `kid` strictly against an in-memory map of server-owned key IDs, pin `algorithms`, `issuer`, `audience`, and expected `typ`, and verify server-side revocation state for sensitive sessions. When accepting JWE, forbid `PBES2-*` unless required (and cap `maxPBES2Count` strictly, e.g., `<= 100_000`), use maintained JOSE libraries enforcing on-curve ECDH validation, and keep TLS runtimes (`OpenSSL 3.5+` / BoringSSL / Go `crypto/tls` / `aws-lc-rs`) current for hybrid post-quantum TLS readiness (`X25519MLKEM768`) (`SEC-06`, `SEC-27`, `SEC-31`):
   ```ts
-  // Hardened JWT verification (Node.js `jose` — pins alg, iss, aud, typ; ignores jku/x5u/jwk)
+  // Hardened JWT verification (Node.js `jose` — pins alg, iss, aud, typ; ignores jku/x5u/jwk; fails closed if env unset)
   import { createRemoteJWKSet, jwtVerify } from 'jose';
 
-  const JWKS = createRemoteJWKSet(new URL(process.env.IDP_JWKS_URL!)); // server-pinned URL only
+  function requireEnv(name: string): string {
+    const val = process.env[name]?.trim();
+    if (!val) throw new Error(`Missing required env var: ${name}`);
+    return val;
+  }
+
+  const IDP_ISSUER = requireEnv('IDP_ISSUER');
+  const API_AUDIENCE = requireEnv('API_AUDIENCE');
+  const JWKS = createRemoteJWKSet(new URL(requireEnv('IDP_JWKS_URL'))); // server-pinned URL only
 
   export async function verifyAccessToken(token: string) {
     const { payload, protectedHeader } = await jwtVerify(token, JWKS, {
       algorithms: ['EdDSA', 'ES256', 'RS256'], // explicit asymmetric allowlist; never HS* + RS* mix
-      issuer: process.env.IDP_ISSUER!,
-      audience: process.env.API_AUDIENCE!,
+      issuer: IDP_ISSUER,
+      audience: API_AUDIENCE,
       typ: 'at+jwt', // reject ID/refresh token substitution
     });
     if (!protectedHeader.kid || typeof payload.sub !== 'string') {
@@ -57,7 +65,7 @@
 - **Fix:**
   - Require **Authorization Code + PKCE (`S256`)** for all clients (public and confidential), forbid Implicit and ROPC, enforce **exact `redirect_uri` matching**, validate CSPRNG `state`, OIDC `nonce`, `iss` (RFC 9207), and `aud`, enforce strict **token-purpose domain separation** (never allowing OAuth `state` tokens to redeem Magic Link or password-reset flows), require client authentication on confidential/OIDC/MCP refresh grants, and bind client assertions (`private_key_jwt`) and RFC 8693 Token Exchange strictly to the exact authorization-server issuer `aud` (never reusing tokens across endpoints or unverified issuers).
   - **Block Pre-ATO (Email, Phone & Partially-Confirmed Accounts):** Never auto-link a federated login to an existing account unless both the provider asserts `email_verified === true` AND the local account email was already verified (otherwise prompt authenticated explicit linking, or invalidate unverified local credentials on verified IdP takeover). Never persist or look up a phone number as a login identifier until OTP verification succeeds (`phone_verified = true`), and reject account-recovery or linking shortcuts on partially-confirmed accounts (`CVE-2026-134322`, `GHSA-r7g6-jjgr-mh3q`).
-  - Enforce **Refresh Token Rotation with Reuse Detection** (or sender-constrained DPoP/mTLS): if an already-rotated token is presented again, revoke the entire token family immediately (`SEC-06`, `SEC-24`):
+  - Enforce **Atomic Single-Use Redemption & Refresh Token Rotation with Reuse Detection** (or sender-constrained DPoP/mTLS): consume authorization codes, device codes, and rotating refresh tokens in a single atomic SQL update (`WHERE used_at IS NULL`) so concurrent redemption bursts cannot fork token families or redeem one code twice (`CVE-2026-53517`/`53518`, `CVE-2026-59402`/`59421`); if an already-rotated refresh token is presented again, revoke the entire token family immediately (`SEC-06`, `SEC-24`):
   ```sql
   -- Atomic refresh-token consumption & reuse-family revocation (PostgreSQL)
   UPDATE refresh_tokens
@@ -87,7 +95,7 @@
   const verification = await verifyAuthenticationResponse({
     response: body,
     expectedChallenge: challenge,
-    expectedOrigin: ALLOWED_ORIGINS, // exact Set e.g. ['https://app.example.com'], never endsWith()
+    expectedOrigin: ALLOWED_ORIGINS, // exact string[] allowlist e.g. ['https://app.example.com'], never endsWith()
     expectedRPID: 'app.example.com',
     requireUserVerification: true,   // enforces authenticatorData UV flag (0x04) + UP flag (0x01)
     credential: storedPasskey,
@@ -96,7 +104,9 @@
   const nextCounter = verification.authenticationInfo.newCounter;
   if (storedPasskey.counter > 0 && nextCounter <= storedPasskey.counter) {
     await flagClonedHardwareKey(storedPasskey.id); // device-bound clone signal (synced keys stay 0)
+    throw new AuthError('Possible cloned hardware authenticator');
   }
+  await updatePasskeyCounter(storedPasskey.id, nextCounter); // persist updated counter so clone detection stays active
   ```
 
 ### SAML 2.0 XML Signature Wrapping (XSW) & Parser Differentials (`SEC-06`, `SEC-01`)

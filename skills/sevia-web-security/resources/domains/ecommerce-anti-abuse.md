@@ -49,34 +49,31 @@
 - **Why:** Bots repeatedly add scarce items to carts and let them expire without paying (**Denial of Inventory**, `OAT-021`), locking legitimate buyers out, or buy up entire drops in milliseconds (**Scalping**, `OAT-005`) (`SEC-24`, `SEC-27`).
 - **Fix:** Do not reserve stock on passive cart adds—create short TTL reservations (`5–10 minutes`) only when an authenticated user enters checkout, reclaim expired holds atomically before allocating stock, enforce per-account, per-payment-fingerprint, and per-shipping-address SKU quantity caps inside SQL, and gate high-demand drops with server-verified queue/challenge tokens (`SEC-24`, `SEC-27`):
   ```sql
-  -- Run inside BEGIN ... COMMIT; lock the SKU row, reclaim expired holds, and apply a single inventory update
-  WITH locked_sku AS (
-    SELECT sku_id, available_qty FROM sku_inventory WHERE sku_id = $1 FOR UPDATE
-  ),
-  reclaimed AS (
+  -- Run sequentially inside one BEGIN ... COMMIT transaction (avoid same-snapshot CTE visibility on reclaimed rows)
+  SELECT available_qty FROM sku_inventory WHERE sku_id = $1 FOR UPDATE;
+
+  WITH reclaimed AS (
     DELETE FROM inventory_holds
      WHERE sku_id = $1 AND expires_at < now()
     RETURNING qty
-  ),
-  existing_hold AS (
-    SELECT 1 AS exists_flag FROM inventory_holds WHERE sku_id = $1 AND user_id = $2
-  ),
-  inserted AS (
+  )
+  UPDATE sku_inventory
+     SET available_qty = available_qty + COALESCE((SELECT SUM(qty) FROM reclaimed), 0)
+   WHERE sku_id = $1;
+
+  -- Now insert user $2's hold only if stock >= $3 (succeeds even when $2's own expired hold was just reclaimed)
+  WITH inserted AS (
     INSERT INTO inventory_holds (sku_id, user_id, qty, expires_at)
-    SELECT l.sku_id, $2, $3, now() + interval '7 minutes'
-      FROM locked_sku l
-     WHERE NOT EXISTS (SELECT 1 FROM existing_hold)
-       AND $3 > 0 AND $3 <= $4 -- $4 = max_per_customer cap
-       AND (l.available_qty + COALESCE((SELECT SUM(qty) FROM reclaimed), 0)) >= $3
+    SELECT sku_id, $2, $3, now() + interval '7 minutes'
+      FROM sku_inventory
+     WHERE sku_id = $1 AND $3 > 0 AND $3 <= $4 AND available_qty >= $3 -- $4 = max_per_customer cap
     ON CONFLICT (sku_id, user_id) DO NOTHING
     RETURNING id, qty
   )
   UPDATE sku_inventory
-     SET available_qty = available_qty
-       + COALESCE((SELECT SUM(qty) FROM reclaimed), 0)
-       - COALESCE((SELECT qty FROM inserted), 0)
-   WHERE sku_id = $1
-  RETURNING (SELECT id FROM inserted) AS hold_id, available_qty; -- require hold_id IS NOT NULL
+     SET available_qty = available_qty - (SELECT qty FROM inserted)
+   WHERE sku_id = $1 AND EXISTS (SELECT 1 FROM inserted)
+  RETURNING (SELECT id FROM inserted) AS hold_id, available_qty; -- require rowCount === 1
   ```
 
 ### Anti-Carding, Card Cracking & Atomic Checkout Velocity Guards (`SEC-14`, `SEC-27`, `OAT-001`, `OAT-010`)
@@ -98,15 +95,24 @@
   `;
 
   export function normalizeClientPrefix(rawIp: string): string {
-    const ip = rawIp.trim().toLowerCase().replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1');
-    if (!ip.includes(':')) return ip; // IPv4 (including unwrapped IPv4-mapped IPv6 dual-stack addresses)
-    // Normalize full/compressed IPv6 to /64 prefix before hashing into rate-limit key
-    const parts = ip.split('::');
+    const ip = rawIp.trim().toLowerCase().split('%')[0]; // strip optional IPv6 zone ID
+    if (!ip.includes(':')) return ip; // plain IPv4
+    // Normalize dotted-quad IPv4-mapped suffix (e.g., ::ffff:192.0.2.1 or 0:0:0:0:0:ffff:192.0.2.1)
+    const dotted = ip.replace(/:(\d+\.\d+\.\d+\.\d+)$/, (_, v4: string) => {
+      const o = v4.split('.').map(Number);
+      return `:${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
+    });
+    const parts = dotted.split('::');
     const left = parts[0] ? parts[0].split(':') : [];
     const right = parts[1] ? parts[1].split(':') : [];
     const fill = Array(Math.max(0, 8 - left.length - right.length)).fill('0');
-    const full = [...left, ...fill, ...right].slice(0, 4).map((g) => g.padStart(4, '0'));
-    return `${full.join(':')}::/64`;
+    const full = [...left, ...fill, ...right].slice(0, 8).map((g) => g.padStart(4, '0'));
+    // Unwrap hex/expanded IPv4-mapped IPv6 (0000:0000:0000:0000:0000:ffff:XXXX:YYYY) to dotted IPv4
+    if (full.slice(0, 5).every((g) => g === '0000') && full[5] === 'ffff') {
+      const hi = parseInt(full[6], 16), lo = parseInt(full[7], 16);
+      return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+    }
+    return `${full.slice(0, 4).join(':')}::/64`; // native IPv6 /64 prefix
   }
   ```
 

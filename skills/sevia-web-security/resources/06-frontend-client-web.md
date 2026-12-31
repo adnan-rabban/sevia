@@ -110,8 +110,8 @@
     const mode = req.headers['sec-fetch-mode'];
     const dest = req.headers['sec-fetch-dest'];
     if (!site || site === 'same-origin' || site === 'none') return next(); // omit 'same-site' if untrusted subdomains exist
-    if (site === 'cross-site' && mode === 'navigate' && req.method === 'GET' && !['object', 'embed'].includes(String(dest))) {
-      return next(); // allow normal top-level cross-site link navigation
+    if (mode === 'navigate' && req.method === 'GET' && !['object', 'embed'].includes(String(dest))) {
+      return next(); // allow normal top-level GET link navigation (both same-site and cross-site)
     }
     return res.status(403).json({ error: 'CROSS_SITE_REQUEST_BLOCKED' });
   }

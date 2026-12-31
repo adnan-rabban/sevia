@@ -2,7 +2,7 @@
 
 > Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (paired with `baselines.json`).
 
-**Activation Condition:** Load this module **only** when the project contains Java backend code (`pom.xml`, `build.gradle*`, `.java` using Spring Boot, Jakarta EE, JPA/Hibernate, Jackson, or Tomcat). All exact minimum patched Maven versions and advisories live exclusively in `baselines.json` (`ecosystems.java.packages` and `ecosystems.java.advisories`).
+**Activation Condition:** Load this module **only** when the project contains Java backend code (`pom.xml`, `build.gradle*`, `.java` using Spring Boot, Jakarta EE, JPA/Hibernate, Jackson, or Tomcat). All exact minimum patched OpenJDK runtime baselines, Maven package versions, and advisories live exclusively in `baselines.json` (`ecosystems.java.runtime_baselines`, `ecosystems.java.packages`, and `ecosystems.java.advisories`).
 
 ## Patterns
 
@@ -49,9 +49,9 @@
 
 ### Spring Security 6/7 Authorization, `@EnableMethodSecurity` & Path Matching (`SEC-03`, `SEC-06`, `SEC-34`, `WEB-04`)
 
-- **Tell:** Annotating service/controller methods with `@PreAuthorize` while forgetting `@EnableMethodSecurity`, placing broad `.requestMatchers("/api/**").permitAll()` rules ahead of narrower rules, relying on Apache Tomcat `RewriteValve` `[F]`/`[G]`/`[R]` rules as an access-control boundary, blindly disabling `.csrf(csrf -> csrf.disable())` on cookie-authenticated apps, or running unpatched Spring Boot/Security/WebMVC/Tomcat below `baselines.json`.
-- **Why:** Spring Boot Starter Security does **not** activate method-level security by default — without `@EnableMethodSecurity`, `@PreAuthorize` annotations are silently ignored (`SEC-03`, `SEC-34`). Unpatched Apache Tomcat `RewriteValve` suffers CRITICAL **Execution After Redirect (`CWE-698`, `CVE-2026-118028`, CVSS 9.1)** where `[F]`/`[G]`/`[R]` termination/redirect rules emit a response code without halting downstream servlet execution, bypassing path-based access blocks; unpatched Spring Boot/Security lines also suffer `EndpointRequest`/`PathRequest` trailing-slash and Jersey/Actuator authorization bypasses (`CVE-2026-59414`, `CVE-2026-22731`).
-- **Fix:** Enable `@EnableMethodSecurity`, order `authorizeHttpRequests` from most-specific to least-specific ending in `.anyRequest().authenticated()` (or `.denyAll()`), never treat Tomcat `RewriteValve` rules as an authorization boundary (enforce auth inside `SecurityFilterChain` and service methods), keep CSRF protection active for cookie-based sessions, and upgrade Spring Boot/Security/WebMVC/Tomcat to `baselines.json` (watch for EOL open-source lines where fixes are commercial-only) (`SEC-03`, `SEC-12`, `SEC-34`, `WEB-04`):
+- **Tell:** Annotating service/controller methods with `@PreAuthorize` while forgetting `@EnableMethodSecurity`, placing broad `.requestMatchers("/api/**").permitAll()` rules ahead of narrower rules, relying on Apache Tomcat `RewriteValve` `[F]`/`[G]`/`[R]` rules as an access-control boundary, configuring `DataBinder.initDirectFieldAccess()` on untrusted list/array fields (`CVE-2026-123897`), blindly disabling `.csrf(csrf -> csrf.disable())` on cookie-authenticated apps, or running unpatched OpenJDK/Spring Boot/Security/WebMVC/Tomcat below `baselines.json`.
+- **Why:** Spring Boot Starter Security does **not** activate method-level security by default — without `@EnableMethodSecurity`, `@PreAuthorize` annotations are silently ignored (`SEC-03`, `SEC-34`). Unpatched Apache Tomcat `RewriteValve` suffers CRITICAL **Execution After Redirect (`CWE-698`, `CVE-2026-118028`, CVSS 9.1)** where `[F]`/`[G]`/`[R]` termination/redirect rules emit a response code without halting downstream servlet execution, bypassing path-based access blocks; unpatched Spring Framework/Security lines expose `DataBinder.initDirectFieldAccess()` auto-growing heap DoS (`CVE-2026-123897`), non-atomic OAuth2 auth-code/refresh-token concurrent redemption races (`CVE-2026-59402`, `CVE-2026-59421`), and `EndpointRequest`/`PathRequest` trailing-slash & Jersey/Actuator authorization bypasses (`CVE-2026-59414`, `CVE-2026-22731`), while unpatched OpenJDK runtimes suffer **Java4Shell** AVX-512 Base64 heap overflow RCE (`CVE-2026-114938`; temporary mitigation `-XX:-UseBASE64Intrinsics`) (`SEC-03`, `SEC-06`, `SEC-12`, `SEC-27`).
+- **Fix:** Enable `@EnableMethodSecurity`, order `authorizeHttpRequests` from most-specific to least-specific ending in `.anyRequest().authenticated()` (or `.denyAll()`), never treat Tomcat `RewriteValve` rules as an authorization boundary (enforce auth inside `SecurityFilterChain` and service methods), avoid `initDirectFieldAccess()` on untrusted collection fields (or restrict allowed fields), keep CSRF protection active for cookie-based sessions, and upgrade OpenJDK and Spring Boot/Security/WebMVC/Tomcat to `baselines.json` (migrate off OSS-EOL Spring lines such as Spring Security 6.5.x where fixes like `CVE-2026-59276` are commercial-only) (`SEC-03`, `SEC-12`, `SEC-34`, `WEB-04`):
   ```java
   @Configuration
   @EnableWebSecurity
@@ -91,12 +91,27 @@
       if (!target.startsWith(realDest)) {
           throw new SecurityException("Zip Slip blocked: " + entry.getName());
       }
+      // Walk existing path segments BEFORE creating any directory to reject pre-existing symlinks
+      Path cur = realDest;
+      for (Path part : realDest.relativize(target)) {
+          if (part.toString().isEmpty()) continue;
+          cur = cur.resolve(part);
+          if (Files.isSymbolicLink(cur)) {
+              throw new SecurityException("Symlink escape blocked: " + entry.getName());
+          }
+          if (Files.exists(cur, LinkOption.NOFOLLOW_LINKS) && !cur.toRealPath().startsWith(realDest)) {
+              throw new SecurityException("Symlink escape blocked: " + entry.getName());
+          }
+      }
       if (entry.isDirectory()) {
           Files.createDirectories(target);
           continue;
       }
+      if (target.equals(realDest)) {
+          throw new SecurityException("Invalid root file entry: " + entry.getName());
+      }
       Files.createDirectories(target.getParent());
-      if (Files.isSymbolicLink(target) || !target.getParent().toRealPath().startsWith(realDest)) {
+      if (!target.getParent().toRealPath().startsWith(realDest)) {
           throw new SecurityException("Symlink escape blocked: " + entry.getName());
       }
       try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
@@ -119,4 +134,4 @@
 - [ ] JPQL/SQL uses named parameters, dynamic sorting uses an enum allowlist (no untrusted `JpaSort.unsafe()`), and repository queries enforce owner/tenant scope (`SEC-01`, `SEC-03`, `SEC-22`).
 - [ ] `@EnableMethodSecurity` is present when using `@PreAuthorize`, `authorizeHttpRequests` ends with `.authenticated()`/`.denyAll()`, and cookie sessions keep CSRF enabled (`SEC-03`, `SEC-34`, `WEB-04`).
 - [ ] No untrusted JNDI lookups, no empty `X509TrustManager`, `ProcessBuilder` uses arg lists with `--`, and `ZipInputStream` blocks Zip Slip (`SEC-01`, `SEC-08`, `SEC-09`).
-- [ ] Spring Boot/Security/WebMVC, Tomcat, and Jackson meet `ecosystems.java.packages` in `baselines.json` and pass `dependency-check` (`SEC-12`, `SEC-32`).
+- [ ] OpenJDK runtimes and Spring Boot/Security/WebMVC, Tomcat, and Jackson meet `ecosystems.java` (`runtime_baselines` & `packages`) in `baselines.json` and pass `dependency-check` (`SEC-12`, `SEC-32`).

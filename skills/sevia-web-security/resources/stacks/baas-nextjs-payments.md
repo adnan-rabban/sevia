@@ -29,14 +29,15 @@
 
 ### Supabase RLS, `user_metadata` Privesc, `security_invoker` Views, PostgREST `.or()` & `SECURITY DEFINER` RPCs (`SEC-36`, `SEC-01`, `SEC-18`, `SEC-34`)
 
-- **Tell:** Creating a `public` table without `ENABLE ROW LEVEL SECURITY`; fixing post-Oct 30, 2026 Data API permission errors with `GRANT ALL ON TABLE ... TO anon`; writing `FOR UPDATE USING (true)`; **checking `auth.jwt() -> 'user_metadata'` (`raw_user_meta_data`) for roles/admin flags in RLS or app code**; exposing PostgreSQL `VIEW`s in `public` without `WITH (security_invoker = true)`; interpolating raw user input into PostgREST `.or(\`title.ilike.%${q}%,body.ilike.%${q}%\`)` / `.filter()` strings; leaving `storage.objects` public for private files; deploying authenticated Edge Functions with `--no-verify-jwt`; or creating `SECURITY DEFINER` RPCs without revoking `PUBLIC`/`anon` execute.
+- **Tell:** Creating a `public` table without `ENABLE ROW LEVEL SECURITY`; fixing post-Oct 30, 2026 Data API permission errors with `GRANT ALL ON TABLE ... TO anon`; writing `FOR UPDATE USING (true)`; **checking `auth.jwt() -> 'user_metadata'` (`raw_user_meta_data`) for roles/admin flags in RLS or app code**; exposing PostgreSQL `VIEW`s in `public` without `WITH (security_invoker = true)`; interpolating raw user input into PostgREST `.or(\`title.ilike.%${q}%,body.ilike.%${q}%\`)` / `.filter()` strings; leaving `storage.objects` public for private files; deploying authenticated Edge Functions with `--no-verify-jwt` or assuming default `verify_jwt = true` proves a logged-in user before invoking `SUPABASE_SERVICE_ROLE_KEY`; or creating `SECURITY DEFINER` RPCs without `SET search_path = ''` and revoking `PUBLIC`/`anon` execute.
 - **Why:**
   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` (`sb_publishable_*`) is public in the browser; any table without RLS or with `GRANT ALL ... TO anon` / `USING (true)` is open to direct PostgREST read/write/delete (`CVE-2025-48757`).
   - **`user_metadata` is user-writable** from the browser via `supabase.auth.updateUser({ data: { role: 'admin' } })` — any RLS policy trusting `user_metadata` gives instant admin escalation!
   - **PostgreSQL views default to `SECURITY DEFINER`** (running as the view owner `postgres`), silently **bypassing all RLS policies** on underlying tables when queried through PostgREST!
   - Interpolating unescaped input into PostgREST `.or(...)` lets attackers inject structural tokens (`,`, `.`, `()`, `"`) such as `1),id.gte.0,(true` to widen filters across the entire table.
-  - Starting **October 30, 2026**, new `public` tables no longer auto-receive `anon`/`authenticated` grants — never "fix" permission errors with `GRANT ALL ... TO anon` or disabling RLS. `SECURITY DEFINER` RPCs also grant `EXECUTE` to `PUBLIC` (`anon`) by default (`CVE-2026-56284`, `CVE-2026-56082`, `CVE-2026-56339`). For **self-hosted** Supabase, verify Realtime (`GHSA-2rcv-vpjw-5g6c` cross-tenant private channel delimiter injection, `GHSA-9vjf-j9f7-j42c` subscriber JSON frame event forgery) and Auth/GoTrue (`GHSA-3vm6-7667-4q5h` OAuth 2.1 access token validation, `GHSA-r7g6-jjgr-mh3q` partially-confirmed account takeover, `CVE-2026-31813` Apple/Azure OIDC) against `baselines.json`.
-- **Fix:** Ship RLS, least-privilege grants to `authenticated`, `app_metadata` (server-only) or relational role tables, `WITH (security_invoker = true)` views, parameterized queries/sanitized PostgREST inputs (never raw interpolation in `.or()`), and locked-down `SECURITY DEFINER` RPCs (`SEC-18`, `SEC-36`):
+  - **Edge Functions `verify_jwt = true` still accepts public `anon` JWTs and `sb_publishable_*` keys** — handlers that skip explicit user verification (`getUser(token)` / `getClaims(token)`) and immediately query with `SUPABASE_SERVICE_ROLE_KEY` let any anonymous visitor execute privileged mutations.
+  - Starting **October 30, 2026**, new `public` tables no longer auto-receive `anon`/`authenticated` grants — never "fix" permission errors with `GRANT ALL ... TO anon` or disabling RLS. `SECURITY DEFINER` RPCs also inherit caller-mutable `search_path` unless pinned (`SET search_path = ''`) and grant `EXECUTE` to `PUBLIC` (`anon`) by default (`CVE-2026-56284`, `CVE-2026-56082`, `CVE-2026-56339`). For **self-hosted** Supabase, verify Realtime (`GHSA-2rcv-vpjw-5g6c` cross-tenant private channel delimiter injection, `GHSA-9vjf-j9f7-j42c` subscriber JSON frame event forgery) and Auth/GoTrue (`GHSA-3vm6-7667-4q5h` OAuth 2.1 access token validation, `GHSA-r7g6-jjgr-mh3q` partially-confirmed account takeover, `CVE-2026-31813` Apple/Azure OIDC) against `baselines.json`.
+- **Fix:** Ship RLS, least-privilege grants to `authenticated`, `app_metadata` (server-only) or relational role tables, `WITH (security_invoker = true)` views, parameterized queries/sanitized PostgREST inputs (never raw interpolation in `.or()`), explicit inside-function `getUser(token)` / `getClaims(token)` + role/tenant checks on every authenticated Edge Function, and locked-down `SECURITY DEFINER` RPCs pinning `SET search_path = ''` with schema-qualified table refs (`SEC-18`, `SEC-36`):
   ```sql
   ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.projects FORCE ROW LEVEL SECURITY;
@@ -52,8 +53,13 @@
   CREATE VIEW public.project_summaries WITH (security_invoker = true) AS
     SELECT id, title, user_id FROM public.projects;
 
-  REVOKE EXECUTE ON FUNCTION public.admin_rpc FROM PUBLIC, anon, authenticated;
-  GRANT EXECUTE ON FUNCTION public.admin_rpc TO service_role;
+  -- SECURITY DEFINER RPCs MUST pin search_path = '' (using schema-qualified tables) and revoke PUBLIC/anon
+  CREATE OR REPLACE FUNCTION public.admin_rpc(p_project_id uuid)
+  RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+    UPDATE public.projects SET archived = true WHERE id = p_project_id;
+  $$;
+  REVOKE EXECUTE ON FUNCTION public.admin_rpc(uuid) FROM PUBLIC, anon, authenticated;
+  GRANT EXECUTE ON FUNCTION public.admin_rpc(uuid) TO service_role;
   ```
 
 ### Open Firebase Rules & Unchecked ID Tokens (`SEC-36`, `SEC-03`, `SEC-06`, `SEC-34`)
@@ -75,9 +81,9 @@
 
 ### Unauthenticated Next.js `"use server"` Actions & Closure Serialization Leaks (`SEC-37`, `SEC-03`, `SEC-04`, `SEC-11`)
 
-- **Tell:** A `"use server"` function that assumes only React UI components can invoke it, verifies auth with `supabase.auth.getSession()`, skips `Zod` validation, trusts a caller-passed `userId`, or defines an inline `"use server"` closure inside a Server Component that captures server secrets or unvalidated privileged IDs.
-- **Why:** Every `"use server"` function compiles to a public HTTP `POST` endpoint callable via `curl`; `getSession()` reads unverified cookie data (`SEC-06`, `SEC-37`); and variables captured by inline Server Action closures are serialized over the Flight protocol to the client and can be replayed across sessions (`SEC-11`).
-- **Fix:** Define Server Actions in dedicated `'use server'` modules with `import 'server-only'` dependencies (never capture secrets in closures), and enforce cryptographic auth (**`supabase.auth.getUser()`** on high-risk mutations requiring real-time ban/revocation checks, or **`supabase.auth.getClaims()`** on projects using Supabase asymmetric JWKS keys for fast local cryptographic verification in middleware/SSR reads — **never `getSession()`**), strict `Zod` parsing, and `user.id` scoping inside every Action (`SEC-03`, `SEC-04`, `SEC-37`):
+- **Tell:** A `"use server"` function that assumes only React UI components can invoke it, verifies auth with `supabase.auth.getSession()`, skips `Zod` validation, trusts a caller-passed `userId`, configures wildcard `experimental.serverActions.allowedOrigins` (`['*']` or `['**.vercel.app']`) or forwards untrusted `X-Forwarded-Host`, or defines an inline `"use server"` closure inside a Server Component that captures server secrets or unvalidated privileged IDs.
+- **Why:** Every `"use server"` function compiles to a public HTTP `POST` endpoint callable via `curl`; `getSession()` reads unverified cookie data (`SEC-06`, `SEC-37`); wildcard `allowedOrigins` or untrusted `X-Forwarded-Host` defeats Next.js's built-in Server Action `Origin == Host` CSRF check (`WEB-04`, `SEC-15`); and although Next.js encrypts inline Server Action closure variables with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, captured privileged IDs can still be **replayed across sessions or post-revocation** (and decrypted if build keys/`distDir` leak, `GHSA-rq6j-fh97-5944`) (`SEC-03`, `SEC-11`).
+- **Fix:** Define Server Actions in dedicated `'use server'` modules with `import 'server-only'` dependencies (never capture secrets or bypass auth via closures), keep `experimental.serverActions.allowedOrigins` empty or exact-origin allowlisted (never wildcards), and enforce cryptographic auth (**`supabase.auth.getUser()`** on high-risk mutations requiring real-time ban/revocation checks, or **`supabase.auth.getClaims()`** on projects using Supabase asymmetric JWKS keys for fast local cryptographic verification in middleware/SSR reads — **never `getSession()`**), strict `Zod` parsing, and `user.id` scoping inside every Action (`SEC-03`, `SEC-04`, `SEC-37`, `WEB-04`):
   ```ts
   'use server';
   import { z } from 'zod';
@@ -147,7 +153,7 @@
 - [ ] Production runtimes and dependencies (Node.js, React RSC, Next.js, `sharp`, `librsvg`) meet `baselines.json` (`ecosystems.node`) (`SEC-12`).
 - [ ] Auth and authorization run inside every DAL function, Route Handler, and Server Action (never relying solely on `middleware.ts`/`proxy.ts`), and `"use server"` closures never capture secrets (`SEC-03`, `SEC-37`).
 - [ ] Zero secret keys (`service_role`, `sb_secret_*`, OpenAI, Stripe, Midtrans, Xendit, Firebase Admin) use `NEXT_PUBLIC_*`, `VITE_*`, or `EXPO_PUBLIC_*` prefixes, and secret modules import `'server-only'` (`SEC-35`).
-- [ ] Every Supabase table/bucket enables RLS with least-privilege `authenticated` grants (no `GRANT ALL TO anon`), checks `app_metadata` (never user-writable `user_metadata`), sets `WITH (security_invoker = true)` on views, and avoids raw interpolation in PostgREST `.or()`/`.filter()` (`SEC-36`, `SEC-01`).
+- [ ] Every Supabase table/bucket enables RLS with least-privilege `authenticated` grants (no `GRANT ALL TO anon`), checks `app_metadata` (never user-writable `user_metadata`), sets `WITH (security_invoker = true)` on views, pins `SET search_path = ''` + revokes `PUBLIC`/`anon` on `SECURITY DEFINER` RPCs, avoids raw interpolation in PostgREST `.or()`/`.filter()`, and verifies caller identity (`getUser`/`getClaims`) inside every Edge Function before using `service_role` (`SEC-18`, `SEC-36`, `SEC-37`, `SEC-01`).
 - [ ] Firebase `firestore.rules`/`storage.rules` enforce `request.auth.uid == userId` and server routes call `verifyIdToken(token, true)` (`SEC-36`, `SEC-06`).
 - [ ] Every `"use server"` Action verifies `supabase.auth.getUser()`, validates inputs with strict `Zod`, and filters queries by `user.id` (`SEC-37`, `SEC-04`).
 - [ ] Checkout prices are computed server-side, Stripe/Midtrans/Xendit webhooks verify raw-body/constant-time signatures + `gross_amount` + idempotent event IDs, and AI credits deduct atomically (`SEC-07`, `SEC-13`, `SEC-20`, `SEC-24`, `SEC-25`).

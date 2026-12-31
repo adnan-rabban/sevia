@@ -88,7 +88,7 @@
 
 - **Tell:** Building `reqwest::Client` with `.danger_accept_invalid_certs(true)` or `.danger_accept_invalid_hostnames(true)`, fetching user-supplied URLs with default redirect following, or sending stored server API keys to a caller-supplied `base_url`.
 - **Why:** Disabled TLS exposes outbound traffic to MITM, default redirects bypass initial URL checks to hit internal/metadata IPs (`169.254.169.254`), and attaching stored secrets to a caller-supplied host leaks credentials even over public IPs (`SEC-08`).
-- **Fix:** Keep TLS verification enabled, set `.redirect(reqwest::redirect::Policy::none())` and explicit `.timeout(Duration::from_secs(10))`, attach an `Arc`-wrapped `reqwest::dns::Resolve` implementation that unwraps `Ipv6Addr::to_ipv4_mapped()` and rejects loopback/private/link-local/CGNAT/multicast/metadata IPs before connect (plus pre-validate literal IP hostnames because `reqwest` skips DNS resolution on IP literals), and never attach stored server credentials to user-supplied origins (`SEC-08`, `SEC-33`):
+- **Fix:** Keep TLS verification enabled, disable ambient proxy inheritance (`.no_proxy()`, otherwise `HTTP_PROXY`/`HTTPS_PROXY` bypasses `dns_resolver`), set `.redirect(reqwest::redirect::Policy::none())` and explicit `.timeout(Duration::from_secs(10))`, attach an `Arc`-wrapped `reqwest::dns::Resolve` implementation that unwraps `Ipv6Addr::to_ipv4_mapped()` and rejects loopback/private/link-local/CGNAT/reserved/multicast/metadata IPs before connect (plus pre-validate literal IP hostnames because `reqwest` skips DNS resolution on IP literals), and never attach stored server credentials to user-supplied origins (`SEC-08`, `SEC-33`):
   ```rust
   use std::net::{IpAddr, SocketAddr};
   use std::sync::Arc;
@@ -101,6 +101,7 @@
           IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local()
               || v4.is_multicast() || v4.is_unspecified() || v4.is_broadcast()
               || v4.octets()[0] == 0 // 0.0.0.0/8 ("this network")
+              || v4.octets()[0] >= 240 // 240.0.0.0/4 reserved
               || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64), // CGNAT 100.64.0.0/10
           IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v4| is_blocked_ip(IpAddr::V4(v4)))
               .unwrap_or_else(|| {
@@ -141,7 +142,7 @@
           })
       }
   }
-  // Always call validate_outbound_url(raw)? before Client::builder().dns_resolver(Arc::new(SafeDnsResolver)).redirect(Policy::none()).timeout(Duration::from_secs(10)).build()?
+  // Always call validate_outbound_url(raw)? before Client::builder().no_proxy().dns_resolver(Arc::new(SafeDnsResolver)).redirect(Policy::none()).timeout(Duration::from_secs(10)).build()?
   ```
 
 ### Post-Quantum TLS (`rustls` / `rustls-webpki`), Deprecated `ring` Provider & `native-tls` Traps (`SEC-31`, `SEC-08`, `SEC-12`)

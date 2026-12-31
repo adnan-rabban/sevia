@@ -90,7 +90,7 @@ const ENTRY_POINT_PATTERNS = [
   { type: 'nextjs_use_cache', regex: /['"]use cache['"]/ },
   {
     type: 'http_route_handler',
-    regex: /(?:\bexport\s+(?:(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE|load|loader|action)\b|const\s+(?:GET|POST|PUT|PATCH|DELETE|actions|load|loader|action)\b\s*[:=])|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:createServerFn|defineEventHandler|defineAction)\s*\(|\b(?:server|routeAction|routeLoader|globalAction)\$\s*\(|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\bpath\s*\(\s*['"]|\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\()/,
+    regex: /(?:\bexport\s+(?:(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE|load|loader|action|middleware|proxy|onRequest|handle)\b|const\s+(?:GET|POST|PUT|PATCH|DELETE|actions|load|loader|action|onRequest|handle)\b\s*[:=])|\bexport\s+default\s+(?:async\s+)?function\s+handler\b|\b(?:createServerFn|defineEventHandler|defineAction)\s*\(|\b(?:server|routeAction|routeLoader|globalAction)\$\s*\(|\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(|@(?:app|router|bp)\.(?:get|post|put|patch|delete|route)\s*\(|@(?:Controller|RestController|Get|Post|Put|Patch|Delete|(?:Get|Post|Put|Patch|Delete|Request)Mapping)\b|#\[(?:get|post|put|patch|delete|Route)\s*\(|\.(?:route|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(|\bRoute::(?:get|post|put|patch|delete|apiResource|resource)\s*\(|\bhttp\.HandleFunc\s*\(|\.(?:GET|POST|PUT|PATCH|DELETE)\s*\(|\b(?:re_)?path\s*\(\s*['"]|\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\()/,
   },
   {
     type: 'webhook_or_payment',
@@ -102,7 +102,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'auth_or_session',
-    regex: /(?:\b(?:getSession|getUser|verifyIdToken|verifyAuthenticationResponse|verifyRegistrationResponse|jwt\.(?:verify|decode|sign|Parse|ParseWithClaims)|jsonwebtoken::|Authorization|express-session|next-auth|getServerSession|clerkMiddleware|SecurityFilterChain|authorizeHttpRequests|NewCrossOriginProtection|AddInsecureBypassPattern|set_config)\b|\b(?:Auth|Gate)::|\$this->authorize\s*\(|#\[IsGranted\b|\bDepends\s*\(|@PreAuthorize\b)/,
+    regex: /(?:\b(?:getSession|getUser|getClaims|verifyIdToken|verifyAuthenticationResponse|verifyRegistrationResponse|jwtVerify|createCookieSessionStorage|useSession|jwt\.(?:verify|decode|sign|Parse|ParseWithClaims)|jsonwebtoken::|Authorization|express-session|next-auth|getServerSession|clerkMiddleware|SecurityFilterChain|authorizeHttpRequests|NewCrossOriginProtection|AddInsecureBypassPattern|set_config)\b|\b(?:Auth|Gate)::|\$this->authorize\s*\(|#\[IsGranted\b|\bDepends\s*\(|@(?:PreAuthorize|EnableMethodSecurity)\b)/,
   },
   {
     type: 'database_migration_or_rls',
@@ -110,7 +110,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'firebase_rules',
-    regex: /(?:\ballow\s+(?:read|write|get|list|create|update|delete)(?:\s*,\s*(?:read|write|get|list|create|update|delete))*\s*:|\brequest\.auth\b)/,
+    regex: /(?:\ballow\s+(?:read|write|get|list|create|update|delete)(?:\s*,\s*(?:read|write|get|list|create|update|delete))*\s*(?::|;)|\brequest\.auth\b)/,
   },
   {
     type: 'ai_or_mcp_tool',
@@ -122,11 +122,11 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'injection_or_deserialization_sink',
-    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open|tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract|bincode::deserialize)\b|(?:^|[^.\w$])(?:child_process\.)?(?:exec|execFile|execFileSync|spawn|spawnSync)\s*\(|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b|\bexec\.Command(?:Context)?\b|\bvm\.runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\b(?:[iI][nN][cC][lL][uU][dD][eE]|[rR][eE][qQ][uU][iI][rR][eE])(?:_[oO][nN][cC][eE])?(?:\s*\(\s*|\s+)\$|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}{\n]{0,256}\|\s*raw\b|\$guarded\s*=\s*\[\s*\]|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\bset:html\s*=|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
+    regex: /(?:\b(?:execSync|child_process|subprocess\.|os\.system|DB::raw|executeRawUnsafe|dangerouslySetInnerHTML|v-html|innerHTML|sqlx::raw_sql|Command::new|ObjectInputStream|SpelExpressionParser|enableDefaultTyping|InitialContext|DocumentBuilderFactory|tarfile\.open|tokio_tar::Archive|ZipArchive::extract|ZipStreamReader::extract|bincode::deserialize)\b|(?:^|[^.\w$])(?:(?:child_?[pP]rocess|cp)\.)?(?:exec|execFile|execFileSync|spawn|spawnSync)\s*\(|\brkyv::(?:[a-z_]+::)?(?:access|from_bytes|archived_root)_unchecked\b|\bexec\.Command(?:Context)?\b|\b(?:vm\.)?runIn(?:New|This)?Context\s*\(|text\/template|\btemplate\.(?:HTML|JS|URL)\s*\(|\b(?:db|tx)\.Raw\s*\(|\b(?:cursor|cur|db)\.execute\s*\(|\b(?:db|tx|pool|client)\.query\s*(?:<[^()\n;]{1,128}>)?\s*\(|\b(?:db|tx|pool)\.(?:QueryRow|Query|Exec)(?:Context)?\s*\(|\b(?:whereRaw|orderByRaw|selectRaw|havingRaw|createTemplate|shell_exec|passthru|proc_open|popen|eval)\s*\(|\b(?:[iI][nN][cC][lL][uU][dD][eE]|[rR][eE][qQ][uU][iI][rR][eE])(?:_[oO][nN][cC][eE])?(?:\s*\(\s*|\s+)\$|\bProcess::fromShellCommandline\s*\(|\{!!|\{\{[^}{\n]{0,256}\|\s*raw\b|\$guarded\s*=\s*(?:\[\s*\]|array\s*\(\s*\))|\bJpaSort\.unsafe\b|\bRuntime\.getRuntime\(\)\.exec\b|\$queryRawUnsafe\b|\bunsafe\s*\{|\b(?:pickle\.loads|yaml\.load|unserialize|torch\.load|mark_safe|RawSQL|jinja2\.Template|Markup)\s*\(|\.\s*extractall\s*\(|\{@html\b|\bset:html\s*=|\baddEventListener\s*\(\s*['"]message['"]|\bpostMessage\s*\()/,
   },
   {
     type: 'cors_or_proxy_config',
-    regex: /(?:\bcors\s*\(|\bCORSMiddleware\b|\ballow_credentials\b|\btrustProxies\s*\(|\bALLOWED_HOSTS\b|\bRewriteValve\b|\bcheckOrigin\s*:\s*false\b|\btrustedOrigins\s*:\s*\[\s*['"]\*['"]\s*\]|\brouteRules\b|Access-Control-Allow-Origin)/,
+    regex: /(?:\bcors\s*\(|\bCORSMiddleware\b|\ballow_credentials\b|\btrustProxies\s*\(|\bALLOWED_HOSTS\b|\bRewriteValve\b|\bcheckOrigin\s*:\s*false\b|\btrustedOrigins\s*:\s*\[\s*['"]\*['"]\s*\]|\brouteRules\b|\bCorsLayer::(?:very_)?permissive\b|\bSetTrustedProxies\b|\bTrustedHostMiddleware\b|\benableCors\s*\(|Access-Control-Allow-Origin)/,
   },
   {
     type: 'crypto_or_rng',
@@ -134,7 +134,7 @@ const ENTRY_POINT_PATTERNS = [
   },
   {
     type: 'frontend_secret_or_storage',
-    regex: /(?:\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|OPENAI_(?:API_)?(?:KEY|SECRET|TOKEN)|ANTHROPIC_(?:API_)?(?:KEY|SECRET|TOKEN)|GEMINI_(?:API_)?(?:KEY|SECRET|TOKEN)|DATABASE_URL|DB_URL|POSTGRES(?:QL)?_URL|MYSQL_URL|MONGODB_(?:URI|URL)|REDIS_URL|SB_SECRET|AWS_SECRET|STRIPE_SECRET|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY)[A-Z0-9_]*\b|\b(?:localStorage|sessionStorage)\.setItem\s*\(\s*['"][^'"]*(?:token|jwt|auth|refresh|session)[^'"]*['"])/i,
+    regex: /(?:\b(?:NEXT_PUBLIC_|NUXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|OPENAI_(?:API_)?(?:KEY|SECRET|TOKEN)|ANTHROPIC_(?:API_)?(?:KEY|SECRET|TOKEN)|GEMINI_(?:API_)?(?:KEY|SECRET|TOKEN)|DATABASE_URL|DB_URL|POSTGRES(?:QL)?_URL|MYSQL_URL|MONGODB_(?:URI|URL)|REDIS_URL|SB_SECRET|AWS_SECRET|STRIPE_SECRET|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY)[A-Z0-9_]*\b|\b(?:localStorage|sessionStorage)\.setItem\s*\(\s*['"][^'"]*(?:token|jwt|auth|refresh|session)[^'"]*['"])/i,
   },
 ];
 
@@ -181,20 +181,89 @@ const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.go$|^(?:test_.*|.*_t
 const RED_FLAGS_NOTE =
   'Heuristic single-line pattern leads (with bounded multi-line call lookahead on selected rules; test/fixture files skipped unless --include-tests is set). Verify surrounding context and falsify in Pass 2 before reporting as EXPLOITABLE; not a replacement for AST/taint SAST.';
 
+function hasUnclosedTernaryBefore(before) {
+  let quote = null;
+  let escaped = false;
+  let lastQ = -1;
+  for (let i = 0; i < before.length; i++) {
+    const ch = before[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '?') {
+      const prev = before[i - 1];
+      const next = before[i + 1];
+      if (prev !== '?' && next !== '?' && next !== '.') {
+        lastQ = i;
+      }
+    }
+  }
+  if (lastQ < 0) return false;
+  const afterQ = before.slice(lastQ + 1);
+  return !/[:,\{;=]/.test(afterQ);
+}
+
+function hasTopLevelObjectShellOption(objText) {
+  if (!objText || objText[0] !== '{') return false;
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < objText.length; i++) {
+    const ch = objText[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '{') {
+      depth++;
+      continue;
+    }
+    if (ch === '}') {
+      depth--;
+      continue;
+    }
+    if (depth === 1) {
+      const rest = objText.slice(i);
+      const m = /^(?:['"]shell['"]|shell)\s*:\s*(true\b|['"`][^'"`\s][^'"`\n]*['"`])/.exec(rest);
+      if (m && (i === 1 || /[\s,{]/.test(objText[i - 1]))) {
+        return true;
+      }
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+    }
+  }
+  return false;
+}
+
 const RED_FLAG_RULES = [
   {
     id: 'tls_reject_unauthorized_false',
     rule: 'SEC-08',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base) => JS_TS_SFC_EXTS.has(ext) || (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
+    matchFile: (ext, base) =>
+      JS_TS_SFC_EXTS.has(ext) ||
+      (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)) ||
+      DOCKER_COMPOSE_RE.test(base) ||
+      DOCKERFILE_RE.test(base),
     regex:
       /(?:(?<![.\w$])rejectUnauthorized|['"`]rejectUnauthorized['"`]\s*\]?)\s*:\s*(?:false\b|0(?!\.\d)\b|!\s*(?:true\b|1\b)|!!\s*(?:false\b|0(?!\.\d)\b)|Boolean\s*\(\s*(?:false|0|''|"")\s*\)|null\b|''|""|``)(?=\s*(?:[,;}\)\]]|$))|(?:\brejectUnauthorized|['"`]rejectUnauthorized['"`]\s*\])\s*(?<![=!<>])=(?!=)\s*(?:false\b|0(?!\.\d)\b|!\s*(?:true\b|1\b)|!!\s*(?:false\b|0(?!\.\d)\b)|Boolean\s*\(\s*(?:false|0|''|"")\s*\)|null\b|''|""|``)(?=\s*(?:[,;}\)\]]|$))|(?:\bNODE_TLS_REJECT_UNAUTHORIZED|['"]NODE_TLS_REJECT_UNAUTHORIZED['"]\s*\]?)\s*(?::|(?<![=!<>])=(?!=))\s*['"]?0(?!\.\d)\b['"]?(?=\s*(?:[,;}\)\]]|$))/,
-    customCheck: (lines, idx, match) => {
+    customCheck: (lines, idx, match, ext, base) => {
+      const isEnvFlag = /NODE_TLS_REJECT_UNAUTHORIZED/.test(match[0]);
+      if (!JS_TS_SFC_EXTS.has(ext) && !isEnvFlag) return false;
       const line = lines[idx] || '';
-      if (/^[^=:]*:/.test(match[0]) && !/NODE_TLS_REJECT_UNAUTHORIZED/.test(match[0])) {
+      if (/^[^=:]*:/.test(match[0]) && !isEnvFlag) {
         const before = line.slice(0, match.index);
-        const lastQ = before.lastIndexOf('?');
-        if (lastQ >= 0 && before.indexOf('{', lastQ) < 0) return false;
+        if (hasUnclosedTernaryBefore(before)) return false;
       }
       return true;
     },
@@ -213,7 +282,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-08',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.go',
-    regex: /\bInsecureSkipVerify\s*:\s*true\b/,
+    regex: /\bInsecureSkipVerify\s*(?::|(?<![=!<>])=(?!=))\s*true\b/,
     message: 'TLS certificate verification disabled (InsecureSkipVerify: true)',
   },
   {
@@ -229,7 +298,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-08',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.php',
-    regex: /\bHttp::withoutVerifying\s*\(|\bCURLOPT_SSL_VERIFYPEER\s*(?:=>|,)\s*(?:false|0)\b|['"]verify['"]\s*=>\s*false\b/,
+    regex:
+      /\bHttp::withoutVerifying\s*\(|\bCURLOPT_SSL_VERIFY(?:PEER|HOST)\s*(?:=>|,)\s*(?:false|0)\b|['"]verify(?:_peer(?:_name)?|_host)?['"]\s*=>\s*false\b/i,
     message: 'TLS certificate verification disabled in PHP HTTP client',
   },
   {
@@ -237,7 +307,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
-    regex: /\bpickle\.loads?\s*\(/,
+    regex: /\b(?:(?:_?|c|cloud)pickle|dill)\.(?:loads?|Unpickler)\s*\(/,
     message: 'Unsafe Python pickle deserialization',
   },
   {
@@ -245,12 +315,12 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
-    regex: /\byaml\.load\s*\((?![^)]*SafeLoader)/,
+    regex: /\byaml\.load(?:_all)?\s*\((?![^)]*(?:Safe|Base)Loader)/,
     useBlockMatcher: true,
-    multilineTrigger: /\byaml\.load\s*\(/,
+    multilineTrigger: /\byaml\.load(?:_all)?\s*\(/,
     multilineMatch: (block) =>
       !extractCallArguments(block).some(
-        (arg, argIdx) => argIdx >= 1 && /^(?:Loader\s*=\s*)?(?:[A-Za-z_][A-Za-z0-9_]*\.)*C?SafeLoader\b/.test(arg)
+        (arg, argIdx) => argIdx >= 1 && /^(?:Loader\s*=\s*)?(?:[A-Za-z_][A-Za-z0-9_]*\.)*C?(?:Safe|Base)Loader\b/.test(arg)
       ),
     message: 'yaml.load() called without SafeLoader (use yaml.safe_load())',
   },
@@ -281,7 +351,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.java',
-    regex: /\benableDefaultTyping\s*\(|\bnew\s+ObjectInputStream\s*\(/,
+    regex:
+      /\benableDefaultTyping\s*\(|\bactivateDefaultTyping\s*\([^)\n]{0,256}\bLaissezFaireSubTypeValidator\b|\bnew\s+(?:ObjectInputStream|XMLDecoder)\s*\(/,
     message: 'Unsafe Java deserialization (Jackson enableDefaultTyping() or raw ObjectInputStream)',
   },
   {
@@ -289,7 +360,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
-    regex: /\$(?:query|execute)RawUnsafe\s*\(/,
+    regex: /\$(?:query|execute)RawUnsafe\s*(?:<[^()\n;]{1,128}>)?\s*\(/,
     message: 'Prisma unsafe raw SQL helper ($queryRawUnsafe/$executeRawUnsafe)',
   },
   {
@@ -297,9 +368,9 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.php',
-    regex: /\bunserialize\s*\((?![^)]*allowed_classes['"]?\s*=>\s*false)/,
+    regex: /(?<!->|::|\bfunction\s{1,16})\bunserialize\s*\((?![^)]*allowed_classes['"]?\s*=>\s*false)/i,
     useBlockMatcher: true,
-    multilineTrigger: /\bunserialize\s*\(/,
+    multilineTrigger: /(?<!->|::|\bfunction\s{1,16})\bunserialize\s*\(/i,
     multilineMatch: (block) =>
       !extractCallArguments(block).some(
         (arg, argIdx) => argIdx >= 1 && /['"]allowed_classes['"]\s*=>\s*false\b/i.test(arg)
@@ -319,10 +390,14 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.go',
-    regex: /\bexec\.Command(?:Context)?\s*\([^)]*["'`](?:sh|bash|cmd(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|\/[cC])["'`]/,
+    regex:
+      /\bexec\.Command(?:Context)?\s*\([^)]*["'`](?:(?:\/(?:usr\/)?bin\/)?(?:sh|bash|dash|zsh|ash)|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|-[a-z]*c|\/[cC]|-[cC]ommand)["'`]/i,
     useBlockMatcher: true,
     multilineTrigger: /\bexec\.Command(?:Context)?\s*\(/,
-    multilineMatch: (block) => /["'`](?:sh|bash|cmd(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|\/[cC])["'`]/.test(block),
+    multilineMatch: (block) =>
+      /["'`](?:(?:\/(?:usr\/)?bin\/)?(?:sh|bash|dash|zsh|ash)|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)["'`]\s*,\s*["'`](?:-c|-[a-z]*c|\/[cC]|-[cC]ommand)["'`]/i.test(
+        block
+      ),
     message: 'Go exec.Command invokes a shell interpreter',
   },
   {
@@ -331,7 +406,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext) || ext === '.py',
     regex:
-      /(?:\b(?:[A-Z][A-Z0-9_]*_)?(?:SECRET(?:_KEY|_TOKEN)?|APP_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|HMAC_KEY|MASTER_KEY)\b[^\n]{0,30}(?:\|\||\?\?)\s*(?:['"][^'"]{3,}['"]|`[^`${}\n]{3,}`)|\bos\.(?:environ\.get|getenv)\s*\(\s*['"](?:[A-Z][A-Z0-9_]*_)?(?:SECRET(?:_KEY|_TOKEN)?|APP_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|HMAC_KEY|MASTER_KEY)['"]\s*,\s*['"][^'"]{3,}['"]\s*\))/,
+      /(?:\b(?:[A-Z][A-Z0-9_]*_)?(?:SECRET(?:_KEY|_TOKEN)?|APP_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|HMAC_KEY|MASTER_KEY)\b[^;,\n{}()]{0,30}(?:\|\||\?\?)\s*(?:['"][^'"]{3,}['"]|`[^`${}\n]{3,}`)|\bos\.(?:environ\.get|getenv)\s*\(\s*['"](?:[A-Z][A-Z0-9_]*_)?(?:SECRET(?:_KEY|_TOKEN)?|APP_KEY|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|HMAC_KEY|MASTER_KEY)['"]\s*(?:,\s*(?:default\s*=\s*)?['"][^'"]{3,}['"]\s*,?\s*\)|\)\s+or\s+['"][^'"]{3,}['"]))/,
     customCheck: (_lines, _idx, match, ext) => (/^os\./.test(match[0]) ? ext === '.py' : JS_TS_SFC_EXTS.has(ext)),
     message: 'Hardcoded fallback secret literal in env lookup (fail closed when secret is unset)',
   },
@@ -339,13 +414,14 @@ const RED_FLAG_RULES = [
     id: 'hardcoded_provider_or_literal_secret',
     rule: 'SEC-02',
     signal: 'HIGH_RISK_PATTERN',
+    wholeLineCustomCheck: true,
     matchFile: (ext, base) =>
       CODE_EXTS.has(ext) ||
       (ext === '.json' && !LOCKFILE_JSON_RE.test(base)) ||
       isTextCredentialConfigFile(ext, base) ||
       DOCKER_COMPOSE_RE.test(base),
     regex:
-      /(?:\b(?:A(?:KI|SI)A[0-9A-Z]{16}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|sk-proj-[0-9A-Za-z_-]{20,}|sk-ant-api03-[0-9A-Za-z_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{20,}|npm_[0-9A-Za-z]{36}|pypi-[0-9A-Za-z_-]{30,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 |ENCRYPTED )?PRIVATE KEY-----|(?:secret|passw(?:or)?d|pwd|token|api[_-]?key|private[_-]?key|service[_-]?role|sentry[_-]?dsn|database[_-]?url|db[_-]?url|postgres(?:ql)?[_-]?url|mysql[_-]?url|mongodb[_-]?(?:uri|url)|redis[_-]?url|amqp[_-]?url|broker[_-]?url|connection[_-]?string|defaultconnection)[A-Za-z0-9_.-]{0,40}['"]?\s*(?::\s*(?:string|str)\s*)?[:=]|(?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:@/\s]+:[^@/\s]{6,}@|\bpassword\s+\S{8,})/i,
+      /(?:\b(?:A(?:KI|SI)A[0-9A-Z]{16}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|sk-proj-[0-9A-Za-z_-]{20,}|sk-ant-api03-[0-9A-Za-z_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{20,}|npm_[0-9A-Za-z]{36}|pypi-[0-9A-Za-z_-]{30,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 |ENCRYPTED )?PRIVATE KEY-----|(?:secret|passw(?:or)?d|pwd|token|api[_-]?key|private[_-]?key|signing[_-]?key|service[_-]?role|sentry[_-]?dsn|database[_-]?url|db[_-]?url|postgres(?:ql)?[_-]?url|mysql[_-]?url|mongodb[_-]?(?:uri|url)|redis[_-]?url|amqp[_-]?url|broker[_-]?url|connection[_-]?string|defaultconnection)[A-Za-z0-9_.-]{0,40}['"]?\s*(?::\s*(?:string|str)\s*)?[:=]|(?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:@/\s]+:[^@/\s]{6,}@|\bpassword\s+\S{8,})/i,
     customCheck: (lines, idx, match, ext, base) => isHardcodedProviderOrLiteralSecret(lines, idx, match, ext, base),
     message: 'Hardcoded live provider credential, private key, or secret literal in source or config',
   },
@@ -354,7 +430,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.php',
-    regex: /\$guarded\s*=\s*\[\s*\]/,
+    regex: /\$guarded\s*=\s*(?:\[\s*\]|array\s*\(\s*\))/i,
     message: 'Eloquent mass-assignment guard disabled ($guarded = [])',
   },
   {
@@ -362,7 +438,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => CODE_EXTS.has(ext),
-    regex: /\balgorithms?\s*[:=]\s*\[[^\]]*['"]none['"]/i,
+    regex: /(?:\balgorithms?\s*[:=]\s*[\[(][^\]\)\n]{0,128}['"]none['"]|\bWithValidMethods\s*\([^)\n]{0,128}['"]none['"])/i,
     message: 'JWT verification permits alg="none"',
   },
   {
@@ -379,6 +455,12 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
     regex: /\.extractall\s*\((?![^)]*\bfilter\s*=)/,
+    useBlockMatcher: true,
+    multilineTrigger: /\.extractall\s*\(/,
+    multilineMatch: (block) =>
+      !extractCallArguments(block).some(
+        (arg) => /^filter\s*=\s*(?!None\b|['"]fully_trusted['"])\S/.test(arg)
+      ),
     message: 'Unfiltered Python archive extractall() (Zip Slip / CVE-2025-4517 risk)',
   },
   {
@@ -386,8 +468,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-11',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => ext === '.py' || (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
-    regex: /^\s*(?:DEBUG\s*=\s*True\b|APP_DEBUG\s*=\s*[Tt][Rr][Uu][Ee]\b)/,
-    customCheck: (_lines, _idx, match, ext) => (/^DEBUG\b/.test(match[0].trim()) ? ext === '.py' : ext !== '.py'),
+    regex: /^\s*(?:export\s+)?(?:DEBUG\s*=\s*True\b|APP_DEBUG\s*=\s*['"]?[Tt][Rr][Uu][Ee]['"]?\b)/,
+    customCheck: (_lines, _idx, match, ext) => (/^\s*DEBUG\b/.test(match[0]) ? ext === '.py' : ext !== '.py'),
     message: 'Debug mode enabled (DEBUG = True / APP_DEBUG=true leaks stack traces and secrets in production)',
   },
   {
@@ -396,12 +478,36 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex:
-      /(?:^|[^.\w$])(?:child_process\.)?(?:exec|execSync)\s*\(\s*(?:`[^`\n]{0,512}(?:\$\{|`\s*\+\s*(?:[A-Za-z_$(]|`[^`\n]{0,256}\$\{))|(?:(?:'[^'\n]{0,256}'|"[^"\n]{0,256}")\s*\+\s*){1,4}(?:[A-Za-z_$(]|`[^`\n]{0,256}\$\{)|[A-Za-z_$][A-Za-z0-9_$.]{0,64}(?:\([^()\n]{0,64}\))?\s*\+\s*['"`])/,
-    multilineTrigger: /\b(?:child_process\.)?(?:spawn|spawnSync|execFile|execFileSync)\s*\(/,
-    multilineMatch: (block) =>
-      extractCallArguments(block).some(
-        (arg, argIdx) => argIdx >= 1 && arg.startsWith('{') && /\bshell\s*:\s*true\b/.test(maskQuotedStrings(arg))
-      ),
+      /(?:(?:^|[^.\w$])(?:(?:child_?[pP]rocess|cp)\.)?exec|(?:\b[A-Za-z_$][A-Za-z0-9_$]*\.)?\bexecSync)\s*\(\s*(?:`[^`\n]{0,512}(?:\$\{|`\s*\+\s*(?:[A-Za-z_$(]|`[^`\n]{0,256}\$\{))|(?:(?:'[^'\n]{0,256}'|"[^"\n]{0,256}")\s*\+\s*){1,4}(?:[A-Za-z_$(]|`[^`\n]{0,256}\$\{)|[A-Za-z_$][A-Za-z0-9_$.]{0,64}(?:\([^()\n]{0,64}\))?\s*\+\s*['"`])/,
+    multilineTrigger:
+      /(?:(?:^|[^.\w$])(?:(?:child_?[pP]rocess|cp)\.)?(?:exec|spawn|spawnSync|execFile|execFileSync)|(?:\b[A-Za-z_$][A-Za-z0-9_$]*\.)?\b(?:execSync|spawn|spawnSync|execFile|execFileSync))\s*\(/,
+    multilineMatch: (block, triggerMatch) => {
+      const args = extractCallArguments(block);
+      const isExec = /\bexec(?:Sync)?\s*\($/.test(triggerMatch ? triggerMatch[0] : '');
+      if (isExec) {
+        const arg0 = args[0] || '';
+        return (
+          /^`[\s\S]*\$\{/.test(arg0) ||
+          /^(?:(?:'[^']*'|"[^"]*")\s*\+\s*){1,4}(?:[A-Za-z_$(]|`[\s\S]*\$\{)|^[A-Za-z_$][A-Za-z0-9_$.]{0,64}(?:\([^()]{0,64}\))?\s*\+\s*['"`]/.test(
+            arg0
+          )
+        );
+      }
+      if (args.some((arg, argIdx) => argIdx >= 1 && arg.startsWith('{') && hasTopLevelObjectShellOption(arg))) {
+        return true;
+      }
+      const arg0 = args[0] || '';
+      const arg1 = args[1] || '';
+      if (
+        /^['"`](?:(?:\/(?:usr\/)?bin\/)?(?:sh|bash|dash|zsh|ash)|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)['"`]$/i.test(
+          arg0
+        ) &&
+        /['"`](?:-c|-[a-z]*c|\/[cC]|-[cC]ommand)['"`]/i.test(arg1)
+      ) {
+        return true;
+      }
+      return false;
+    },
     message: 'Node.js shell command invocation with template interpolation, string concatenation, or shell: true (use execFile/spawn with argument array and shell: false)',
   },
   {
@@ -409,9 +515,12 @@ const RED_FLAG_RULES = [
     rule: 'SEC-15',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext) || ext === '.py',
-    regex: /(?:origin\s*:\s*(?:['"]\*['"]|true\b)[^\n]{0,256}credentials\s*:\s*true\b|credentials\s*:\s*true\b[^\n]{0,256}origin\s*:\s*(?:['"]\*['"]|true\b)|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][^\n]{0,256}allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[^\n]{0,256}allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
-    multilineTrigger: /(?:\bcors\s*\(|\badd_middleware\s*\(|\bCORSMiddleware\s*\(|\bcors(?:Opts|Options|Config)\s*[:=]\s*\{)/,
-    multilineRegex: /(?:origin\s*:\s*(?:['"]\*['"]|true\b)[\s\S]{0,512}credentials\s*:\s*true\b|credentials\s*:\s*true\b[\s\S]{0,512}origin\s*:\s*(?:['"]\*['"]|true\b)|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\][\s\S]{0,512}allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[\s\S]{0,512}allow_origins\s*=\s*\[\s*['"]\*['"]\s*\])/,
+    regex:
+      /(?:origin\s*:\s*(?:['"]\*['"]|\[\s*['"]\*['"]\s*,?\s*\]|true\b)[^\n]{0,256}credentials\s*:\s*true\b|credentials\s*:\s*true\b[^\n]{0,256}origin\s*:\s*(?:['"]\*['"]|\[\s*['"]\*['"]\s*,?\s*\]|true\b)|allow_origins\s*=\s*[\[(]\s*['"]\*['"]\s*,?\s*[\])][^\n]{0,256}allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[^\n]{0,256}allow_origins\s*=\s*[\[(]\s*['"]\*['"]\s*,?\s*[\])])/,
+    multilineTrigger:
+      /(?:\bcors\s*\(|\benableCors\s*\(|\bregister\s*\(\s*cors\s*,\s*\{|\badd_middleware\s*\(|\bCORSMiddleware\s*\(|\bcors(?:Opts|Options|Config)\s*[:=]\s*\{)/,
+    multilineRegex:
+      /(?:origin\s*:\s*(?:['"]\*['"]|\[\s*['"]\*['"]\s*,?\s*\]|true\b)[\s\S]{0,512}credentials\s*:\s*true\b|credentials\s*:\s*true\b[\s\S]{0,512}origin\s*:\s*(?:['"]\*['"]|\[\s*['"]\*['"]\s*,?\s*\]|true\b)|allow_origins\s*=\s*[\[(]\s*['"]\*['"]\s*,?\s*[\])][\s\S]{0,512}allow_credentials\s*=\s*True|allow_credentials\s*=\s*True[\s\S]{0,512}allow_origins\s*=\s*[\[(]\s*['"]\*['"]\s*,?\s*[\])])/,
     message: 'Wildcard or reflected CORS origin (origin: "*" or origin: true) combined with credentials=true',
   },
   {
@@ -419,8 +528,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-15',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
-    regex: /\bALLOWED_HOSTS\s*=\s*\[\s*['"]\*['"]\s*\]/,
-    message: 'Django ALLOWED_HOSTS wildcard permits Host header poisoning',
+    regex: /\b(?:ALLOWED_HOSTS|allowed_hosts)\s*=\s*[\[(][^\]\)\n]{0,256}['"]\*['"]/,
+    message: 'Django/Starlette wildcard ALLOWED_HOSTS permits Host header poisoning',
   },
   {
     id: 'laravel_wildcard_trust_proxies',
@@ -428,6 +537,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.php',
     regex: /\btrustProxies\s*\([^)]*['"]\*['"]/,
+    multilineTrigger: /\btrustProxies\s*\(/,
+    multilineMatch: (block) => /['"]\*['"]/.test(block),
     message: 'Laravel trustProxies("*") trusts spoofable forwarding headers',
   },
   {
@@ -436,7 +547,7 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => DOCKER_COMPOSE_RE.test(base),
     regex:
-      /^\s*(?:privileged\s*:\s*true\b|-\s*['"]?(?:0\.0\.0\.0:)?(?:5432:5432|6379:6379|27017:27017|3306:3306)['"]?\s*$)/,
+      /^\s*(?:privileged\s*:\s*true\b|-\s*['"]?(?:0\.0\.0\.0:)?\d{1,5}:(?:5432|6379|27017|3306)(?:\/tcp)?['"]?\s*$)/,
     message: 'Docker Compose runs a privileged container or exposes a database/cache port on 0.0.0.0 (bind to 127.0.0.1)',
   },
   {
@@ -452,7 +563,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-36',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rules',
-    regex: /\ballow\s+(?:read|write|get|list|create|update|delete)(?:\s*,\s*(?:read|write|get|list|create|update|delete))*\s*:\s*if\s+true\b/,
+    regex:
+      /\ballow\s+(?:read|write|get|list|create|update|delete)(?:\s*,\s*(?:read|write|get|list|create|update|delete))*\s*(?:;\s*$|:\s*if\s+\(?\s*true\s*\)?(?=\s*(?:;|$|\|\|)))/,
     message: 'Firebase rules allow unrestricted public access (if true)',
   },
   {
@@ -460,7 +572,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-36',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bGRANT\s+ALL\b[^\n]*\bTO\s+anon\b|auth\.jwt\(\)[^\n]*(?:->|->>)\s*['"]user_metadata['"]|\braw_user_meta_data\b/i,
+    regex:
+      /\bGRANT\s+ALL\b[^\n]{0,256}\bTO\s+(?:[A-Za-z0-9_"]+\s*,\s*)*"?anon"?\b|\bauth\.jwt\(\)[^\n]{0,256}(?:#>>?|->>?)\s*['"]\{?user_metadata(?:\}|,|['"])|\braw_user_meta_data\b[^\n]{0,128}\b(?:role|admin|tenant|org|perm|claim|scope|is_admin|superadmin)\b|\bCREATE\s+POLICY\b[^\n]{0,256}\braw_user_meta_data\b/i,
     message: 'Over-broad GRANT ALL ... TO anon or SQL/RLS policy trusting user-writable user_metadata (use app_metadata or server-managed roles)',
   },
   {
@@ -468,10 +581,10 @@ const RED_FLAG_RULES = [
     rule: 'WEB-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_EXTS.has(ext),
-    regex: /dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:(?![^}]*\b(?:DOMPurify|sanitize[A-Za-z0-9_]*)\b)/,
+    regex: /dangerouslySetInnerHTML\s*[:=]\s*\{(?:\s*\{)?\s*__html(?:\s*:|\s*[,}])(?![^}]*\b(?:DOMPurify|sanitize[A-Za-z0-9_]*)\b)/,
     useBlockMatcher: true,
-    multilineTrigger: /\bdangerouslySetInnerHTML\s*=\s*\{\s*\{/,
-    multilineMatch: (block) => /\b__html\s*:/.test(block) && !/\b(?:DOMPurify|sanitize[A-Za-z0-9_]*)\b/.test(block),
+    multilineTrigger: /\bdangerouslySetInnerHTML\s*[:=]\s*\{(?:\s*\{)?/,
+    multilineMatch: (block) => /\b__html(?:\s*:|\s*[,}])/.test(block) && !/\b(?:DOMPurify|sanitize[A-Za-z0-9_]*)\b/.test(block),
     message: 'dangerouslySetInnerHTML used without visible sanitization',
   },
   {
@@ -479,7 +592,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
-    regex: /\bvm\.runIn(?:New|This)?Context\s*\(/,
+    regex: /\b(?:vm\.(?:runIn(?:New|This)?Context|compileFunction)|new\s+vm\.Script|runIn(?:New|This)Context)\s*\(/,
     message: 'Node.js vm.runIn*Context() is not a security sandbox for untrusted code',
   },
   {
@@ -487,7 +600,7 @@ const RED_FLAG_RULES = [
     rule: 'SEC-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.py',
-    regex: /['"]verify_signature['"]\s*:\s*False\b/,
+    regex: /(?:['"]verify_signature['"]\s*(?::|\]\s*(?<![=!<>])=(?!=))|\bverify_signature\s*(?<![=!<>])=(?!=))\s*False\b/,
     message: 'PyJWT signature verification explicitly disabled (verify_signature: False)',
   },
   {
@@ -495,8 +608,11 @@ const RED_FLAG_RULES = [
     rule: 'SEC-12',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base, posixRel) =>
-      REQUIREMENTS_RE.test(base) || DOCKERFILE_RE.test(base) || GITHUB_WORKFLOW_RE.test(posixRel),
-    regex: /--extra-index-url\b/,
+      REQUIREMENTS_RE.test(base) ||
+      DOCKERFILE_RE.test(base) ||
+      GITHUB_WORKFLOW_RE.test(posixRel) ||
+      (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)),
+    regex: /--extra-index-url\b|\bPIP_EXTRA_INDEX_URL\s*=/,
     message: 'pip --extra-index-url is vulnerable to Dependency Confusion across registries',
   },
   {
@@ -509,15 +625,37 @@ const RED_FLAG_RULES = [
       (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)) ||
       DOCKER_COMPOSE_RE.test(base),
     regex:
-      /\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:(?:OPENAI|ANTHROPIC|GEMINI)_(?:API_)?(?:KEY|SECRET|TOKEN)|DATABASE_URL|DB_URL|POSTGRES(?:QL)?_URL|MYSQL_URL|MONGODB_(?:URI|URL)|REDIS_URL|SUPABASE_SERVICE(?:_ROLE)?(?:_KEY)?|SB_SECRET(?:_[A-Z0-9_]+)?|STRIPE_SECRET(?:_KEY)?|AWS_SECRET(?:_ACCESS_KEY)?|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|JWT_SECRET|SESSION_SECRET|AUTH_SECRET|WEBHOOK_SECRET|CLIENT_SECRET|API_SECRET|SECRET_KEY)\b/,
-    message: 'Client-exposed public env prefix (NEXT_PUBLIC_/VITE_/EXPO_PUBLIC_/PUBLIC_/REACT_APP_) used for a server secret or database URL',
+      /\b(?:NEXT_PUBLIC_|NUXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)[A-Z0-9_]*(?:(?:OPENAI|ANTHROPIC|GEMINI)_(?:API_)?(?:KEY|SECRET|TOKEN)|DATABASE_URL|DB_URL|POSTGRES(?:QL)?_URL|MYSQL_URL|MONGODB_(?:URI|URL)|REDIS_URL|SUPABASE_SERVICE(?:_ROLE)?(?:_KEY)?|SB_SECRET(?:_[A-Z0-9_]+)?|STRIPE_SECRET(?:_KEY)?|AWS_SECRET(?:_ACCESS_KEY)?|PRIVATE_KEY|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|JWT_SECRET|SESSION_SECRET|AUTH_SECRET|WEBHOOK_SECRET|CLIENT_SECRET|API_SECRET|SECRET_KEY)\b/,
+    customCheck: (lines, idx, match, ext, base) => {
+      if (!match[0].startsWith('PUBLIC_')) return true;
+      const isEnvOrCompose = (base.startsWith('.env') && !ENV_TEMPLATE_RE.test(base)) || DOCKER_COMPOSE_RE.test(base);
+      const isFrontend = JS_TS_SFC_EXTS.has(ext) || ext === '.html';
+      if (!isEnvOrCompose && !isFrontend) return false;
+      if (isFrontend && /^PUBLIC_(?:SIGNING|ENCRYPTION)_KEY$/.test(match[0])) {
+        const before = (lines[idx] || '').slice(0, match.index);
+        if (!/(?:process\.env\.|import\.meta\.env\.|\$env\/|env\.)\s*$/.test(before)) return false;
+      }
+      return true;
+    },
+    message: 'Client-exposed public env prefix (NEXT_PUBLIC_/NUXT_PUBLIC_/VITE_/EXPO_PUBLIC_/PUBLIC_/REACT_APP_) used for a server secret or database URL',
   },
   {
     id: 'unvalidated_direct_redirect',
     rule: 'WEB-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
-    regex: /\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\(\s*(?:30[12378]\s*,\s*)?(?:req|request)\.(?:query|params|body)\b/,
+    regex:
+      /\b(?:res|reply|ctx|c|NextResponse)\.redirect\s*\(\s*(?:30[12378]\s*,\s*)?(?:(?:(?:c|ctx)\.)?(?:req|request)\.(?:query|params|body|nextUrl\.searchParams)\b|ctx\.query\b)/,
+    customCheck: (lines, idx, match) => {
+      const line = lines[idx] || '';
+      const openIdx = line.indexOf('(', match.index);
+      if (openIdx < 0) return true;
+      const args = extractCallArguments(line.slice(openIdx));
+      const targetArg = args.length >= 2 && /^30[12378]$/.test(args[0]) ? args[1] : args[0] || '';
+      if (!targetArg) return true;
+      const masked = maskQuotedStrings(targetArg);
+      return !/(?:===|!==|==|!=|&&|\?(?![.?]))/.test(masked);
+    },
     message: 'HTTP redirect receives request input directly without allowlist or same-origin path validation',
   },
   {
@@ -526,8 +664,13 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
     regex:
-      /(?:\b(?:fs|fsPromises|res)\.)?(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|unlinkSync|sendFile)\s*\(\s*path\.(?:join|resolve)\s*\([^)\n]*\b(?:req|request)\.(?:query|params|body)\b/,
-    customCheck: (_lines, _idx, match) => !/\bpath\.basename\s*\(/.test(match[0]),
+      /(?:\b(?:fs(?:\.promises)?|fsPromises|res)\.|(?<![.\w$]))(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|unlinkSync|sendFile)\s*\(\s*path\.(?:join|resolve)\s*\((?:[^()\n]|\([^()\n]*\)){0,256}\b(?:req|request)\.(?:query|params|body)\b/,
+    customCheck: (lines, idx, match) => {
+      const line = lines[idx] || '';
+      const callIdx = line.indexOf('path.', match.index);
+      const argSlice = callIdx >= 0 ? line.slice(callIdx) : match[0];
+      return !/\b(?:path\.)?basename\s*\([^)\n]*\b(?:req|request)\.(?:query|params|body)\b/.test(argSlice);
+    },
     message: 'Filesystem read/write/send receives path.join/resolve() with request input directly (canonicalize and verify startsWith(baseDir + path.sep))',
   },
   {
@@ -535,8 +678,11 @@ const RED_FLAG_RULES = [
     rule: 'WEB-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext) || ext === '.html' || ext === '.php' || ext === '.twig',
-    regex: /\bsandbox\s*=\s*(['"])([^'"\n]{1,512})\1/i,
-    customCheck: (_lines, _idx, match) => /\ballow-scripts\b/i.test(match[2]) && /\ballow-same-origin\b/i.test(match[2]),
+    regex: /(?::|\b)sandbox\s*=\s*(?:\{\s*)?(['"`])([^'"`\n]{1,512})\1(?:\s*\})?|:sandbox\s*=\s*"'([^'\n]{1,512})'"/i,
+    customCheck: (_lines, _idx, match) => {
+      const val = match[2] || match[3] || '';
+      return /\ballow-scripts\b/i.test(val) && /\ballow-same-origin\b/i.test(val);
+    },
     message: 'iframe combines allow-scripts and allow-same-origin (breaks sandbox isolation on same-origin content; falsify in Pass 2 if src is strictly cross-origin)',
   },
   {
@@ -544,12 +690,13 @@ const RED_FLAG_RULES = [
     rule: 'WEB-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => JS_TS_SFC_EXTS.has(ext),
-    regex: /\bpostMessage\s*\([^()\n;]{1,512},\s*['"`]\*['"`]\s*(?:,[^\n)]{0,128})?\)/,
+    regex: /\bpostMessage\s*\([^()\n;]{1,512},\s*(?:['"`]\*['"`]|\{[^}\n]{0,128}\btargetOrigin\s*:\s*['"`]\*['"`])/,
     useBlockMatcher: true,
     multilineTrigger: /\bpostMessage\s*\(/,
     multilineMatch: (block) => {
       const targetOriginArg = extractCallArgument(block, 1);
-      return targetOriginArg === "'*'" || targetOriginArg === '"*"' || targetOriginArg === '`*`';
+      if (targetOriginArg === "'*'" || targetOriginArg === '"*"' || targetOriginArg === '`*`') return true;
+      return Boolean(targetOriginArg && targetOriginArg.startsWith('{') && /\btargetOrigin\s*:\s*['"`]\*['"`]/.test(targetOriginArg));
     },
     message: 'postMessage() uses wildcard "*" targetOrigin (specify an exact origin)',
   },
@@ -558,7 +705,8 @@ const RED_FLAG_RULES = [
     rule: 'SEC-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\bCommand::new\s*\(\s*"(?:sh|bash|cmd(?:\.exe)?)"\s*\)/,
+    regex:
+      /\bCommand::new\s*\(\s*(?:r#*)?"(?:(?:\/(?:usr\/)?bin\/)?(?:sh|bash|dash|zsh|ash)|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)"(?:#*)?\s*\)/i,
     message: 'Rust Command::new() invokes a shell interpreter (pass binary and args directly)',
   },
   {
@@ -566,10 +714,19 @@ const RED_FLAG_RULES = [
     rule: 'SEC-31',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.rs',
-    regex: /\brustls::crypto::ring::default_provider\s*\(/,
+    regex: /\b(?:rustls::crypto::)?ring::default_provider\s*\(/,
     message: 'rustls uses deprecated ring crypto provider (lacks hybrid PQC; triage as HARDENING toward aws_lc_rs unless constrained by CMake/NASM-free build targets)',
   },
 ];
+
+for (const rf of RED_FLAG_RULES) {
+  const flags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
+  rf._globalRegex = new RegExp(rf.regex.source, flags);
+  if (rf.multilineTrigger) {
+    const tFlags = rf.multilineTrigger.flags.includes('g') ? rf.multilineTrigger.flags : `${rf.multilineTrigger.flags}g`;
+    rf._globalMultilineTrigger = new RegExp(rf.multilineTrigger.source, tFlags);
+  }
+}
 
 function maskQuotedStrings(text) {
   const out = [];
@@ -636,6 +793,17 @@ function isCommentLine(lineText, ext, base = '') {
     return false;
   }
   if (ext === '.php') {
+    if (base.toLowerCase().endsWith('.blade.php')) {
+      if (trimmed.startsWith('{{--')) {
+        const end = trimmed.indexOf('--}}');
+        return end < 0 || !trimmed.slice(end + 4).trim();
+      }
+      if (trimmed.startsWith('<!--')) {
+        const end = trimmed.indexOf('-->');
+        return end < 0 || !trimmed.slice(end + 3).trim();
+      }
+      return false;
+    }
     if (trimmed.startsWith('#[')) return false; // PHP 8 attribute
     if (trimmed.startsWith('//') || trimmed.startsWith('#')) return true;
     if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext, base).trim();
@@ -856,6 +1024,114 @@ function readJsRegexLiteralEnd(src, startIdx, budgetRef = null) {
   return -1;
 }
 
+function maskMultilineBladeComments(lines) {
+  let inBlade = false;
+  let inHtml = false;
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (inBlade) {
+        const end = lineText.indexOf('--}}');
+        if (end >= 0) {
+          inBlade = false;
+          return lineText.slice(end + 4);
+        }
+        return '';
+      }
+      if (inHtml) {
+        const end = lineText.indexOf('-->');
+        if (end >= 0) {
+          inHtml = false;
+          return lineText.slice(end + 3);
+        }
+        return '';
+      }
+      return lineText;
+    }
+    if (!inBlade && !inHtml && !lineText.includes('{{--') && !lineText.includes('<!--')) return lineText;
+    const out = [];
+    let i = 0;
+    while (i < lineText.length) {
+      if (inBlade) {
+        const end = lineText.indexOf('--}}', i);
+        if (end < 0) break;
+        inBlade = false;
+        out.push(' ');
+        i = end + 4;
+        continue;
+      }
+      if (inHtml) {
+        const end = lineText.indexOf('-->', i);
+        if (end < 0) break;
+        inHtml = false;
+        out.push(' ');
+        i = end + 3;
+        continue;
+      }
+      if (lineText.startsWith('{{--', i)) {
+        inBlade = true;
+        i += 4;
+        continue;
+      }
+      if (lineText.startsWith('<!--', i)) {
+        inHtml = true;
+        i += 4;
+        continue;
+      }
+      out.push(lineText[i]);
+      i++;
+    }
+    return out.join('');
+  });
+}
+
+function findUnescapedTripleQuote(text, delim, fromIdx) {
+  let i = fromIdx;
+  while (i < text.length) {
+    const idx = text.indexOf(delim, i);
+    if (idx < 0) return -1;
+    let bs = 0;
+    for (let k = idx - 1; k >= 0 && text[k] === '\\'; k--) bs++;
+    if (bs % 2 === 0) return idx;
+    i = idx + 1;
+  }
+  return -1;
+}
+
+function maskPythonDocstrings(lines) {
+  let docDelim = null;
+  return lines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (docDelim) {
+        const end = findUnescapedTripleQuote(lineText, docDelim, 0);
+        if (end >= 0) {
+          docDelim = null;
+          return lineText.slice(end + 3);
+        }
+        return '';
+      }
+      return lineText;
+    }
+    if (docDelim) {
+      const end = findUnescapedTripleQuote(lineText, docDelim, 0);
+      if (end < 0) return '';
+      docDelim = null;
+      const tail = lineText.slice(end + 3);
+      return tail.trim().startsWith('#') ? '' : tail;
+    }
+    const openMatch = /^[ \t]*(?:[rRuU]{0,2})("""|''')/.exec(lineText);
+    if (!openMatch) return lineText;
+    const delim = openMatch[1];
+    const afterOpen = openMatch[0].length;
+    const closeIdx = findUnescapedTripleQuote(lineText, delim, afterOpen);
+    if (closeIdx >= 0) {
+      const tail = lineText.slice(closeIdx + 3);
+      return tail.trim().startsWith('#') ? '' : tail;
+    }
+    docDelim = delim;
+    return '';
+  });
+}
+
 function maskMultilineBlockComments(lines, ext) {
   let inBlock = false;
   let inBacktick = false;
@@ -864,6 +1140,7 @@ function maskMultilineBlockComments(lines, ext) {
   const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
   const goRawBacktick = ext === '.go';
   return lines.map((lineText) => {
+    const startedInBacktick = inBacktick;
     if (lineText.length > MAX_LINE_LENGTH) {
       if (inBlock) {
         const end = lineText.indexOf('*/');
@@ -956,6 +1233,9 @@ function maskMultilineBlockComments(lines, ext) {
         continue;
       }
       if (ch === '/' && lineText[i + 1] === '/') {
+        if (startedInBacktick && !(isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(lineText.slice(Math.max(0, i - 16), i)))) {
+          break;
+        }
         out.push(lineText.slice(i));
         break;
       }
@@ -996,8 +1276,13 @@ function maskMultilineBlockComments(lines, ext) {
   });
 }
 
-function maskFileComments(rawLines, ext) {
+function maskFileComments(rawLines, ext, base = '') {
   if (ext === '.sql') return maskMultilineSqlBlockComments(rawLines);
+  if (ext === '.py') return maskPythonDocstrings(rawLines);
+  if (ext === '.tfvars') return maskMultilineBlockComments(rawLines, '.tfvars');
+  if (ext === '.php' && base.toLowerCase().endsWith('.blade.php')) {
+    return maskMultilineBladeComments(rawLines);
+  }
   let lines = XML_HTML_COMMENT_EXTS.has(ext) ? maskMultilineXmlComments(rawLines, ext) : rawLines;
   if (C_STYLE_COMMENT_EXTS.has(ext)) lines = maskMultilineBlockComments(lines, ext);
   return lines;
@@ -1028,13 +1313,44 @@ function stripInlineComment(lineText, ext, base = '') {
     const trimmed = lineText.trim();
     return trimmed.startsWith('::') || /^@?rem(?:\s|$)/i.test(trimmed) ? '' : lineText;
   }
+  if (ext === '.tfvars') {
+    if (!lineText.includes('#') && !lineText.includes('//') && !lineText.includes('/*')) return lineText;
+    const out = [];
+    let quote = null;
+    let escaped = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (quote) {
+        out.push(ch);
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        out.push(ch);
+        continue;
+      }
+      if (ch === '#' && (i === 0 || /\s/.test(lineText[i - 1]))) break;
+      if (ch === '/' && lineText[i + 1] === '/') break;
+      if (ch === '/' && lineText[i + 1] === '*') {
+        const end = lineText.indexOf('*/', i + 2);
+        if (end < 0) break;
+        out.push(' ');
+        i = end + 1;
+        continue;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  }
   const isHashConfig =
     ext === '.yml' ||
     ext === '.yaml' ||
     ext === '.ini' ||
     ext === '.conf' ||
     ext === '.cfg' ||
-    ext === '.tfvars' ||
     ext === '.sh' ||
     ext === '.bash' ||
     ext === '.ps1' ||
@@ -1112,6 +1428,12 @@ function stripInlineComment(lineText, ext, base = '') {
     return stripped;
   }
 
+  if (ext === '.php' && base.toLowerCase().endsWith('.blade.php')) {
+    let stripped = stripDelimitedComment(lineText, '{{--', '--}}');
+    stripped = stripDelimitedComment(stripped, '<!--', '-->');
+    return stripped;
+  }
+
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
 
   let src = lineText;
@@ -1174,7 +1496,7 @@ function stripInlineComment(lineText, ext, base = '') {
       continue;
     }
     if (ch === '/' && src[i + 1] === '/') {
-      if (isSfcMarkup && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(src.slice(Math.max(0, i - 16), i))) {
+      if (isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(src.slice(Math.max(0, i - 16), i))) {
         out.push('//');
         i++;
         continue;
@@ -1314,13 +1636,13 @@ function extractCallArgument(block, argIndex) {
 }
 
 function matchesMultilineTrigger(rf, lines, idx, cleanLine, ext, base, preStripped = false) {
-  const flags = rf.multilineTrigger.flags.includes('g') ? rf.multilineTrigger.flags : `${rf.multilineTrigger.flags}g`;
-  const triggerRe = new RegExp(rf.multilineTrigger.source, flags);
+  const triggerRe = rf._globalMultilineTrigger;
+  triggerRe.lastIndex = 0;
   let triggerMatch;
   while ((triggerMatch = triggerRe.exec(cleanLine)) !== null) {
     const block = extractBoundedBlock(lines, idx, triggerMatch, ext, base, 12, 768, preStripped);
     if (typeof rf.multilineMatch === 'function') {
-      if (rf.multilineMatch(block)) return true;
+      if (rf.multilineMatch(block, triggerMatch)) return true;
     } else if (rf.multilineRegex && rf.multilineRegex.test(block)) {
       return true;
     }
@@ -1338,13 +1660,13 @@ const PLACEHOLDER_SECRET_RE =
 const EXCLUDED_SECRET_KEY_SUFFIX_RE =
   /(?:header|cookie|field|label|message|error|prompt|hint|schema|type|name|param|column|prefix|suffix|regex|pattern|env_?var|env_?key|path|file|dir|docs|endpoint|issuer|audience|algorithm|alg|ttl|expir|timeout|length|size|count|limit|enabled|disabled|required|optional|format|encoding|mode|provider|strategy|public|publishable|firebase)$/i;
 const DB_URI_KEY_RE =
-  /(?:^|[._-])(?:database_?url|db_?url|postgres(?:ql)?_?url|mysql_?url|mongodb_?(?:uri|url)|redis_?url|amqp_?url|broker_?url|connection_?string|defaultconnection)$/i;
-const SENTRY_DSN_KEY_RE = /(?:^|[._-])sentry_?dsn$/i;
+  /(?:^|[._-])(?:database[_-]?url|db[_-]?url|postgres(?:ql)?[_-]?url|mysql[_-]?url|mongodb[_-]?(?:uri|url)|redis[_-]?url|amqp[_-]?url|broker[_-]?url|connection[_-]?string|defaultconnection)$/i;
+const SENTRY_DSN_KEY_RE = /(?:^|[._-])sentry[_-]?dsn$/i;
 const GENERIC_CODE_SECRET_KEY_RE = /^(?:secret|password|passwd|pwd|apiKey|api_key|secretKey|privateKey|signingKey|accessToken|authToken)$/i;
 const STRICT_CODE_SECRET_KEY_RE =
   /^(?:(?:[A-Za-z0-9_]*_)?(?:JWT_SECRET|SESSION_SECRET|AUTH_SECRET|NEXTAUTH_SECRET|STRIPE_SECRET_KEY|SECRET_KEY|API_SECRET|APP_SECRET|CLIENT_SECRET|WEBHOOK_SECRET|SIGNING_SECRET|SIGNING_KEY|ENCRYPTION_KEY|MASTER_KEY|PRIVATE_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GOOGLE_API_KEY|GEMINI_API_KEY|AWS_SECRET_ACCESS_KEY|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|POSTGRES_PASSWORD|MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|DB_PASSWORD|DATABASE_URL|POSTGRES_URL|MYSQL_URL|MONGODB_URI|REDIS_URL|SENTRY_DSN)|(?:jwt|session|auth|nextAuth|stripe|api|app|client|webhook|signing|encryption|master|private|serviceRole|openai|anthropic|google|gemini|aws)(?:Secret|SecretKey|PrivateKey|SigningKey|EncryptionKey|ApiKey|ServiceRoleKey|AccessKey)|secret|apiKey|api_key|secretKey|privateKey|signingKey|clientSecret|webhookSecret|accessToken|authToken)$/i;
 const CONFIG_SECRET_KEY_RE =
-  /(?:^|[._-])(?:jwt_?secret|session_?secret|auth_?secret|nextauth_?secret|stripe_?secret_?key|secret_?key(?:_?base)?|api_?secret|app_?secret|client_?secret|webhook_?secret|signing_?secret|signing_?key|encryption_?key|master_?key|private_?key|openai_?api_?key|anthropic_?api_?key|google_?api_?key|gemini_?api_?key|aws_?secret_?access_?key|supabase_?service_?role_?key|service_?role_?key|sentry_?dsn|auth_?token|access_?token|api_?key|secret|(?:db|database|admin|redis|postgres|mysql|smtp|master)_?password|password|passwd|pwd|database_?url|db_?url|postgres(?:ql)?_?url|mysql_?url|mongodb_?(?:uri|url)|redis_?url|amqp_?url|broker_?url|connection_?string|defaultconnection)$/i;
+  /(?:^|[._-])(?:jwt[_-]?secret|session[_-]?secret|auth[_-]?secret|nextauth[_-]?secret|stripe[_-]?secret[_-]?key|secret[_-]?key(?:[_-]?base)?|api[_-]?secret|app[_-]?secret|client[_-]?secret|webhook[_-]?secret|signing[_-]?secret|signing[_-]?key|encryption[_-]?key|master[_-]?key|private[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|google[_-]?api[_-]?key|gemini[_-]?api[_-]?key|aws[_-]?secret[_-]?access[_-]?key|supabase[_-]?service[_-]?role[_-]?key|service[_-]?role[_-]?key|sentry[_-]?dsn|auth[_-]?token|access[_-]?token|api[_-]?key|secret|(?:db|database|admin|redis|postgres|mysql|smtp|master)[_-]?password|password|passwd|pwd|database[_-]?url|db[_-]?url|postgres(?:ql)?[_-]?url|mysql[_-]?url|mongodb[_-]?(?:uri|url)|redis[_-]?url|amqp[_-]?url|broker[_-]?url|connection[_-]?string|defaultconnection)$/i;
 const TRIVIAL_DB_PASS_RE =
   /^(?:postgres|password|root|admin|secret|changeme|example|test|dev|local|123456|12345678|qwerty|pass|user)$/i;
 
@@ -1378,7 +1700,8 @@ function isLikelyRealSecretValue(keyName, rawVal, { isConfig = false } = {}) {
   if (val === AWS_DOC_EXAMPLE_SECRET) return false;
   if (PLACEHOLDER_SECRET_RE.test(val)) return false;
   if (/^\$\{|\$\(|\{\{|#\{[^}]+\}#$|^@[A-Za-z0-9_.-]+@$|^\*[A-Za-z0-9_.-]+$|^<[A-Za-z0-9_.\-\s]+>$/.test(val)) return false;
-  if (/^(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_|FIREBASE_)/i.test(keyName)) return false;
+  if (/^(?:op:\/\/|arn:aws:secretsmanager:|ENC[\[(]|ref\+[a-z0-9]+:\/\/)/i.test(val)) return false;
+  if (/^(?:NEXT_PUBLIC_|NUXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_|FIREBASE_)/i.test(keyName)) return false;
   if (EXCLUDED_SECRET_KEY_SUFFIX_RE.test(keyName)) return false;
 
   if (DB_URI_KEY_RE.test(keyName)) {
@@ -1508,6 +1831,7 @@ function isHardcodedProviderOrLiteralSecret(lines, idx, _match, ext, base = '') 
   const lineText = lines[idx] || '';
   if (hasLiveProviderSecret(lineText)) return true;
   if (ext === '.json' && !APPSETTINGS_OR_SA_JSON_RE.test(base)) return false;
+  if (hasEmbeddedConnectionSecret(lineText)) return true;
   if (isTextCredentialConfigFile(ext, base) || DOCKER_COMPOSE_RE.test(base)) {
     return isNamedSecretConfigLine(lineText, ext, base);
   }
@@ -1522,12 +1846,16 @@ function matchesRedFlagRule(rf, lines, idx, ext, base, preStripped = false) {
   }
   if (rf.regex.test(cleanLine)) {
     if (!rf.customCheck) return true;
-    const flags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
-    const re = new RegExp(rf.regex.source, flags);
-    let m;
-    while ((m = re.exec(cleanLine)) !== null) {
-      if (rf.customCheck(lines, idx, m, ext, base)) return true;
-      if (m[0].length === 0) re.lastIndex++;
+    if (rf.wholeLineCustomCheck) {
+      if (rf.customCheck(lines, idx, null, ext, base)) return true;
+    } else {
+      const re = rf._globalRegex;
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(cleanLine)) !== null) {
+        if (rf.customCheck(lines, idx, m, ext, base)) return true;
+        if (m[0].length === 0) re.lastIndex++;
+      }
     }
   }
   if (!rf.multilineTrigger) return false;
@@ -1737,7 +2065,7 @@ function safeReadText(filePath) {
   try {
     const stat = fs.statSync(filePath);
     if (stat.size > MAX_FILE_BYTES) return null;
-    return fs.readFileSync(filePath, 'utf8');
+    return fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -1775,8 +2103,13 @@ function detectStacks(files, fileCache, rootDir = '') {
           allDeps['react-router'] ||
           allDeps['@remix-run/react'] ||
           allDeps['@tanstack/react-start'] ||
+          allDeps['@tanstack/solid-start'] ||
+          allDeps['@tanstack/vue-start'] ||
+          allDeps['@tanstack/start'] ||
           allDeps['@builder.io/qwik'] ||
-          allDeps['@qwik.dev/core']
+          allDeps['@builder.io/qwik-city'] ||
+          allDeps['@qwik.dev/core'] ||
+          allDeps['@qwik.dev/router']
         ) {
           stacks.add('frontend_web');
         }
@@ -1839,12 +2172,18 @@ function detectStacks(files, fileCache, rootDir = '') {
     stacks.add('frontend_web');
   }
 
-  if (posixPaths.some((f) => f.includes('/supabase/') || f.endsWith('.sql'))) {
+  if (posixPaths.some((f) => /(?:^|\/)supabase\//.test(f))) {
+    stacks.add('supabase');
+  } else if (posixPaths.some((f) => f.endsWith('.sql'))) {
     const hasSupabaseHints = files.some((f) => {
       if (!f.endsWith('.sql')) return false;
       const txt = fileCache.get(f) ?? safeReadText(f);
       if (txt !== null) fileCache.set(f, txt);
-      return txt ? /auth\.uid\(\)|ROW\s+LEVEL\s+SECURITY|anon|authenticated/i.test(txt) : false;
+      return txt
+        ? /\bauth\.(?:uid|jwt|role)\s*\(\)|\bTO\s+(?:[A-Za-z0-9_"]+\s*,\s*)*(?:anon|authenticated)\b|\bservice_role\b/i.test(
+            txt
+          )
+        : false;
     });
     if (hasSupabaseHints) stacks.add('supabase');
   }
@@ -1852,13 +2191,18 @@ function detectStacks(files, fileCache, rootDir = '') {
   if (baseNames.has('firebase.json') || baseNames.has('firestore.rules') || baseNames.has('storage.rules')) {
     stacks.add('firebase');
   }
-  if (baseNames.has('pyproject.toml') || baseNames.has('requirements.txt') || files.some((f) => f.endsWith('.py'))) {
+  if (
+    baseNames.has('pyproject.toml') ||
+    baseNames.has('setup.py') ||
+    [...baseNames].some((n) => REQUIREMENTS_RE.test(n)) ||
+    files.some((f) => f.endsWith('.py'))
+  ) {
     stacks.add('python');
   }
   if (baseNames.has('go.mod') || files.some((f) => f.endsWith('.go'))) {
     stacks.add('go');
   }
-  if (baseNames.has('composer.json') || files.some((f) => f.endsWith('.php'))) {
+  if (baseNames.has('composer.json') || files.some((f) => f.endsWith('.php') || f.endsWith('.twig'))) {
     stacks.add('php');
   }
   if (baseNames.has('Cargo.toml') || files.some((f) => f.endsWith('.rs'))) {
@@ -1872,7 +2216,7 @@ function detectStacks(files, fileCache, rootDir = '') {
   ) {
     stacks.add('java');
   }
-  if ([...baseNames].some((n) => n.startsWith('Dockerfile') || n.endsWith('.Dockerfile') || n.startsWith('docker-compose'))) {
+  if ([...baseNames].some((n) => DOCKERFILE_RE.test(n) || DOCKER_COMPOSE_RE.test(n))) {
     stacks.add('docker');
   }
   if (posixPaths.some((f) => GITHUB_WORKFLOW_RE.test(f))) {
@@ -1886,17 +2230,17 @@ function isManifestOrInfra(base, posixRelPath) {
   if (
     base === 'package.json' ||
     base === 'pyproject.toml' ||
+    base === 'setup.py' ||
     base === 'go.mod' ||
     base === 'composer.json' ||
     base === 'Cargo.toml' ||
     base === 'pom.xml' ||
-    (base.startsWith('requirements') && base.endsWith('.txt')) ||
+    REQUIREMENTS_RE.test(base) ||
     base.startsWith('build.gradle') ||
     base.startsWith('next.config.') ||
-    /^(?:vite|astro|nuxt|svelte|nitro|react-router)\.config\./.test(base) ||
-    base.startsWith('Dockerfile') ||
-    base.endsWith('.Dockerfile') ||
-    base.startsWith('docker-compose') ||
+    /^(?:vite|astro|nuxt|svelte|nitro|react-router|vinxi|qwik)\.config\./.test(base) ||
+    DOCKERFILE_RE.test(base) ||
+    DOCKER_COMPOSE_RE.test(base) ||
     base === 'firebase.json' ||
     base.startsWith('.env')
   ) {
@@ -2075,7 +2419,7 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
   if (stacks.includes('frontend_web') || stacks.includes('nextjs') || summaryByCategory.frontend_secret_or_storage) {
     add('resources/06-frontend-client-web.md');
   }
-  if (stacks.some((s) => ['nextjs', 'supabase', 'firebase', 'payments'].includes(s))) {
+  if (stacks.some((s) => ['node', 'nextjs', 'supabase', 'firebase', 'payments'].includes(s))) {
     add('resources/stacks/baas-nextjs-payments.md');
   }
   if (stacks.includes('ssr_metaframework')) {
@@ -2557,7 +2901,7 @@ function buildInventory(targetDir = '.', options = {}) {
     coverageTracker.scannedFiles++;
 
     const rawLines = content.split(/\r?\n/);
-    const lines = maskFileComments(rawLines, ext);
+    const lines = maskFileComments(rawLines, ext, base);
     const codeLines = maskDiagnosticLines(
       lines.map((lineText) => {
         if (lineText.length > MAX_LINE_LENGTH) return '';
@@ -2630,7 +2974,7 @@ function buildInventory(targetDir = '.', options = {}) {
     recommended_resources: computeRecommendedResources(stacks, summaryByCategory),
     conditional_pack_active: stacks.some((s) => ['nextjs', 'supabase', 'firebase'].includes(s)),
     payment_pack_active: stacks.includes('payments'),
-    web_pack_active: stacks.includes('frontend_web'),
+    web_pack_active: stacks.includes('frontend_web') || stacks.includes('nextjs'),
     total_files_walked: allFiles.length,
     total_files_scanned: coverageTracker.scannedFiles,
     coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
@@ -2690,6 +3034,13 @@ function isValidSecRule(rule) {
   return num >= 1 && num <= max;
 }
 
+function isPathWithin(targetPath, rootPath) {
+  const normTarget = process.platform === 'win32' || process.platform === 'darwin' ? targetPath.toLowerCase() : targetPath;
+  const normRoot = process.platform === 'win32' || process.platform === 'darwin' ? rootPath.toLowerCase() : rootPath;
+  const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+  return normTarget === normRoot || normTarget.startsWith(prefix);
+}
+
 function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(trimmed);
@@ -2715,9 +3066,8 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `invalid --root directory "${rootDir}".`;
   }
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const fullPath = path.resolve(realRoot, relFile);
-  if (fullPath !== realRoot && !fullPath.startsWith(rootPrefix)) {
+  if (!isPathWithin(fullPath, realRoot)) {
     return `location "${location}" escapes --root directory.`;
   }
   let realTarget;
@@ -2726,7 +3076,7 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `location "${location}" references a file that does not exist under --root.`;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
+  if (!isPathWithin(realTarget, realRoot)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
   try {
@@ -2745,8 +3095,9 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
       return `location "${location}" could not be read under --root.`;
     }
     const rawLines = content.split(/\r?\n/);
-    const needsMasking = ext === '.sql' || XML_HTML_COMMENT_EXTS.has(ext) || C_STYLE_COMMENT_EXTS.has(ext);
-    const maskedLines = needsMasking ? maskFileComments(rawLines, ext) : null;
+    const needsMasking =
+      ext === '.sql' || ext === '.py' || ext === '.tfvars' || XML_HTML_COMMENT_EXTS.has(ext) || C_STYLE_COMMENT_EXTS.has(ext);
+    const maskedLines = needsMasking ? maskFileComments(rawLines, ext, base) : null;
     cached = { rawLines, maskedLines };
     fileLinesCache.set(realTarget, cached);
   }
@@ -2771,16 +3122,29 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const snippetLineCount = Math.max(1, snippetTrimmed.split(/\r?\n/).length);
     const startIdx = lineNum - 1;
     const endIdx = Math.min(cached.rawLines.length - 1, lineNum - 1 + snippetLineCount - 1);
-    const sourceSlice =
-      options.rejectCommentLine && cached.maskedLines !== null
-        ? cached.maskedLines.slice(startIdx, endIdx + 1)
-        : cached.rawLines.slice(startIdx, endIdx + 1);
-    const comparableSlice = options.rejectCommentLine
-      ? sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
-      : sourceSlice;
-    const windowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
+    const rawSlice = cached.rawLines.slice(startIdx, endIdx + 1);
+    const rawWindowNorm = rawSlice.join('\n').trim().replace(/\s+/g, ' ');
     const snippetNorm = snippetTrimmed.replace(/\s+/g, ' ');
-    if (!windowNorm.includes(snippetNorm)) {
+    if (options.rejectCommentLine) {
+      const sourceSlice = cached.maskedLines !== null ? cached.maskedLines.slice(startIdx, endIdx + 1) : rawSlice;
+      const comparableSlice = sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)));
+      const codeWindowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
+      const snippetRawLines = snippetTrimmed.split(/\r?\n/);
+      const snippetMasked = maskFileComments(snippetRawLines, ext, base);
+      const snippetCodeNorm = snippetMasked
+        .map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
+        .join('\n')
+        .trim()
+        .replace(/\s+/g, ' ');
+      if (snippetCodeNorm.replace(/\s+/g, '').length < MIN_CODE_SNIPPET_CHARS) {
+        return `code_snippet does not match actual code around "${location}" on disk.`;
+      }
+      const matchesVerbatim = rawWindowNorm.includes(snippetNorm) && codeWindowNorm.includes(snippetCodeNorm);
+      const matchesCodeOnly = codeWindowNorm.includes(snippetNorm);
+      if (!matchesVerbatim && !matchesCodeOnly) {
+        return `code_snippet does not match actual code around "${location}" on disk.`;
+      }
+    } else if (!rawWindowNorm.includes(snippetNorm)) {
       return `code_snippet does not match actual code around "${location}" on disk.`;
     }
   }
@@ -4151,6 +4515,161 @@ function runSelfTest() {
         ),
       'surfaces checkOrigin: false, trustedOrigins wildcard, and Nitro routeRules as cors_or_proxy_config while ignoring commented astro.config.mjs'
     );
+
+    // Regression: verbatim EXPLOITABLE snippet with inline comment, Rule 16 DB URI/hyphenated YAML/secret refs, Rule 20/12/15/34/35/36/01 FP & bypass fixes, parser bugs (.tsx URL, backtick //, .blade.php, .tfvars, Python docstrings), and Supabase/Compose v2/.twig detection
+    const regHardDir = path.join(tmpCov, 'web-hardening-reg');
+    fs.mkdirSync(path.join(regHardDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'inline-comment.ts'),
+      'const agent = new https.Agent({ rejectUnauthorized: false }); // legacy workaround\n'
+    );
+    const mkCommentFinding = (snippet) => ({
+      findings: [
+        {
+          id: 'F-CMT',
+          rule: 'SEC-08',
+          status: 'EXPLOITABLE',
+          severity: 'HIGH',
+          location: 'src/inline-comment.ts:1',
+          code_snippet: snippet,
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: 'Outbound HTTPS agent configuration',
+            data_flow: 'rejectUnauthorized: false disables certificate chain verification',
+            failed_control: 'Missing strict TLS certificate verification on agent',
+            impact: 'Network MITM intercepts and alters outbound API traffic',
+          },
+        },
+      ],
+    });
+    assert(
+      validateFindings(
+        mkCommentFinding('const agent = new https.Agent({ rejectUnauthorized: false }); // legacy workaround'),
+        { rootDir: regHardDir, requireRoot: true, requireSnippet: true }
+      ).valid &&
+        validateFindings(mkCommentFinding('const agent = new https.Agent({ rejectUnauthorized: false });'), {
+          rootDir: regHardDir,
+          requireRoot: true,
+          requireSnippet: true,
+        }).valid &&
+        !validateFindings(mkCommentFinding('// legacy workaround'), {
+          rootDir: regHardDir,
+          requireRoot: true,
+          requireSnippet: true,
+        }).valid &&
+        !validateFindings(
+          mkCommentFinding('const agent = new https.Agent({ rejectUnauthorized: false }); // fabricated'),
+          { rootDir: regHardDir, requireRoot: true, requireSnippet: true }
+        ).valid,
+      'validateFindings accepts verbatim EXPLOITABLE snippet with inline comment while rejecting comment-only or fabricated-comment snippets'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'rules-vuln.ts'),
+      [
+        'const pool = new Pool({ connectionString: "postgres://admin:S3cr3tP4ssw0rd@db.internal:5432/app" });',
+        'const k = process.env.NUXT_PUBLIC_STRIPE_SECRET_KEY;',
+        "c.redirect(c.req.query('next'));",
+        "NextResponse.redirect(req.nextUrl.searchParams.get('next'));",
+        "fs.readFileSync(path.join(process.cwd(), 'uploads', req.query.file));",
+        'const o1 = { host: cfg?.host, rejectUnauthorized: false };',
+        'const o2 = { a: cond ? 1 : 2, rejectUnauthorized: false };',
+        'const o3 = { url: "https://a.com?x=1", rejectUnauthorized: false };',
+        'prisma.$queryRawUnsafe<User[]>(sql);',
+        "spawn('ls', [x], { shell: '/bin/sh' });",
+        "spawn('/bin/sh', ['-c', cmd]);",
+        'runInNewContext(code, ctx);',
+        "win.postMessage(secret, { targetOrigin: '*' });",
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'rules-safe.ts'),
+      [
+        "if (key === 'JWT_SECRET') return val || 'default';",
+        'export const PUBLIC_ENCRYPTION_KEY = pem;',
+        "res.redirect(req.query.admin ? '/admin' : '/home');",
+        "fs.readFileSync(path.join('/srv', basename(req.query.file)));",
+        'const s = `\nhello\n`; // rejectUnauthorized: false',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'Page.tsx'),
+      'export const P = () => <><p>Visit https://example.com</p><iframe sandbox="allow-scripts allow-same-origin" /></>;\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'application.yml'),
+      'api-key: prod-api-key-9f8e7d6c5b4a2f1e\njwt_secret: op://prod/app/jwt_secret\ndb_password: ENC[AES256_GCM,data:abc123456789]\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'py_checks.py'),
+      [
+        'def f():',
+        '    """',
+        '    Never use verify=False or yaml.load(data) or pickle.loads(x)',
+        '    """',
+        '    tar.extractall(Path(dest), filter="data")',
+        '    yaml.load(data, Loader=yaml.BaseLoader)',
+        '    tar.extractall(dest, filter="fully_trusted")',
+        '    return os.getenv("SECRET_KEY") or "dev-secret"',
+      ].join('\n') + '\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'order.blade.php'),
+      '{{-- <iframe sandbox="allow-scripts allow-same-origin"></iframe> --}}\n<p>Order #1</p><iframe sandbox="allow-scripts allow-same-origin"></iframe>\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'src', 'serial.php'),
+      '<?php\nclass Foo { public function unserialize(string $data): void {} }\n$this->unserialize($x);\nUNSERIALIZE($x);\n'
+    );
+    fs.writeFileSync(path.join(regHardDir, 'prod.tfvars'), '/* db_password = "supersecret123456" */\n// api_key = "supersecret123456"\n');
+    fs.writeFileSync(
+      path.join(regHardDir, 'firestore.rules'),
+      'allow read, write;\nallow read: if true && request.auth != null;\n'
+    );
+    fs.writeFileSync(
+      path.join(regHardDir, 'rls.sql'),
+      "GRANT ALL ON TABLE public.items TO authenticated, anon;\nINSERT INTO public.profiles(full_name) VALUES (new.raw_user_meta_data->>'full_name');\n"
+    );
+    fs.writeFileSync(path.join(regHardDir, 'compose.yaml'), "services:\n  db:\n    ports:\n      - '5433:5432/tcp'\n");
+    const regHardInv = buildInventory(regHardDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      regHardInv.red_flags.filter((rf) => rf.file === 'src/rules-vuln.ts').length === 13 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'src/rules-safe.ts').length === 0 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'src/Page.tsx' && rf.id === 'iframe_sandbox_scripts_same_origin').length === 1 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'application.yml').length === 1 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'src/py_checks.py').length === 2 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'src/order.blade.php').length === 1 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'src/serial.php').length === 1 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'prod.tfvars').length === 0 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'firestore.rules').length === 1 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'rls.sql').length === 1 &&
+        regHardInv.red_flags.filter((rf) => rf.file === 'compose.yaml' && rf.id === 'docker_compose_unsafe_runtime').length === 1 &&
+        regHardInv.detected_stacks.includes('docker'),
+      'enforces web guard FP/bypass fixes across DB URIs, NUXT_PUBLIC_, redirects, path.join, TLS ternary, .tsx URLs, backticks, Blade, tfvars, Python docstrings/extractall, Firebase, Supabase triggers, and compose.yaml'
+    );
+    const plainPgDir = path.join(tmpCov, 'plain-pg-only');
+    fs.mkdirSync(plainPgDir, { recursive: true });
+    fs.writeFileSync(path.join(plainPgDir, 'schema.sql'), 'CREATE TABLE canonical_urls (id INT, unauthenticated_attempts INT);\n');
+    const supaOnlyDir = path.join(tmpCov, 'supa-fn-only');
+    fs.mkdirSync(path.join(supaOnlyDir, 'supabase', 'functions'), { recursive: true });
+    fs.writeFileSync(path.join(supaOnlyDir, 'supabase', 'config.toml'), 'project_id = "demo"\n');
+    assert(
+      !buildInventory(plainPgDir).detected_stacks.includes('supabase') &&
+        buildInventory(supaOnlyDir).detected_stacks.includes('supabase'),
+      'avoids supabase false positive on canonical_urls SQL while detecting supabase/ edge-function repos without .sql files'
+    );
+    const bomPyDir = path.join(tmpCov, 'bom-and-tar');
+    fs.mkdirSync(bomPyDir, { recursive: true });
+    fs.writeFileSync(path.join(bomPyDir, 'package.json'), '\uFEFF{"dependencies":{"next":"^16.0.0"}}\n', 'utf8');
+    fs.writeFileSync(
+      path.join(bomPyDir, 'extract.py'),
+      '\uFEFF"""\neval(user_input)\n"""\nimport tarfile\nwith tarfile.open("a.tar") as t:\n    t.extractall(filter="data")\n',
+      'utf8'
+    );
+    const bomPyInv = buildInventory(bomPyDir);
+    assert(
+      bomPyInv.detected_stacks.includes('nextjs') && bomPyInv.total_red_flags === 0,
+      'strips UTF-8 BOM in package.json/Python docstrings and yields 0 FP on tar.extractall(filter="data")'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
@@ -4187,42 +4706,39 @@ if (require.main === module) {
         includeTests = true;
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
-      } else if (arg === '--max-entries') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--max-entries' || arg.startsWith('--max-entries=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-entries='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-entries.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
+        if (!/^\d+$/.test(nextVal.trim()) || !Number.isSafeInteger(Number(nextVal.trim()))) {
           console.error('Invalid --max-entries value (expected non-negative integer).');
           process.exit(1);
         }
-        maxEntries = parsed;
-      } else if (arg === '--max-red-flags') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxEntries = Number(nextVal.trim());
+      } else if (arg === '--max-red-flags' || arg.startsWith('--max-red-flags=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-red-flags='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-red-flags.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
+        if (!/^\d+$/.test(nextVal.trim()) || !Number.isSafeInteger(Number(nextVal.trim()))) {
           console.error('Invalid --max-red-flags value (expected non-negative integer).');
           process.exit(1);
         }
-        maxRedFlags = parsed;
-      } else if (arg === '--max-files') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxRedFlags = Number(nextVal.trim());
+      } else if (arg === '--max-files' || arg.startsWith('--max-files=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-files='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-files.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
+        if (!/^\d+$/.test(nextVal.trim()) || !Number.isSafeInteger(Number(nextVal.trim()))) {
           console.error('Invalid --max-files value (expected non-negative integer).');
           process.exit(1);
         }
-        maxFiles = parsed;
+        maxFiles = Number(nextVal.trim());
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
@@ -4265,9 +4781,9 @@ if (require.main === module) {
         requireRoot = false;
       } else if (arg === '--require-snippet') {
         requireSnippet = true;
-      } else if (arg === '--root') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--root' || arg.startsWith('--root=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--root='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --root.');
           process.exit(1);
         }

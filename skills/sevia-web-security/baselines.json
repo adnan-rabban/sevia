@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-27",
+  "last_updated": "2026-12-29",
   "freshness_policy": {
     "stale_after_days": 45,
     "precedence": [
@@ -15,7 +15,7 @@
       "runtime_baselines": {
         "22_lts": "22.24.0",
         "24_lts": "24.24.0",
-        "26_active_lts": "26.15.0"
+        "26_active_lts": "26.15.1"
       },
       "bundled_baselines": {
         "undici_node24": "7.30.2",
@@ -56,6 +56,11 @@
           "as_of": "2026-12-21",
           "component": "supabase_auth_gotrue",
           "summary": "Self-hosted Supabase Auth (GoTrue) 2.200.0 fixes improper OAuth 2.1 access token validation (GHSA-3vm6-7667-4q5h) and account takeover in partially-confirmed accounts affecting <= 2.198.0 (GHSA-r7g6-jjgr-mh3q)."
+        },
+        {
+          "as_of": "2026-12-17",
+          "component": "node",
+          "summary": "Node.js 26.15.1 (out-of-band critical security release) fixes V8 14.6 JSON.parse() memory corruption / use-after-free RCE on deeply nested malformed JSON (CVE-2026-143945, CVSS 9.8; catching SyntaxError does not mitigate; Node.js 24 and 22 are unaffected)."
         },
         {
           "as_of": "2026-12-15",
@@ -210,7 +215,7 @@
       },
       "manual_review_metadata": {
         "php_runtimes": {
-          "last_reviewed": "2026-12-27",
+          "last_reviewed": "2026-12-29",
           "scope": "PHP 8.3-8.6 supported branches verified against php.net/releases (Dec 17, 2026 security release; 8.2 reaches EOL Dec 31, 2026)"
         }
       },
@@ -225,7 +230,7 @@
         "symfony_http_kernel_8": "8.1.15",
         "symfony_http_kernel_7": "7.4.27",
         "twig": "3.32.1",
-        "livewire_4": "4.4.9",
+        "livewire_4": "4.4.14",
         "livewire_3": "3.8.12",
         "guzzle_8": "8.8.1",
         "guzzle_7": "7.19.1"
@@ -233,6 +238,11 @@
       "lockfile_install": "composer install --no-dev --no-interaction --prefer-dist",
       "audit_command": "composer audit --format=json",
       "advisories": [
+        {
+          "as_of": "2026-12-29",
+          "component": "livewire",
+          "summary": "Livewire 4.4.14 fixes critical unauthenticated remote code execution via paginated components using WithPagination (unsafe class reflection during hydration affecting 4.3.2-4.4.13; GHSA-cj62-77f8-5j8p / PKSA-knp3-g5f8-1pwv)."
+        },
         {
           "as_of": "2026-12-27",
           "component": "php_runtimes",
@@ -276,7 +286,7 @@
       },
       "manual_review_metadata": {
         "rustc_toolchain": {
-          "last_reviewed": "2026-12-27",
+          "last_reviewed": "2026-12-29",
           "scope": "Rust editions, stable rustc & Cargo toolchain (latest stable 1.101.0; 1.100.0 adds Cargo min-publish-age cooldown; crates verified via crates.io OSV)"
         }
       },
@@ -353,11 +363,11 @@
         }
       },
       "packages": {
-        "spring_boot_4": "4.0.6",
+        "spring_boot_4": "4.0.11",
         "spring_boot_3_5": "3.5.14",
-        "spring_security_7": "7.0.9",
+        "spring_security_7": "7.0.10",
         "spring_security_6_5": "6.5.11",
-        "spring_webmvc_7": "7.0.9",
+        "spring_webmvc_7": "7.0.12",
         "tomcat_11": "11.0.29",
         "tomcat_10_1": "10.1.62",
         "jackson_databind_2_21": "2.21.8",
@@ -368,14 +378,14 @@
       "audit_command": "dependency-check --scan . --format JSON",
       "advisories": [
         {
+          "as_of": "2026-12-29",
+          "component": "spring",
+          "summary": "Spring Boot 4.0.11, Spring Framework 7.0.12, and Spring Security 7.0.10 (Dec 17-18, 2026 OSS security releases; also superseding 7.0.9 GHSA-jvvm-h938-83p5 / GHSA-vj7f-9q44-g5xv) fix DataBinder initDirectFieldAccess() collection auto-growing DoS (CVE-2026-123897), Spring MVC AbstractPdfStamperView and FreeMarker path traversals (CVE-2026-123889, CVE-2026-123896), static content-version strategy flaw (CVE-2026-59451), and non-atomic concurrent redemption races in Spring Security OAuth2 Authorization Code, Refresh Token Rotation, Device Grant, and DCR Initial Access Tokens (CVE-2026-59402, CVE-2026-59421, CVE-2026-59423, CVE-2026-59448). Spring Security 6.5.x OSS support is EOL (CVE-2026-59276 / GHSA-vj7f-9q44-g5xv fixed only in Enterprise or OSS 7.0.7+)."
+        },
+        {
           "as_of": "2026-12-27",
           "component": "openjdk_lts",
           "summary": "OpenJDK/Temurin 21.0.13.1 and 25.0.5.1 fix Java4Shell Base64 AVX-512 intrinsic heap overflow RCE (CVE-2026-114938; temporary mitigation -XX:-UseBASE64Intrinsics) and compromised intermediate CA truststore entries (CVE-2026-91403)."
-        },
-        {
-          "as_of": "2026-12-26",
-          "component": "spring_security",
-          "summary": "Spring Security 7.0.9 addresses security advisories GHSA-jvvm-h938-83p5 and GHSA-vj7f-9q44-g5xv."
         },
         {
           "as_of": "2026-11-30",

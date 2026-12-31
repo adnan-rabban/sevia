@@ -73,9 +73,9 @@
 
 ### OIDC Back-Channel Logout 1.0 & Shared Signals (SSF / CAEP 1.0) (`SEC-06`, `SEC-07`, `SEC-34`)
 
-- **Tell:** Relying only on browser front-channel logout redirects/iframes for enterprise SSO sign-out, accepting `logout_token` POST bodies without checking `typ`, `events`, or `jti` replay, or ignoring IdP risk/revocation signals when a corporate device is compromised.
-- **Why:** Front-channel logout breaks silently under modern third-party cookie restrictions and never fires when an enterprise admin revokes a user at the IdP without an open browser tab. Accepting regular ID tokens as logout tokens (missing `typ: "logout+jwt"` or missing `nonce` ban) enables logout DoS or token-confusion bugs (`SEC-06`).
-- **Fix:** Implement **OpenID Connect Back-Channel Logout 1.0** (`POST /oidc/backchannel-logout`, `application/x-www-form-urlencoded`): verify the JWT signature against the tenant's pinned IdP JWKS, require `typ === 'logout+jwt'`, exact `iss` and `aud`, the event key `http://schemas.openid.net/event/backchannel-logout`, presence of `sid` and/or `sub`, **absence of `nonce`**, bounded `iat`, and single-use `jti` tracking, then revoke matching local sessions for that tenant and return `200 OK` with `Cache-Control: no-store`. Where enterprise IdPs support **OpenID Shared Signals Framework (SSF) & CAEP 1.0** (`RFC 8417` Security Event Tokens + `RFC 9493` Subject Identifiers), verify SET signatures/issuers and act immediately on `session-revoked`, `credential-change`, and `token-claims-change` events (`SEC-06`, `SEC-34`):
+- **Tell:** Relying only on browser front-channel logout redirects/iframes for enterprise SSO sign-out, accepting `logout_token` POST bodies without checking `typ`, `events`, `iat`, or `jti` replay, binding a tenant's SAML/OIDC IdP to an email domain (`@victimcorp.com`) for Home Realm Discovery (HRD) or JIT provisioning without DNS `TXT` domain-ownership verification, or ignoring IdP risk/revocation signals when a corporate device is compromised.
+- **Why:** Front-channel logout breaks silently under modern third-party cookie restrictions and never fires when an enterprise admin revokes a user at the IdP without an open browser tab. Accepting regular ID tokens as logout tokens (missing `typ: "logout+jwt"` or missing `nonce` ban) enables logout DoS or token-confusion bugs (`SEC-06`). Allowing unverified domain claims on SSO/HRD lets an attacker register a victim company's email domain in their own tenant and hijack victim SSO/JIT logins (`SEC-03`, `SEC-06`).
+- **Fix:** Require DNS `TXT` domain-ownership verification (per tenant, re-verified on changes) before routing an email domain to a tenant's SAML/OIDC IdP or enabling JIT provisioning (`SEC-03`, `SEC-06`). Implement **OpenID Connect Back-Channel Logout 1.0** (`POST /oidc/backchannel-logout`, `application/x-www-form-urlencoded`): verify the JWT signature against the tenant's pinned IdP JWKS, require `typ === 'logout+jwt'`, exact `iss` and `aud`, the event key `http://schemas.openid.net/event/backchannel-logout`, presence of `sid` and/or `sub`, **absence of `nonce`**, bounded `iat`, and single-use `jti` tracking, then revoke matching local sessions for that tenant and return `200 OK` with `Cache-Control: no-store`. Where enterprise IdPs support **OpenID Shared Signals Framework (SSF) & CAEP 1.0** (`RFC 8417` Security Event Tokens + `RFC 9493` Subject Identifiers), verify SET signatures/issuers and act immediately on `session-revoked`, `credential-change`, and `token-claims-change` events (`SEC-06`, `SEC-34`):
   ```ts
   // OpenID Connect Back-Channel Logout 1.0 token validation essentials
   const BCL_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
@@ -93,9 +93,16 @@
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     if (!aud.includes(expectedClientId)) throw new Error('Audience mismatch');
     if ('nonce' in payload) throw new Error('Logout token MUST NOT contain nonce');
-    if (!payload.events || typeof payload.events[BCL_EVENT] !== 'object') throw new Error('Missing logout event');
+    const bclClaim = payload.events && typeof payload.events === 'object' ? payload.events[BCL_EVENT] : null;
+    if (typeof bclClaim !== 'object' || bclClaim === null || Array.isArray(bclClaim)) {
+      throw new Error('Missing logout event');
+    }
     if (!payload.sid && !payload.sub) throw new Error('Missing sid/sub');
-    if (!payload.jti || !(await claimJtiOnce(String(payload.jti), 3600))) throw new Error('Replayed jti');
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || Math.abs(nowSec - payload.iat) > 300) {
+      throw new Error('Missing or stale logout token iat');
+    }
+    if (!payload.jti || !(await claimJtiOnce(String(payload.jti), 600))) throw new Error('Replayed jti');
     return { sub: payload.sub as string | undefined, sid: payload.sid as string | undefined };
   }
   ```
@@ -117,7 +124,7 @@
 - [ ] Client API keys use `>= 256-bit` prefixed CSPRNG secrets stored only as `HMAC-SHA-256`/SHA-256 digests, bind `tenant_id` + narrow `scopes[]`, support dual-key rotation, and verify in constant time (`SEC-05`, `SEC-07`, `SEC-11`).
 - [ ] Sensitive client documents/exports live in private buckets under UUID keys, enforce live server-side tenant authz, and use short-lived signed URLs (`60–300s`) with `attachment` + `private, no-store` (`SEC-03`, `SEC-09`).
 - [ ] SCIM 2.0 bearer tokens are hashed and pinned to one `tenant_id`; `active: false` / `DELETE` atomically revokes sessions, refresh tokens, user API keys, OAuth grants, WS/SSE streams, and queued jobs (`SEC-03`, `SEC-23`, `RFC 7643`/`RFC 7644`).
-- [ ] Enterprise SSO implements **OpenID Connect Back-Channel Logout 1.0** (`typ: "logout+jwt"`, `iss`/`aud`/`events`, no `nonce`, single-use `jti`) and consumes **SSF/CAEP 1.0** revocation SETs where supported (`SEC-06`, `SEC-34`).
+- [ ] Enterprise SSO verifies DNS `TXT` domain ownership before binding email domains to tenant IdPs/HRD, implements **OpenID Connect Back-Channel Logout 1.0** (`typ: "logout+jwt"`, `iss`/`aud`/`events`, no `nonce`, bounded `iat`, single-use `jti`), and consumes **SSF/CAEP 1.0** revocation SETs where supported (`SEC-03`, `SEC-06`, `SEC-34`).
 - [ ] Access tokens stay short-lived (`<= 15m`), sensitive mutations verify live `authz_version`, role/SCIM changes invalidate permission caches synchronously, and cache/DB errors fail closed (`SEC-03`, `SEC-34`).
 - [ ] Support/MSP impersonation is time-boxed, consent-gated, records `actor_id` + `subject_id` in append-only audit logs, and blocks SSO/billing/key mutations (`SEC-18`).
 - [ ] Tenant-configured partner webhooks enforce connect-time SSRF pinning, explicit timeouts, and per-tenant HMAC signatures with replay windows (`SEC-08`, `SEC-20`, `SEC-33`).
