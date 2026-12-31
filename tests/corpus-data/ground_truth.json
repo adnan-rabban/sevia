@@ -533,6 +533,82 @@
       "rule": "DAT-02",
       "vulnerable": false,
       "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-PG-15",
+      "stack": "postgresql",
+      "file": "postgresql/role_bypassrls_vuln.sql",
+      "line": 2,
+      "rule": "DAT-04",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "pg_role_bypassrls_or_server_file_priv"
+    },
+    {
+      "id": "DAT-PG-16",
+      "stack": "postgresql",
+      "file": "postgresql/role_nobypassrls_safe.sql",
+      "line": 2,
+      "rule": "DAT-04",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MG-09",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongo_where_js_vuln.ts",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "mongo_server_side_js_operator"
+    },
+    {
+      "id": "DAT-MG-10",
+      "stack": "mongodb-search",
+      "file": "mongodb-search/mongo_native_query_safe.ts",
+      "line": 3,
+      "rule": "DAT-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-17",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/rabbitmq_guest_vuln.conf",
+      "line": 2,
+      "rule": "DAT-01",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "rabbitmq_guest_remote_access"
+    },
+    {
+      "id": "DAT-MP-18",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/rabbitmq_guest_safe.conf",
+      "line": 2,
+      "rule": "DAT-01",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
+    },
+    {
+      "id": "DAT-MP-19",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/users_clickhouse_empty_vuln.xml",
+      "line": 4,
+      "rule": "DAT-06",
+      "vulnerable": true,
+      "expected_tier": "red_flag_high",
+      "expected_red_flag_id": "clickhouse_empty_default_password"
+    },
+    {
+      "id": "DAT-MP-20",
+      "stack": "migrations-privacy",
+      "file": "migrations-privacy/users_clickhouse_hashed_safe.xml",
+      "line": 4,
+      "rule": "DAT-06",
+      "vulnerable": false,
+      "expected_tier": "safe_decoy"
     }
   ]
 }

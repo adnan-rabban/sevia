@@ -18,20 +18,27 @@
 
 ### 1. Cloud Data Warehouse Raw PII Exposure & Missing Masking / Row-Access Policies (`DAT-01`, `DAT-04`, `DAT-15`)
 
-- **Tell:** Running ETL/dbt or BI dashboards under `ACCOUNTADMIN` / `SYSADMIN` / BigQuery `roles/bigquery.admin` / Databricks metastore admin roles, granting analysts raw `SELECT` on production PII tables without dynamic column masking or row-access policies, or authenticating Snowflake/Redshift jobs with static passwords instead of OIDC/key-pair auth.
-- **Why:** Data warehouses aggregate every domain's customer records into one analytical plane; a single compromised BI service account or notebook token exfiltrates millions of raw PII rows across tenants (`CWE-284`, `UU PDP Art. 35`, `GDPR Art. 32`).
-- **Fix:** Separate ingestion, transformation (`dbt`), and analyst roles under least privilege; authenticate service principals via OIDC Workload Identity or rotated RSA key-pair auth with network policies; attach **Dynamic Data Masking / Policy Tags** (`Snowflake MASKING POLICY`, `BigQuery Policy Tags`, `Databricks Unity Catalog` column masks) and **Row-Access Policies** (`tenant_id` / region enforcement) directly on warehouse tables so BI tools cannot bypass masking (`DAT-01`, `DAT-04`, `DAT-15`):
+- **Tell:** Running ETL/dbt or BI dashboards under `ACCOUNTADMIN` / `SYSADMIN` / BigQuery `roles/bigquery.admin` / Databricks metastore admin roles, granting analysts raw `SELECT` on production PII tables without dynamic column masking or row-access policies, relying on user-mutable session variables like `GETVARIABLE('APP_TENANT_ID')` for ad-hoc SQL/BI tenant isolation (any analyst can run `SET APP_TENANT_ID = '<victim>'`), or authenticating Snowflake/Redshift jobs with static passwords instead of OIDC/key-pair auth.
+- **Why:** Data warehouses aggregate every domain's customer records into one analytical plane; a single compromised BI service account, spoofed session variable, or notebook token exfiltrates millions of raw PII rows across tenants (`CWE-284`, `UU PDP Art. 35`, `GDPR Art. 32`).
+- **Fix:** Separate ingestion, transformation (`dbt`), and analyst roles under least privilege; authenticate service principals via OIDC Workload Identity or rotated RSA key-pair auth with network policies; attach fail-closed **Dynamic Data Masking / Policy Tags** (`Snowflake MASKING POLICY`, `BigQuery Policy Tags`, `Databricks Unity Catalog` column masks) and **Row-Access Policies** anchored to immutable governance role-to-tenant mapping tables (`IS_ROLE_IN_SESSION()` / `CURRENT_USER()`, never user-settable `GETVARIABLE('APP_TENANT_ID')` on interactive BI sessions) directly on warehouse tables so BI tools cannot bypass masking (`DAT-01`, `DAT-04`, `DAT-15`):
   ```sql
-  -- Snowflake: dynamic PII masking + fail-closed tenant row-access policy (apply same pattern in BigQuery / Unity Catalog)
+  -- Snowflake: fail-closed dynamic PII masking + role-anchored tenant row-access policy
   CREATE OR REPLACE MASKING POLICY governance.mask_email AS (val STRING) RETURNS STRING ->
     CASE
+      WHEN val IS NULL THEN NULL
       WHEN IS_ROLE_IN_SESSION('PII_AUTHORIZED_ROLE') THEN val
-      ELSE REGEXP_REPLACE(val, '^(.{2})[^@]+(@.+)$', '\\1***\\2')
+      WHEN POSITION('@', val) > 3 THEN REGEXP_REPLACE(val, '^(.{2})[^@]+(@.+)$', '\\1***\\2')
+      ELSE '***'
     END;
 
   CREATE OR REPLACE ROW ACCESS POLICY governance.tenant_isolation AS (row_tenant STRING) RETURNS BOOLEAN ->
     IS_ROLE_IN_SESSION('PLATFORM_AUDITOR')
-    OR row_tenant = GETVARIABLE('APP_TENANT_ID');
+    OR EXISTS (
+      SELECT 1
+      FROM governance.role_tenant_map m
+      WHERE m.tenant_id = row_tenant
+        AND IS_ROLE_IN_SESSION(m.role_name)
+    );
 
   ALTER TABLE analytics.customers MODIFY COLUMN email SET MASKING POLICY governance.mask_email;
   ALTER TABLE analytics.customers ADD ROW ACCESS POLICY governance.tenant_isolation ON (tenant_id);
@@ -41,28 +48,40 @@
 
 - **Tell:** Executing `DELETE FROM lake.customers WHERE subject_id = '...'` on an Apache Iceberg or Delta Lake table while leaving historical Parquet snapshots and uncompacted delete vectors alive indefinitely (`history` / time-travel retention unpruned), or writing raw unencrypted PII into shared object-storage Parquet partitions.
 - **Why:** Open table formats (`Iceberg`, `Delta Lake`) are append-only copy-on-write / merge-on-read engines; a logical `DELETE` writes a new snapshot while previous Parquet files still contain the erased subject's plaintext PII, silently violating **Right to Erasure** (`UU PDP Art. 8, 43-45`, `GDPR Art. 17`) whenever time-travel queries or historical copies are read.
-- **Fix:** Pair subject-level **crypto-shredding** (pseudonymized tokens or isolated per-subject KMS DEKs) with scheduled compaction and snapshot expiration: rewrite affected Parquet files (dropping deletion vectors), run Iceberg `rewrite_data_files` + `expire_snapshots` + `remove_orphan_files` (or Delta Lake `VACUUM ... RETAIN <short_hours> HOURS` with `delta.deletedFileRetentionDuration` aligned to SLA), and encrypt lake buckets with KMS CMEK + public-access blocks (`DAT-11`, `DAT-14`):
+- **Fix:** Pair subject-level **crypto-shredding** (pseudonymized tokens or isolated per-subject KMS DEKs — required when Delta `VACUUM` retention windows exceed UU PDP 3x24h timelines) with scheduled compaction and snapshot expiration: rewrite affected Parquet files (dropping deletion vectors), run Iceberg `rewrite_data_files` + `expire_snapshots` (`older_than => CURRENT_TIMESTAMP()`, `retain_last => 1`) + `remove_orphan_files` using full 3-part `catalog.namespace.table` names (or Delta Lake `VACUUM` aligned to SLA), and encrypt lake buckets with KMS CMEK + public-access blocks (`DAT-11`, `DAT-14`):
   ```sql
-  -- Apache Iceberg (Spark SQL): physically rewrite deleted PII rows and purge old snapshots + orphan Parquet files
-  DELETE FROM lake_prod.customers WHERE subject_id = '00000000-0000-0000-0000-000000000042';
-  CALL lake_prod.system.rewrite_data_files(table => 'lake_prod.customers', options => map('delete-file-threshold', '1'));
-  CALL lake_prod.system.expire_snapshots(table => 'lake_prod.customers', older_than => TIMESTAMP '2026-12-20 00:00:00', retain_last => 1);
-  CALL lake_prod.system.remove_orphan_files(table => 'lake_prod.customers');
-  -- Delta Lake equivalent after DELETE: OPTIMIZE lake_prod.customers; VACUUM lake_prod.customers RETAIN 168 HOURS;
+  -- Apache Iceberg (Spark SQL): 3-part catalog.namespace.table rewrite + expire pre-erasure snapshots + orphan purge
+  DELETE FROM lake_prod.pii.customers WHERE subject_id = '00000000-0000-0000-0000-000000000042';
+  CALL lake_prod.system.rewrite_data_files(
+    table   => 'lake_prod.pii.customers',
+    options => map('delete-file-threshold', '1', 'min-input-files', '1')
+  );
+  CALL lake_prod.system.expire_snapshots(
+    table       => 'lake_prod.pii.customers',
+    older_than  => CURRENT_TIMESTAMP(),
+    retain_last => 1
+  );
+  CALL lake_prod.system.remove_orphan_files(table => 'lake_prod.pii.customers');
+  -- Delta Lake (pair with per-subject crypto-shredding when retention > erasure SLA):
+  -- OPTIMIZE lake_prod.pii.customers; VACUUM lake_prod.pii.customers RETAIN 168 HOURS;
   ```
 
 ### 3. Unencrypted Event Brokers, Missing SASL/IAM Auth & Wildcard Topic ACLs (`Kafka`, `RabbitMQ`, `NATS`, `SQS`/`PubSub`) (`DAT-01`, `DAT-02`, `DAT-06`)
 
-- **Tell:** Running Kafka listeners on `PLAINTEXT://0.0.0.0:9092`, enabling `allow.everyone.if.no.acl.found=true`, granting wildcard topic/consumer-group ACLs (`--topic '*' --group '*'`), connecting RabbitMQ over unencrypted AMQP (`amqp://`) with default `guest`/`guest` or shared vhosts, leaving NATS JetStream without TLS/JWT NKeys, or setting overly broad AWS SQS/SNS / GCP Pub/Sub topic policies (`Principal: "*"` or `allUsers`).
+- **Tell:** Running Kafka listeners on `PLAINTEXT://0.0.0.0:9092`, enabling `allow.everyone.if.no.acl.found=true`, granting wildcard topic/consumer-group ACLs (`--topic '*' --group '*'`), connecting RabbitMQ over unencrypted AMQP (`amqp://`) with default `guest`/`guest` or shared vhosts, leaving NATS JetStream without TLS/JWT NKeys, processing untrusted nested Kafka headers on unpatched consumers (`CVE-2026-59432`), or setting overly broad AWS SQS/SNS / GCP Pub/Sub topic policies (`Principal: "*"` or `allUsers`).
 - **Why:** Event buses carry high-volume cross-service orders, auth events, and PII streams; an unauthenticated or wildcard-ACL broker lets any compromised microservice sniff every tenant's stream, inject forged payment/erasure events, or drain consumer groups (`CWE-284`, `CWE-319`).
-- **Fix:** Enforce TLS 1.2+/mTLS (`SASL_SSL` / `amqps://` / `tls://`) end-to-end, authenticate clients via **SASL/SCRAM-SHA-512**, **mTLS**, or **cloud IAM** (AWS MSK IAM, GCP Pub/Sub IAM), set Kafka `allow.everyone.if.no.acl.found=false`, grant narrow per-service producer/consumer ACLs bound to exact topic prefixes and consumer groups, isolate RabbitMQ tenants by vhost, and encrypt SQS/SNS/Pub/Sub topics with KMS CMEK (`DAT-01`, `DAT-02`, `DAT-06`):
+- **Fix:** Enforce TLS 1.2+/mTLS (`SASL_SSL` / `amqps://` / `tls://`) end-to-end with explicit `ssl.enabled.protocols`, authenticate clients and inter-broker links via **SASL/SCRAM-SHA-512** (`sasl.mechanism.inter.broker.protocol=SCRAM-SHA-512`), **mTLS**, or **cloud IAM** (AWS MSK IAM, GCP Pub/Sub IAM), set Kafka `allow.everyone.if.no.acl.found=false`, grant narrow per-service producer/consumer ACLs bound to exact topic prefixes and consumer groups, isolate RabbitMQ tenants by vhost, and encrypt SQS/SNS/Pub/Sub topics with KMS CMEK (`DAT-01`, `DAT-02`, `DAT-06`):
   ```properties
   # Hardened Apache Kafka broker security baseline (server.properties)
   listeners=SASL_SSL://10.20.1.10:9093
   security.inter.broker.protocol=SASL_SSL
+  sasl.mechanism.inter.broker.protocol=SCRAM-SHA-512
   sasl.enabled.mechanisms=SCRAM-SHA-512
   ssl.protocol=TLSv1.3
+  ssl.enabled.protocols=TLSv1.3
   ssl.client.auth=required
+  ssl.keystore.location=/etc/kafka/tls/broker.keystore.p12
+  ssl.truststore.location=/etc/kafka/tls/ca.truststore.p12
   authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
   allow.everyone.if.no.acl.found=false
   super.users=User:kafka-admin

@@ -8,9 +8,9 @@
 
 | Layer | Standard Anchor | Mandatory Engineering Control | `DAT-*` |
 | :--- | :--- | :--- | :--- |
-| **In-Transit TLS** | CIS / PCI-DSS 4.2 | `sslmode=verify-full` / `VERIFY_IDENTITY` / `rediss://` with pinned CA cert (`TLSv1.2+`) | `DAT-02` |
-| **Field Encryption** | NIST `PR.DS-1` / PCI-DSS 3.5 | Application AEAD (`AES-256-GCM`) + KMS DEK/KEK envelope + per-record AAD + `key_id` | `DAT-07` |
-| **Tokenization & Lookup** | NIST `PR.DS-2` / UU PDP | Isolated Tokenization Vault or KMS-keyed HMAC-SHA-256 blind index for exact lookups | `DAT-08` |
+| **In-Transit TLS** | CIS / PCI-DSS 4.2 / NIST `PR.DS-P2` | `sslmode=verify-full` / `VERIFY_IDENTITY` / `rediss://` with pinned CA cert (`TLSv1.2+`) | `DAT-02` |
+| **Field Encryption** | NIST `PR.DS-P1` / PCI-DSS 3.5 | Application AEAD (`AES-256-GCM`) + KMS DEK/KEK envelope + per-record AAD + `key_id` | `DAT-07` |
+| **Tokenization & Lookup** | NIST `CT.DP-P2` / UU PDP | Isolated Tokenization Vault or KMS-keyed HMAC-SHA-256 blind index for exact lookups | `DAT-08` |
 | **Audit & Query Logs** | CIS / UU PDP Art. 35 | WORM audit log sink (`pgaudit`/AuditLog), zero bind-parameter PII or prod ORM query dumps | `DAT-10` |
 | **Backups & Staging** | CIS / GDPR Art. 32 | Cross-account isolated KMS-encrypted WORM snapshots (Object Lock), restore drills, automated non-prod anonymization | `DAT-11` |
 | **Forensic IR & Containment** | NIST CSF `RS` / UU PDP / GDPR | Immutable WAL/snapshot legal hold, credential rotation + session kill (`pg_terminate_backend`), blast-radius subject query | `DAT-10`, `DAT-11`, `DAT-16` |
@@ -30,13 +30,16 @@
 ### Hardcoded SQL `pgcrypto` Keys & Unversioned Column Encryption (`DAT-07`)
 
 - **Tell:** Calling `pgp_sym_encrypt(ssn, 'hardcoded_secret_key')` inside SQL queries/migrations, passing encryption keys as unparameterized SQL literals (recorded in `pg_stat_statements` and query logs!), using `AES-ECB` or static IVs, or encrypting PII columns without a `key_id` version prefix or record-bound AAD.
-- **Why:** SQL literal keys leak permanently into `pg_stat_statements`, slow-query logs, WAL/audit trails, and Git history; unauthenticated ciphers allow ciphertext tampering; missing AAD lets a DB attacker swap ciphertext from User A's row into User B's row; and unversioned keys prevent zero-downtime key rotation (`CWE-321`, `CWE-327`, `NIST PR.DS-1`).
-- **Fix:** Perform field-level AEAD encryption (`AES-256-GCM` or `ChaCha20-Poly1305`) **in the application tier** using **KMS envelope encryption** (per-tenant or per-subject DEK wrapped by a KMS/HSM KEK), store `key_id`, fresh 12-byte nonce, auth tag, and ciphertext, and bind `${tenant_id}|${record_id}|${column}` as **AAD** (`DAT-07`):
+- **Why:** SQL literal keys leak permanently into `pg_stat_statements`, slow-query logs, WAL/audit trails, and Git history; unauthenticated ciphers allow ciphertext tampering (and unpatched PostgreSQL `pgcrypto` under FIPS/OpenSSL 3 disabled-cipher policies silently fell back to recoverable cleartext — **`CVE-2026-14663`**); missing AAD lets a DB attacker swap ciphertext from User A's row into User B's row; and unversioned keys prevent zero-downtime key rotation (`CWE-321`, `CWE-327`, `NIST PR.DS-P1`).
+- **Fix:** Perform field-level AEAD encryption (`AES-256-GCM` or `ChaCha20-Poly1305`) **in the application tier** using **KMS envelope encryption** (per-tenant or per-subject DEK wrapped by a KMS/HSM KEK), validate short opaque `keyId` tokens (never raw colon-bearing KMS ARNs), store `key_id`, fresh 12-byte nonce, auth tag, and ciphertext, and bind `${tenant_id}|${record_id}|${column}` as **AAD** (`DAT-07`):
   ```ts
   import { createCipheriv, randomBytes } from 'node:crypto';
 
+  const KEY_ID_RE = /^[A-Za-z0-9._-]{1,64}$/; // opaque key version/alias (never raw ARN containing ':')
+
   export function encryptPiiColumn(plaintext: string, keyId: string, dek: Buffer, aad: string): string {
     if (dek.length !== 32) throw new Error('Invalid AES-256 DEK length');
+    if (!KEY_ID_RE.test(keyId) || !aad.trim()) throw new Error('Invalid keyId or AAD');
     const iv = randomBytes(12); // rotate DEK well before 2^32 random AES-GCM writes (or use per-subject/record DEK)
     const cipher = createCipheriv('aes-256-gcm', dek, iv, { authTagLength: 16 });
     cipher.setAAD(Buffer.from(`v1|${keyId}|${aad}`, 'utf8')); // e.g., `${tenantId}|${userId}|nik`
@@ -49,19 +52,25 @@
 ### Searching Encrypted PII via Weak Plain Hashes Instead of Keyed Blind Indexes / Tokenization (`DAT-08`)
 
 - **Tell:** Indexing national IDs (NIK/SSN), emails, or phone numbers by storing raw `SHA256(nik)` alongside ciphertext so apps can search encrypted rows, or propagating raw NIK/PAN/phone values across every downstream microservice and analytics warehouse.
-- **Why:** Unkeyed `SHA-256` over structured low-entropy identifiers (16-digit NIK, 9-digit SSN, phone numbers) is trivially reversed via precomputed rainbow tables in seconds once a DB snapshot leaks (`CWE-328`, `NIST PR.DS-2`). Replicating raw PII across services multiplies breach blast radius and erasure complexity.
-- **Fix:** For exact-match lookups on encrypted columns, compute a **keyed HMAC-SHA-256 blind index** using a dedicated secret pepper stored in KMS (truncated/salted per tenant and rotated alongside `key_id`), or isolate high-sensitivity identifiers (NIK, PAN) inside a dedicated **Tokenization Vault** returning opaque random UUID tokens for internal services (`DAT-08`):
+- **Why:** Unkeyed `SHA-256` over structured low-entropy identifiers (16-digit NIK, 9-digit SSN, phone numbers) is trivially reversed via precomputed rainbow tables in seconds once a DB snapshot leaks (`CWE-328`, `NIST CT.DP-P2`). Replicating raw PII across services multiplies breach blast radius and erasure complexity.
+- **Fix:** For exact-match lookups on encrypted columns, compute a **domain-separated keyed HMAC-SHA-256 blind index** using a 256-bit secret pepper stored in KMS (length-checked, NFKC-normalized, bound to `keyId` + `tenantId` + `columnName`), or isolate high-sensitivity identifiers (NIK, PAN) inside a dedicated **Tokenization Vault** returning opaque random UUID tokens for internal services (`DAT-08`):
   ```ts
   import { createHmac } from 'node:crypto';
 
-  // Truncated (128-bit) KMS-keyed blind index for exact-match lookups; pair with a Tokenization Vault
+  // Truncated (128-bit) KMS-keyed domain-separated blind index; pair with a Tokenization Vault
   // or slow keyed KDF (scrypt/Argon2id with KMS pepper) for ultra-low-entropy IDs (9-digit SSN / 16-digit NIK)
-  export function computeBlindIndex(canonicalValue: string, tenantId: string, indexKey: Buffer, keyId: string): string {
-    const tag = createHmac('sha256', indexKey)
-      .update(`${tenantId}:${canonicalValue.trim().toLowerCase()}`)
-      .digest()
-      .subarray(0, 16)
-      .toString('hex');
+  export function computeBlindIndex(
+    canonicalValue: string,
+    tenantId: string,
+    columnName: string,
+    indexKey: Buffer,
+    keyId: string
+  ): string {
+    if (indexKey.length < 32) throw new Error('Blind-index key must be at least 32 bytes');
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(keyId)) throw new Error('Invalid keyId');
+    const normalized = canonicalValue.normalize('NFKC').trim().toLowerCase();
+    const payload = JSON.stringify([keyId, tenantId, columnName, normalized]);
+    const tag = createHmac('sha256', indexKey).update(payload, 'utf8').digest().subarray(0, 16).toString('hex');
     return `${keyId}:${tag}`;
   }
   ```
@@ -76,7 +85,7 @@
 
 - **Tell:** Running `pg_dump` / `mysqldump` / `mongodump` to unencrypted object storage or local disks, keeping backups or backup KMS keys in the same cloud account/IAM admin domain as the primary DB without Object Lock immutability, skipping restore verification, or restoring raw production snapshots into `dev`, `staging`, QA, or developer laptops.
 - **Why:** Ransomware and compromised production cloud admins routinely delete mutable backups—or schedule deletion of same-account backup KMS KEKs, rendering even Object-Locked ciphertext unrecoverable—before wiping primary clusters. Restoring unmasked production dumps into lower-security staging/developer environments exposes full customer PII to broad teams, debug logs, and weaker credentials—directly violating **UU PDP Art. 35** and **GDPR Art. 32** (`CIS`, `CWE-312`).
-- **Fix:** Encrypt every backup, snapshot, and WAL archive with **cross-account isolated KMS CMEK** keys owned by a segregated backup/security account (separate IAM admins + SCP denying `kms:ScheduleKeyDeletion` / bucket policy weakening) backed by **WORM Object Lock** (Compliance/Governance retention), run automated restore-verification drills on a schedule, and gate all non-production database refreshes through an automated deterministic anonymization/synthetic-masking pipeline followed by `ANALYZE` (and `pg_stat_statements_reset()`) so original pre-masking PII histograms do not persist in `pg_stats` (**`CVE-2026-110183`**) (`DAT-11`).
+- **Fix:** Encrypt every backup, snapshot, and WAL archive with **cross-account isolated KMS CMEK** keys owned by a segregated backup/security account (separate IAM admins + SCP denying `kms:ScheduleKeyDeletion` / bucket policy weakening) backed by **WORM Object Lock** (Compliance/Governance retention), run automated restore-verification drills on a schedule (restoring untrusted archives only in isolated sandboxes with `\restrict` keys and `NOSUPERUSER` roles against restore-time command injection `CVE-2026-116314`/`CVE-2026-6464`), and gate all non-production database refreshes through an automated deterministic anonymization/synthetic-masking pipeline followed by `ANALYZE` (and `pg_stat_statements_reset()`) so original pre-masking PII histograms do not persist in `pg_stats` (**`CVE-2026-110183`**) (`DAT-11`).
 
 ### Slow-Query Log, `pg_stat_statements` & ORM Debug PII Leakage (`DAT-10`)
 
