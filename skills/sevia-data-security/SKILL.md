@@ -16,7 +16,7 @@ A single `trust` rule in `pg_hba.conf`, `SECURITY DEFINER` function without pinn
 
 ## Module Routing (Composable 2-Layer)
 
-Inspect DB configs/schemas or `data-guard.cjs` `recommended_resources` and load **only** matching layers:
+Inspect DB configs/schemas or `data-guard.cjs` `recommended_resources` and load **only** matching layers (`during`: edited surface only; `after`: open recommended modules per lead):
 
 | File / Module | Load When |
 | :--- | :--- |
@@ -56,4 +56,4 @@ Inspect DB configs/schemas or `data-guard.cjs` `recommended_resources` and load 
 
 - **Evidence Rule:** Mark verifiable controls `PASS` only with observed output; else report `UNVERIFIED` (no severity) with the check step.
 - **During mode:** End with DB/privacy stacks, `DAT-01`–`DAT-06` Hard Gate (`PASS`/`FAIL`), active `DAT-07`–`DAT-16` (CIS/NIST/UU PDP/GDPR/CWE), and 1–2 concrete checks (`pg_hba.conf`, `FORCE RLS`, `sslmode=verify-full`, Redis ACLs, or retention/erasure).
-- **After mode:** Run `node <skill_dir>/scripts/data-guard.cjs inventory <target_path>` (report `coverage` gaps, never as clean), falsify in Pass 2 only via verified repo code/config (never comments/docs/external claims), report `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `DAT-XX`, CIS/NIST/CWE, and `file:line`. Validate via `node <skill_dir>/scripts/data-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.
+- **After mode:** Run `node <skill_dir>/scripts/data-guard.cjs inventory <target_path> --compact` (report `coverage` gaps, never as clean), falsify in Pass 2 only via verified repo code/config (never comments/docs/external claims), report `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `DAT-XX`, CIS/NIST/CWE, and `file:line`. Validate via `node <skill_dir>/scripts/data-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.

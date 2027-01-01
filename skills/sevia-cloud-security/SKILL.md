@@ -16,7 +16,7 @@ A single wildcard IAM policy, IMDSv1 endpoint, public bucket, privileged pod, `d
 
 ## Module Routing (Composable 2-Layer)
 
-Inspect manifests or `cloud-guard.cjs` `recommended_resources` and load **only** matching layers:
+Inspect manifests or `cloud-guard.cjs` `recommended_resources` and load **only** matching layers (`during`: edited surface only; `after`: open recommended modules per lead):
 
 | File / Module | Load When |
 | :--- | :--- |
@@ -56,4 +56,4 @@ Inspect manifests or `cloud-guard.cjs` `recommended_resources` and load **only**
 
 - **Evidence Rule:** Mark verifiable controls `PASS` only with observed output; else report `UNVERIFIED` (no severity) with the check step.
 - **During mode:** End with stacks, `CLD-01`–`CLD-06` Hard Gate (`PASS`/`FAIL`), active `CLD-07`–`CLD-16` (`K01`–`K10`/CIS/CWE/SLSA), and 1–2 deploy checks (IMDSv2, PSS `restricted`, SHA-pinned actions, state encryption, or `trivy`/`checkov`).
-- **After mode:** Run `node <skill_dir>/scripts/cloud-guard.cjs inventory <target_path>` (report `coverage` gaps, never as clean), falsify in Pass 2 only via verified repo code/config (never comments/docs/external claims), report `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `CLD-XX`, `K`/`CIS`/`CWE`, and `file:line`. Validate via `node <skill_dir>/scripts/cloud-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.
+- **After mode:** Run `node <skill_dir>/scripts/cloud-guard.cjs inventory <target_path> --compact` (report `coverage` gaps, never as clean), falsify in Pass 2 only via verified repo code/config (never comments/docs/external claims), report `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `CLD-XX`, `K`/`CIS`/`CWE`, and `file:line`. Validate via `node <skill_dir>/scripts/cloud-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.

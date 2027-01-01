@@ -457,6 +457,8 @@ function checkGuardContracts(skills) {
       "validateFindings",
       "computeRecommendedResources",
       "isTestOrFixturePath",
+      "isNonProdStackPath",
+      "compactEntryPoints",
       "stripInlineComment",
       "maskMultilineBlockComments",
       "maskDiagnosticMessageStrings",
@@ -1051,6 +1053,107 @@ function checkGuardContracts(skills) {
       check(
         cliBomPass.status === 0 && parsedBomPass?.valid === true && parsedBomPass?.snippets_verified === 1,
         `${entry.name}: CLI validate must accept UTF-8 BOM JSON files cleanly`
+      );
+
+      // 7. isNonProdStackPath, excluded_stack_signals & --compact parity across all 5 guards
+      check(
+        m.isNonProdStackPath("test/files/foo.py", "foo.py") === true &&
+          m.isNonProdStackPath("examples/demo/app.py", "app.py") === true &&
+          m.isNonProdStackPath("example/app.py", "app.py") === true &&
+          m.isNonProdStackPath("src/example_helper.py", "example_helper.py") === false &&
+          m.isNonProdStackPath("src/my_examples/app.py", "app.py") === false,
+        `${entry.name}: isNonProdStackPath must skip test/fixture/example dirs while preserving legitimate example_* names`
+      );
+
+      const compactDir = path.join(tmpDir, `compact-${entry.name}`);
+      fs.mkdirSync(path.join(compactDir, "src"), { recursive: true });
+      fs.mkdirSync(path.join(compactDir, "test", "files"), { recursive: true });
+      fs.mkdirSync(path.join(compactDir, "examples", "demo"), { recursive: true });
+      if (entry.name === "sevia-web-security") {
+        fs.writeFileSync(path.join(compactDir, "package.json"), '{"name":"c","dependencies":{"express":"^5.0.0"}}\n');
+        fs.writeFileSync(
+          path.join(compactDir, "src", "api.ts"),
+          "app.get('/a', fn);\napp.post('/b', fn);\napp.delete('/c', fn);\n"
+        );
+        fs.writeFileSync(path.join(compactDir, "test", "files", "t.py"), "print(1)\n");
+        fs.writeFileSync(path.join(compactDir, "examples", "demo", "e.go"), "package main\n");
+      } else if (entry.name === "sevia-mobile-security") {
+        fs.writeFileSync(path.join(compactDir, "pubspec.yaml"), "name: demo\ndependencies:\n  flutter:\n    sdk: flutter\n");
+        fs.writeFileSync(
+          path.join(compactDir, "src", "net.dart"),
+          "final a = WebView();\nfinal b = FlutterSecureStorage();\nfinal c = badCertificateCallback;\n"
+        );
+        fs.writeFileSync(path.join(compactDir, "test", "files", "Main.kt"), "class Main\n");
+        fs.writeFileSync(path.join(compactDir, "examples", "demo", "App.swift"), "import UIKit\n");
+      } else if (entry.name === "sevia-desktop-security") {
+        fs.writeFileSync(path.join(compactDir, "package.json"), '{"dependencies":{"electron":"^45.0.0"}}\n');
+        fs.writeFileSync(
+          path.join(compactDir, "src", "main.ts"),
+          "const w = new BrowserWindow({});\nipcMain.handle('a', fn);\nshell.openExternal(u);\n"
+        );
+        fs.writeFileSync(path.join(compactDir, "test", "files", "wails.json"), "{}\n");
+        fs.writeFileSync(path.join(compactDir, "examples", "demo", "snapcraft.yaml"), "name: demo\n");
+      } else if (entry.name === "sevia-cloud-security") {
+        fs.writeFileSync(
+          path.join(compactDir, "main.tf"),
+          'resource "aws_s3_bucket" "a" {}\nresource "aws_iam_policy" "b" {}\nresource "aws_security_group" "c" {}\n'
+        );
+        fs.writeFileSync(path.join(compactDir, "test", "files", "Chart.yaml"), "apiVersion: v2\nname: t\n");
+        fs.writeFileSync(path.join(compactDir, "examples", "demo", "Dockerfile"), "FROM scratch\n");
+      } else if (entry.name === "sevia-data-security") {
+        fs.writeFileSync(
+          path.join(compactDir, "pg_hba.conf"),
+          "hostssl app app_dml 10.0.0.0/24 scram-sha-256\nhost all all all reject\n"
+        );
+        fs.writeFileSync(
+          path.join(compactDir, "src", "db.sql"),
+          "ALTER TABLE t ENABLE ROW LEVEL SECURITY;\nALTER TABLE t FORCE ROW LEVEL SECURITY;\n"
+        );
+        fs.writeFileSync(path.join(compactDir, "test", "files", "redis.conf"), "protected-mode yes\n");
+        fs.writeFileSync(path.join(compactDir, "examples", "demo", "mongod.conf"), "security:\n  authorization: enabled\n");
+      }
+      const fullInv = m.buildInventory(compactDir);
+      const compactInv = m.buildInventory(compactDir, { compact: true });
+      const compactCli = spawnSync(process.execPath, [entry.guardPath, "inventory", compactDir, "--compact"], {
+        encoding: "utf8",
+      });
+      const fullCli = spawnSync(process.execPath, [entry.guardPath, "inventory", compactDir], {
+        encoding: "utf8",
+      });
+      const compactParsed = compactCli.status === 0 ? JSON.parse(compactCli.stdout) : null;
+      const expectedExcluded = {
+        "sevia-web-security": ["go", "python"],
+        "sevia-mobile-security": ["android", "ios"],
+        "sevia-desktop-security": ["linux", "wails"],
+        "sevia-cloud-security": ["docker", "kubernetes"],
+        "sevia-data-security": ["mongodb", "redis"],
+      }[entry.name];
+      const detectedSet = new Set(fullInv.detected_stacks);
+      const excludedMap = new Map((fullInv.coverage.excluded_stack_signals || []).map((s) => [s.stack, s.directories]));
+      check(
+        expectedExcluded.every((st) => !detectedSet.has(st) && excludedMap.has(st)),
+        `${entry.name}: must exclude test/example-only stacks (${expectedExcluded.join(", ")}) and report them in coverage.excluded_stack_signals`
+      );
+      const withTestsInv = m.buildInventory(compactDir, { includeTests: true });
+      check(
+        expectedExcluded.every((st) => withTestsInv.detected_stacks.includes(st)),
+        `${entry.name}: --include-tests must include test/example stacks`
+      );
+      check(
+        compactInv.compact === true &&
+          compactInv.total_entry_points === fullInv.total_entry_points &&
+          compactInv.returned_entry_points === fullInv.total_entry_points &&
+          compactInv.total_entry_files > 0 &&
+          compactInv.returned_entry_files === compactInv.entry_points.length &&
+          compactInv.entry_points.every(
+            (ep) => typeof ep.file === "string" && Array.isArray(ep.categories) && Array.isArray(ep.lines) && ep.line === undefined
+          ) &&
+          compactInv.total_red_flags === fullInv.total_red_flags &&
+          compactCli.status === 0 &&
+          compactParsed?.compact === true &&
+          !compactCli.stdout.trim().includes("\n") &&
+          compactCli.stdout.length < fullCli.stdout.length,
+        `${entry.name}: --compact groups entry_points by file, emits minified single-line JSON, and reduces payload size`
       );
     }
   } finally {

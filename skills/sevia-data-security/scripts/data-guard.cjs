@@ -5,7 +5,7 @@
  * Privacy-by-Code attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
- *   node data-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--include-tests] [--fail-on-red-flags]
+ *   node data-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--compact] [--include-tests] [--fail-on-red-flags]
  *   node data-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]
  *   node data-guard.cjs self-test
  */
@@ -161,6 +161,7 @@ const ENV_TEMPLATE_RE = /^\.env(?:\.[a-z0-9._-]+)?\.(?:example|sample|template|d
 const MIGRATION_DIR_RE = /(?:^|\/)(?:migrations?|prisma\/migrations|db\/migrate|flyway|liquibase)(?:\/|$)/i;
 
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
+const EXAMPLE_DIR_RE = /(?:^|\/)examples?(?:\/|$)/i;
 const TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:go|rs|py|sql)$)/i;
 const BINARY_CREDENTIAL_EXTS = new Set(['.p12', '.pfx', '.jks', '.keystore', '.kdbx']);
 const SENSITIVE_CREDENTIAL_EXTS = new Set(['.pem', '.key']);
@@ -1944,6 +1945,10 @@ function isTestOrFixturePath(posixRel, base) {
   return TEST_DIR_RE.test(posixRel) || TEST_FILE_RE.test(base);
 }
 
+function isNonProdStackPath(posixRel, base) {
+  return isTestOrFixturePath(posixRel, base) || EXAMPLE_DIR_RE.test(posixRel);
+}
+
 function isRedFlagCandidateFile(ext, base) {
   return CODE_EXTS.has(ext) || isEnvFile(base);
 }
@@ -2036,7 +2041,11 @@ function classifyUnreadable(filePath) {
   }
 }
 
-function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippedOverlongLines = 0, rootDir = null } = {}) {
+function buildCoverageReport(
+  tracker,
+  allFiles,
+  { filesTruncated = false, skippedOverlongLines = 0, rootDir = null, excludedStackSignals = [] } = {}
+) {
   const languages = new Map();
   for (const file of allFiles) {
     const ext = path.extname(file).toLowerCase();
@@ -2075,6 +2084,7 @@ function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippe
     skipped_files_total: tracker.skippedFilesTotal,
     skipped_files: tracker.skippedFiles,
     unscanned_languages: unscannedLanguages,
+    excluded_stack_signals: excludedStackSignals,
     note: COVERAGE_NOTE,
   };
 }
@@ -2241,6 +2251,30 @@ function detectStacks(files, fileCache, resolvedRoot) {
   return [...stacks].sort();
 }
 
+function collectExcludedStackSignals(nonProdFiles, detectedStacks, fileCache, resolvedRoot) {
+  if (!nonProdFiles || nonProdFiles.length === 0) return [];
+  const excludedSet = new Set(detectStacks(nonProdFiles, fileCache, resolvedRoot).filter((s) => !detectedStacks.includes(s)));
+  if (excludedSet.size === 0) return [];
+  const byDir = new Map();
+  for (const f of nonProdFiles) {
+    const dirRel = sanitizeOutputPath(toPosixPath(path.dirname(path.relative(resolvedRoot, f))) || '.');
+    if (!byDir.has(dirRel)) byDir.set(dirRel, []);
+    byDir.get(dirRel).push(f);
+  }
+  const stackDirs = new Map([...excludedSet].map((s) => [s, new Set()]));
+  for (const [dirRel, dirFiles] of byDir.entries()) {
+    const found = detectStacks(dirFiles, fileCache, resolvedRoot);
+    for (const s of found) {
+      if (excludedSet.has(s)) stackDirs.get(s).add(dirRel);
+    }
+  }
+  const fallbackDirs = [...byDir.keys()].sort().slice(0, 10);
+  return [...excludedSet].sort().map((stack) => {
+    const dirs = [...stackDirs.get(stack)].sort().slice(0, 10);
+    return { stack, directories: dirs.length > 0 ? dirs : fallbackDirs };
+  });
+}
+
 function isDataManifest(base, posixRel) {
   if (
     PG_HBA_FILE_RE.test(base) ||
@@ -2305,6 +2339,36 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
     }
   }
   return selected;
+}
+
+function compactEntryPoints(entryPoints, maxEntries) {
+  const byFile = new Map();
+  for (const ep of entryPoints) {
+    const p = ep.categories.some((c) => HIGH_PRIORITY_ENTRY_CATEGORIES.has(c)) ? 0 : 1;
+    let rec = byFile.get(ep.file);
+    if (!rec) {
+      rec = { file: ep.file, categories: new Set(), lines: new Set(), priority: p, order: byFile.size, epCount: 0 };
+      byFile.set(ep.file, rec);
+    } else if (p < rec.priority) {
+      rec.priority = p;
+    }
+    for (const c of ep.categories) rec.categories.add(c);
+    if (Number.isInteger(ep.line)) rec.lines.add(ep.line);
+    rec.epCount++;
+  }
+  const grouped = [...byFile.values()].sort((a, b) => a.priority - b.priority || a.order - b.order);
+  const truncated = maxEntries > 0 && grouped.length > maxEntries;
+  const selected = truncated ? grouped.slice(0, maxEntries) : grouped;
+  return {
+    groupedTotal: grouped.length,
+    returned: selected.map((r) => ({
+      file: r.file,
+      categories: [...r.categories].sort(),
+      lines: [...r.lines].sort((a, b) => a - b),
+    })),
+    returnedEntryCount: selected.reduce((sum, r) => sum + r.epCount, 0),
+    truncated,
+  };
 }
 
 const HIGH_PRIORITY_RED_FLAG_RULES = new Set(['DAT-01', 'DAT-03', 'DAT-05', 'DAT-09']);
@@ -2784,11 +2848,19 @@ function buildInventory(targetDir = '.', options = {}) {
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
   const maxFiles = Number.isInteger(options.maxFiles) && options.maxFiles >= 0 ? options.maxFiles : DEFAULT_MAX_FILES;
   const includeTests = Boolean(options.includeTests);
+  const compact = Boolean(options.compact);
   const resolvedRoot = path.resolve(targetDir || '.');
   const coverageTracker = createCoverageTracker();
   const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles, coverageTracker);
   const fileCache = new Map();
-  const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
+  const stackFiles = includeTests
+    ? allFiles
+    : allFiles.filter((f) => !isNonProdStackPath(toPosixPath(path.relative(resolvedRoot, f)), path.basename(f)));
+  const nonProdStackFiles = includeTests
+    ? []
+    : allFiles.filter((f) => isNonProdStackPath(toPosixPath(path.relative(resolvedRoot, f)), path.basename(f)));
+  const stacks = detectStacks(stackFiles, fileCache, resolvedRoot);
+  const excludedStackSignals = collectExcludedStackSignals(nonProdStackFiles, stacks, fileCache, resolvedRoot);
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
@@ -2945,8 +3017,14 @@ function buildInventory(targetDir = '.', options = {}) {
     addRec('resources/03-encryption-backups-audit.md');
   }
 
-  const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
-  const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
+  const compacted = compact ? compactEntryPoints(entryPoints, maxEntries) : null;
+  const truncated = compact ? compacted.truncated : maxEntries > 0 && entryPoints.length > maxEntries;
+  const returned = compact
+    ? compacted.returned
+    : truncated
+      ? selectPrioritizedEntries(entryPoints, maxEntries)
+      : entryPoints;
+  const returnedEntryCount = compact ? compacted.returnedEntryCount : returned.length;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
   const returnedRedFlags = redFlagsTruncated ? selectPrioritizedRedFlags(redFlags, maxRedFlags) : redFlags;
 
@@ -2958,12 +3036,24 @@ function buildInventory(targetDir = '.', options = {}) {
     recommended_resources: recommendedResources,
     total_files_walked: allFiles.length,
     total_files_scanned: coverageTracker.scannedFiles,
-    coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
+    coverage: buildCoverageReport(coverageTracker, allFiles, {
+      filesTruncated,
+      skippedOverlongLines,
+      rootDir: resolvedRoot,
+      excludedStackSignals,
+    }),
     files_truncated: filesTruncated,
     max_files_limit: maxFiles,
     skipped_overlong_lines: skippedOverlongLines,
     total_entry_points: entryPoints.length,
-    returned_entry_points: returned.length,
+    returned_entry_points: returnedEntryCount,
+    ...(compact
+      ? {
+          compact: true,
+          total_entry_files: compacted.groupedTotal,
+          returned_entry_files: returned.length,
+        }
+      : {}),
     truncated,
     summary_by_category: summaryByCategory,
     entry_points: returned,
@@ -3828,7 +3918,7 @@ function printUsage() {
   console.error(
     [
       'Usage:',
-      '  node data-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]',
+      '  node data-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--compact] [--include-tests] [--fail-on-red-flags]',
       '  node data-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]',
       '  node data-guard.cjs self-test',
     ].join('\n')
@@ -3862,6 +3952,7 @@ function main() {
     let maxRedFlags = 100;
     let maxFiles = DEFAULT_MAX_FILES;
     let includeTests = false;
+    let compact = false;
     let failOnRedFlags = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
@@ -3870,6 +3961,8 @@ function main() {
         process.exit(0);
       } else if (arg === '--include-tests') {
         includeTests = true;
+      } else if (arg === '--compact') {
+        compact = true;
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
       } else if (arg === '--max-entries' || arg.startsWith('--max-entries=')) {
@@ -3916,8 +4009,8 @@ function main() {
       console.error(`Invalid inventory target "${sanitizeOutputPath(targetDir)}": directory does not exist or is not accessible.`);
       process.exit(1);
     }
-    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
-    console.log(JSON.stringify(result, null, 2));
+    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests, compact });
+    console.log(compact ? JSON.stringify(result) : JSON.stringify(result, null, 2));
     if (failOnRedFlags && result.total_red_flags > 0) process.exitCode = 2;
   } else if (command === 'validate') {
     let findingsPath = null;
@@ -4002,6 +4095,8 @@ module.exports = {
   computeRecommendedResources,
   isValidDataRule,
   isTestOrFixturePath,
+  isNonProdStackPath,
+  compactEntryPoints,
   stripInlineComment,
   maskMultilineBlockComments,
   maskDiagnosticMessageStrings,

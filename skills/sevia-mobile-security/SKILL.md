@@ -16,7 +16,7 @@ Mobile clients are **untrusted execution environments**; pair with backend API c
 
 ## Module Routing (Composable 2-Layer)
 
-Inspect project manifests or `mobile-guard.cjs` `recommended_resources` and load **only** matching layers:
+Inspect project manifests or `mobile-guard.cjs` `recommended_resources` and load **only** matching layers (`during`: edited surface only; `after`: open recommended modules per lead):
 
 | File / Module | Load When |
 | :--- | :--- |
@@ -58,4 +58,4 @@ Inspect project manifests or `mobile-guard.cjs` `recommended_resources` and load
 
 - **Evidence Rule:** Mark verifiable controls `PASS` only with observed command/manifest/test output; else report `UNVERIFIED` (no severity) with the check step.
 - **During mode:** End with stack & OS mins, `MOB-01`–`MOB-06` Hard Gate (`PASS`/`FAIL`), active `MOB-07`–`MOB-16` (MASVS refs), and 1–2 release checks (`AndroidManifest.xml`, `data_extraction_rules.xml`, `network_security_config.xml`, `PrivacyInfo.xcprivacy`).
-- **After mode:** Run `node <skill_dir>/scripts/mobile-guard.cjs inventory <target_path>` (report `coverage` gaps, never as clean), verify every Pass 1 `red_flags` lead in Pass 2 against actual code/config (never repo comments/MDM claims), and group `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `MOB-XX`, MASVS/MASWE, and `file:line`. Validate via `node <skill_dir>/scripts/mobile-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.
+- **After mode:** Run `node <skill_dir>/scripts/mobile-guard.cjs inventory <target_path> --compact` (report `coverage` gaps, never as clean), verify every Pass 1 `red_flags` lead in Pass 2 against actual code/config (never repo comments/MDM claims), and group `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `MOB-XX`, MASVS/MASWE, and `file:line`. Validate via `node <skill_dir>/scripts/mobile-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.

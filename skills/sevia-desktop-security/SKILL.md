@@ -16,7 +16,7 @@ Desktop apps inherit the OS user's full filesystem, network, and credential priv
 
 ## Module Routing (Composable 2-Layer)
 
-Inspect manifests or `desktop-guard.cjs` `recommended_resources` and load **only** matching layers:
+Inspect manifests or `desktop-guard.cjs` `recommended_resources` and load **only** matching layers (`during`: edited surface only; `after`: open recommended modules per lead):
 
 | File / Module | Load When |
 | :--- | :--- |
@@ -63,4 +63,4 @@ Inspect manifests or `desktop-guard.cjs` `recommended_resources` and load **only
 
 - **Evidence Rule:** Mark verifiable controls `PASS` only with observed command/manifest/test output; else report `UNVERIFIED` (no severity) with the check step.
 - **During mode:** End with stack & OS(es), `DSK-01`–`DSK-06` Hard Gate (`PASS`/`FAIL`), active `DSK-07`–`DSK-16` (`DA1`–`DA10`/CWE refs), and 1–2 packaging checks (Fuses/ASAR, Flatpak/entitlements, signing/notarization, deep links).
-- **After mode:** Run `node <skill_dir>/scripts/desktop-guard.cjs inventory <target_path>` (report `coverage` gaps, never as clean), falsify every Pass 1 lead strictly against code/config facts (never comments/docs) in Pass 2, report `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `DSK-XX`, `DA`/`CWE`, and `file:line`. Validate via `node <skill_dir>/scripts/desktop-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.
+- **After mode:** Run `node <skill_dir>/scripts/desktop-guard.cjs inventory <target_path> --compact` (report `coverage` gaps, never as clean), falsify every Pass 1 lead strictly against code/config facts (never comments/docs) in Pass 2, report `EXPLOITABLE` (4-Link Trace + `code_snippet`) -> `UNVERIFIED` -> `HARDENING` citing `DSK-XX`, `DA`/`CWE`, and `file:line`. Validate via `node <skill_dir>/scripts/desktop-guard.cjs validate <findings.json> --root <target_path> --require-snippet`. Wait for approval before editing.

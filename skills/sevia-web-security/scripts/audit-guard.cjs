@@ -4,7 +4,7 @@
  * Zero-dependency attack-surface inventory and evidence-based findings validator.
  *
  * Usage:
- *   node audit-guard.cjs inventory [targetDir] [--max-entries <N>]
+ *   node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--compact] [--include-tests] [--fail-on-red-flags]
  *   node audit-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]
  *   node audit-guard.cjs self-test
  */
@@ -174,6 +174,7 @@ const DOCKER_COMPOSE_RE = /^docker-compose.*\.ya?ml$|^compose.*\.ya?ml$/i;
 const DOCKERFILE_RE = /^Dockerfile(?:\..+)?$|\.Dockerfile$/i;
 const REQUIREMENTS_RE = /^requirements.*\.txt$/i;
 const TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
+const EXAMPLE_DIR_RE = /(?:^|\/)examples?(?:\/|$)/i;
 const SHELL_SCRIPT_EXTS = new Set(['.sh', '.bash', '.ps1', '.bat', '.cmd']);
 const INSTALLER_SCRIPT_RE =
   /^(?:install|setup|deploy|bootstrap|entrypoint|start|init|run|release|build)(?:[._-].*)?\.(?:sh|bash|ps1|bat|cmd)$/i;
@@ -1866,6 +1867,10 @@ function isTestOrFixturePath(posixRel, base) {
   return TEST_DIR_RE.test(posixRel) || TEST_FILE_RE.test(base);
 }
 
+function isNonProdStackPath(posixRel, base) {
+  return isTestOrFixturePath(posixRel, base) || EXAMPLE_DIR_RE.test(posixRel);
+}
+
 function isRedFlagCandidateFile(ext, base, posixRel) {
   return (
     CODE_EXTS.has(ext) ||
@@ -1967,7 +1972,11 @@ function classifyUnreadable(filePath) {
   }
 }
 
-function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippedOverlongLines = 0, rootDir = null } = {}) {
+function buildCoverageReport(
+  tracker,
+  allFiles,
+  { filesTruncated = false, skippedOverlongLines = 0, rootDir = null, excludedStackSignals = [] } = {}
+) {
   const languages = new Map();
   for (const file of allFiles) {
     const ext = path.extname(file).toLowerCase();
@@ -2006,6 +2015,7 @@ function buildCoverageReport(tracker, allFiles, { filesTruncated = false, skippe
     skipped_files_total: tracker.skippedFilesTotal,
     skipped_files: tracker.skippedFiles,
     unscanned_languages: unscannedLanguages,
+    excluded_stack_signals: excludedStackSignals,
     note: COVERAGE_NOTE,
   };
 }
@@ -2149,24 +2159,13 @@ function detectStacks(files, fileCache, rootDir = '') {
   if ([...baseNames].some((n) => /^(?:vite|astro|nuxt|svelte|nitro|react-router|vinxi|qwik)\.config\./.test(n))) {
     stacks.add('ssr_metaframework');
   }
-  if (
-    files.some((f) => {
-      const ext = path.extname(f).toLowerCase();
-      if (ext !== '.astro') return false;
-      const base = path.basename(f);
-      const relPosix = rootDir ? toPosixPath(path.relative(rootDir, f)) : toPosixPath(f);
-      return !isTestOrFixturePath(relPosix, base);
-    })
-  ) {
+  if (files.some((f) => path.extname(f).toLowerCase() === '.astro')) {
     stacks.add('ssr_metaframework');
   }
   if (
     files.some((f) => {
       const ext = path.extname(f).toLowerCase();
-      if (ext !== '.vue' && ext !== '.svelte' && ext !== '.astro' && ext !== '.html') return false;
-      const base = path.basename(f);
-      const relPosix = rootDir ? toPosixPath(path.relative(rootDir, f)) : toPosixPath(f);
-      return !isTestOrFixturePath(relPosix, base);
+      return ext === '.vue' || ext === '.svelte' || ext === '.astro' || ext === '.html';
     })
   ) {
     stacks.add('frontend_web');
@@ -2224,6 +2223,30 @@ function detectStacks(files, fileCache, rootDir = '') {
   }
 
   return [...stacks].sort();
+}
+
+function collectExcludedStackSignals(nonProdFiles, detectedStacks, fileCache, resolvedRoot) {
+  if (!nonProdFiles || nonProdFiles.length === 0) return [];
+  const excludedSet = new Set(detectStacks(nonProdFiles, fileCache, resolvedRoot).filter((s) => !detectedStacks.includes(s)));
+  if (excludedSet.size === 0) return [];
+  const byDir = new Map();
+  for (const f of nonProdFiles) {
+    const dirRel = sanitizeOutputPath(toPosixPath(path.dirname(path.relative(resolvedRoot, f))) || '.');
+    if (!byDir.has(dirRel)) byDir.set(dirRel, []);
+    byDir.get(dirRel).push(f);
+  }
+  const stackDirs = new Map([...excludedSet].map((s) => [s, new Set()]));
+  for (const [dirRel, dirFiles] of byDir.entries()) {
+    const found = detectStacks(dirFiles, fileCache, resolvedRoot);
+    for (const s of found) {
+      if (excludedSet.has(s)) stackDirs.get(s).add(dirRel);
+    }
+  }
+  const fallbackDirs = [...byDir.keys()].sort().slice(0, 10);
+  return [...excludedSet].sort().map((stack) => {
+    const dirs = [...stackDirs.get(stack)].sort().slice(0, 10);
+    return { stack, directories: dirs.length > 0 ? dirs : fallbackDirs };
+  });
 }
 
 function isManifestOrInfra(base, posixRelPath) {
@@ -2312,6 +2335,36 @@ function selectPrioritizedEntries(entryPoints, maxEntries) {
   return selected;
 }
 
+function compactEntryPoints(entryPoints, maxEntries) {
+  const byFile = new Map();
+  for (const ep of entryPoints) {
+    const p = getEntryPriority(ep);
+    let rec = byFile.get(ep.file);
+    if (!rec) {
+      rec = { file: ep.file, categories: new Set(), lines: new Set(), priority: p, order: byFile.size, epCount: 0 };
+      byFile.set(ep.file, rec);
+    } else if (p < rec.priority) {
+      rec.priority = p;
+    }
+    for (const c of ep.categories) rec.categories.add(c);
+    if (Number.isInteger(ep.line)) rec.lines.add(ep.line);
+    rec.epCount++;
+  }
+  const grouped = [...byFile.values()].sort((a, b) => a.priority - b.priority || a.order - b.order);
+  const truncated = maxEntries > 0 && grouped.length > maxEntries;
+  const selected = truncated ? grouped.slice(0, maxEntries) : grouped;
+  return {
+    groupedTotal: grouped.length,
+    returned: selected.map((r) => ({
+      file: r.file,
+      categories: [...r.categories].sort(),
+      lines: [...r.lines].sort((a, b) => a - b),
+    })),
+    returnedEntryCount: selected.reduce((sum, r) => sum + r.epCount, 0),
+    truncated,
+  };
+}
+
 const HIGH_PRIORITY_RED_FLAG_RULES = new Set(['SEC-01', 'SEC-02', 'SEC-06', 'SEC-35', 'SEC-36']);
 const LOW_PRIORITY_RED_FLAG_IDS = new Set([
   'rust_rustls_deprecated_ring',
@@ -2366,26 +2419,30 @@ function selectPrioritizedRedFlags(redFlags, maxRedFlags) {
   return selected;
 }
 
-function computeRecommendedResources(stacks, summaryByCategory = {}) {
+const DOMAIN_B2B_IAM_RE =
+  /\b(?:urn:ietf:params:scim|scim(?:2|User|Group|Filter)|backchannel_logout|secevent|SAMLResponse|onelogin\.saml|@node-saml\/)\b/i;
+const DOMAIN_ECOMMERCE_RE =
+  /\b(?:promo[_-]?code|coupon[_-]?code|applyCoupon|redeemCoupon|redeemVoucher|voucher[_-]?code|gift[_-]?card|checkoutSession|cartTotal)\b/i;
+const DOMAIN_FINTECH_RE =
+  /\b(?:ledger_entries|double_entry|journal_entries|pushed_authorization_request|strong_customer_authentication|iso20022|dpop_jkt|fapi2?)\b/i;
+
+function computeRecommendedResources(stacks, summaryByCategory = {}, domainSignals = null) {
   const rec = [];
   const add = (p) => {
     if (!rec.includes(p)) rec.push(p);
   };
-  const hasBackend = stacks.some((s) =>
-    ['node', 'nextjs', 'ssr_metaframework', 'supabase', 'firebase', 'python', 'go', 'php', 'rust', 'java'].includes(s)
-  );
   if (
-    hasBackend ||
     summaryByCategory.auth_or_session ||
     summaryByCategory.committed_credential_file ||
     summaryByCategory.database_migration_or_rls ||
-    summaryByCategory.firebase_rules
+    summaryByCategory.firebase_rules ||
+    summaryByCategory.crypto_or_rng
   ) {
     add('resources/01-identity-access-session.md');
   }
   if (
-    hasBackend ||
     summaryByCategory.http_route_handler ||
+    summaryByCategory.nextjs_server_action ||
     summaryByCategory.file_upload_or_ssrf ||
     summaryByCategory.injection_or_deserialization_sink ||
     summaryByCategory.cors_or_proxy_config
@@ -2393,13 +2450,13 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
     add('resources/02-input-api-upload-ws.md');
   }
   if (
-    hasBackend ||
     stacks.includes('docker') ||
     stacks.includes('payments') ||
     summaryByCategory.webhook_or_payment ||
     summaryByCategory.concurrency_or_payment ||
+    summaryByCategory.cors_or_proxy_config ||
     summaryByCategory.shell_installer ||
-    summaryByCategory.infra_or_manifest
+    summaryByCategory.nextjs_use_cache
   ) {
     add('resources/03-logic-concurrency-dos-infra.md');
   }
@@ -2407,11 +2464,9 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
     add('resources/04-ai-llm-mcp-agentic.md');
   }
   if (
-    hasBackend ||
     stacks.includes('github_actions') ||
     stacks.includes('docker') ||
     summaryByCategory.ci_workflow ||
-    summaryByCategory.infra_or_manifest ||
     summaryByCategory.shell_installer
   ) {
     add('resources/05-supply-chain-cve-tdd-owasp2025.md');
@@ -2419,7 +2474,12 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
   if (stacks.includes('frontend_web') || stacks.includes('nextjs') || summaryByCategory.frontend_secret_or_storage) {
     add('resources/06-frontend-client-web.md');
   }
-  if (stacks.some((s) => ['node', 'nextjs', 'supabase', 'firebase', 'payments'].includes(s))) {
+  if (
+    stacks.some((s) => ['nextjs', 'supabase', 'firebase', 'payments'].includes(s)) ||
+    summaryByCategory.nextjs_server_action ||
+    summaryByCategory.nextjs_use_cache ||
+    summaryByCategory.firebase_rules
+  ) {
     add('resources/stacks/baas-nextjs-payments.md');
   }
   if (stacks.includes('ssr_metaframework')) {
@@ -2430,6 +2490,10 @@ function computeRecommendedResources(stacks, summaryByCategory = {}) {
   if (stacks.includes('python')) add('resources/stacks/python.md');
   if (stacks.includes('go')) add('resources/stacks/go.md');
   if (stacks.includes('php')) add('resources/stacks/php.md');
+  const domains = domainSignals instanceof Set ? domainSignals : new Set(Array.isArray(domainSignals) ? domainSignals : []);
+  if (domains.has('b2b_client_iam')) add('resources/domains/b2b-client-iam.md');
+  if (domains.has('ecommerce_anti_abuse')) add('resources/domains/ecommerce-anti-abuse.md');
+  if (domains.has('fintech_banking')) add('resources/domains/fintech-banking.md');
   return rec;
 }
 
@@ -2829,11 +2893,20 @@ function buildInventory(targetDir = '.', options = {}) {
   const maxRedFlags = Number.isInteger(options.maxRedFlags) && options.maxRedFlags >= 0 ? options.maxRedFlags : 100;
   const maxFiles = Number.isInteger(options.maxFiles) && options.maxFiles >= 0 ? options.maxFiles : DEFAULT_MAX_FILES;
   const includeTests = Boolean(options.includeTests);
+  const compact = Boolean(options.compact);
   const resolvedRoot = path.resolve(targetDir || '.');
   const coverageTracker = createCoverageTracker();
   const { files: allFiles, truncated: filesTruncated } = walkFiles(resolvedRoot, maxFiles, coverageTracker);
   const fileCache = new Map();
-  const stacks = detectStacks(allFiles, fileCache, resolvedRoot);
+  const stackFiles = includeTests
+    ? allFiles
+    : allFiles.filter((f) => !isNonProdStackPath(toPosixPath(path.relative(resolvedRoot, f)), path.basename(f)));
+  const nonProdStackFiles = includeTests
+    ? []
+    : allFiles.filter((f) => isNonProdStackPath(toPosixPath(path.relative(resolvedRoot, f)), path.basename(f)));
+  const stacks = detectStacks(stackFiles, fileCache, resolvedRoot);
+  const excludedStackSignals = collectExcludedStackSignals(nonProdStackFiles, stacks, fileCache, resolvedRoot);
+  const domainSignals = new Set();
   const entryPoints = [];
   const redFlags = [];
   let skippedTestFiles = 0;
@@ -2918,6 +2991,9 @@ function buildInventory(targetDir = '.', options = {}) {
       if (!cleanLine.trim()) return;
 
       if (scanCode) {
+        if (DOMAIN_B2B_IAM_RE.test(cleanLine)) domainSignals.add('b2b_client_iam');
+        if (DOMAIN_ECOMMERCE_RE.test(cleanLine)) domainSignals.add('ecommerce_anti_abuse');
+        if (DOMAIN_FINTECH_RE.test(cleanLine)) domainSignals.add('fintech_banking');
         const matched = [];
         for (const pat of ENTRY_POINT_PATTERNS) {
           if (pat.regex.test(cleanLine)) {
@@ -2962,8 +3038,14 @@ function buildInventory(targetDir = '.', options = {}) {
     redFlagsByRule[rf.rule] = (redFlagsByRule[rf.rule] || 0) + 1;
   }
 
-  const truncated = maxEntries > 0 && entryPoints.length > maxEntries;
-  const returned = truncated ? selectPrioritizedEntries(entryPoints, maxEntries) : entryPoints;
+  const compacted = compact ? compactEntryPoints(entryPoints, maxEntries) : null;
+  const truncated = compact ? compacted.truncated : maxEntries > 0 && entryPoints.length > maxEntries;
+  const returned = compact
+    ? compacted.returned
+    : truncated
+      ? selectPrioritizedEntries(entryPoints, maxEntries)
+      : entryPoints;
+  const returnedEntryCount = compact ? compacted.returnedEntryCount : returned.length;
   const redFlagsTruncated = maxRedFlags > 0 && redFlags.length > maxRedFlags;
   const returnedRedFlags = redFlagsTruncated ? selectPrioritizedRedFlags(redFlags, maxRedFlags) : redFlags;
 
@@ -2971,18 +3053,30 @@ function buildInventory(targetDir = '.', options = {}) {
     target: sanitizeOutputPath(resolvedRoot),
     paths_are_untrusted_data: true,
     detected_stacks: stacks,
-    recommended_resources: computeRecommendedResources(stacks, summaryByCategory),
+    recommended_resources: computeRecommendedResources(stacks, summaryByCategory, domainSignals),
     conditional_pack_active: stacks.some((s) => ['nextjs', 'supabase', 'firebase'].includes(s)),
     payment_pack_active: stacks.includes('payments'),
     web_pack_active: stacks.includes('frontend_web') || stacks.includes('nextjs'),
     total_files_walked: allFiles.length,
     total_files_scanned: coverageTracker.scannedFiles,
-    coverage: buildCoverageReport(coverageTracker, allFiles, { filesTruncated, skippedOverlongLines, rootDir: resolvedRoot }),
+    coverage: buildCoverageReport(coverageTracker, allFiles, {
+      filesTruncated,
+      skippedOverlongLines,
+      rootDir: resolvedRoot,
+      excludedStackSignals,
+    }),
     files_truncated: filesTruncated,
     max_files_limit: maxFiles,
     skipped_overlong_lines: skippedOverlongLines,
     total_entry_points: entryPoints.length,
-    returned_entry_points: returned.length,
+    returned_entry_points: returnedEntryCount,
+    ...(compact
+      ? {
+          compact: true,
+          total_entry_files: compacted.groupedTotal,
+          returned_entry_files: returned.length,
+        }
+      : {}),
     truncated,
     summary_by_category: summaryByCategory,
     entry_points: returned,
@@ -4670,6 +4764,93 @@ function runSelfTest() {
       bomPyInv.detected_stacks.includes('nextjs') && bomPyInv.total_red_flags === 0,
       'strips UTF-8 BOM in package.json/Python docstrings and yields 0 FP on tar.extractall(filter="data")'
     );
+
+    // Phase A: stack filtering on test/fixture/example paths, tightened recommended_resources, domain signals & --compact
+    const stackHygieneDir = path.join(tmpCov, 'stack-hygiene');
+    fs.mkdirSync(path.join(stackHygieneDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(stackHygieneDir, 'test', 'files'), { recursive: true });
+    fs.mkdirSync(path.join(stackHygieneDir, 'examples', 'py_demo'), { recursive: true });
+    fs.writeFileSync(path.join(stackHygieneDir, 'package.json'), '{"name":"node-app","dependencies":{"express":"^5.0.0"}}\n');
+    fs.writeFileSync(
+      path.join(stackHygieneDir, 'src', 'routes.ts'),
+      "app.get('/health', (_req, res) => res.json({ ok: true }));\napp.post('/items', (_req, res) => res.json({ ok: true }));\n"
+    );
+    fs.writeFileSync(path.join(stackHygieneDir, 'test', 'files', 'fixture.py'), 'print("fixture")\n');
+    fs.writeFileSync(
+      path.join(stackHygieneDir, 'examples', 'py_demo', 'client.py'),
+      'import requests\nrequests.get("https://example.com", verify=False)\n'
+    );
+    const shInv = buildInventory(stackHygieneDir);
+    assert(
+      shInv.detected_stacks.includes('node') &&
+        !shInv.detected_stacks.includes('python') &&
+        !shInv.recommended_resources.includes('resources/stacks/python.md') &&
+        shInv.recommended_resources.includes('resources/02-input-api-upload-ws.md') &&
+        !shInv.recommended_resources.includes('resources/stacks/baas-nextjs-payments.md') &&
+        !shInv.recommended_resources.includes('resources/01-identity-access-session.md') &&
+        !shInv.recommended_resources.includes('resources/03-logic-concurrency-dos-infra.md') &&
+        !shInv.recommended_resources.includes('resources/05-supply-chain-cve-tdd-owasp2025.md') &&
+        shInv.coverage.excluded_stack_signals.some(
+          (s) => s.stack === 'python' && s.directories.includes('test/files') && s.directories.includes('examples/py_demo')
+        ) &&
+        shInv.red_flags.some((rf) => rf.file === 'examples/py_demo/client.py' && rf.id === 'tls_python_verify_false'),
+      'excludes test/example python files from detected_stacks while surfacing excluded_stack_signals, scanning example red flags, and avoiding over-broad 01/03/05 and baas-nextjs-payments recommendations on plain Node repos'
+    );
+    assert(
+      ['nextjs', 'supabase', 'firebase', 'payments'].every((st) =>
+        computeRecommendedResources([st], {}).includes('resources/stacks/baas-nextjs-payments.md')
+      ) &&
+        computeRecommendedResources(['node'], { nextjs_server_action: 1 }).includes('resources/stacks/baas-nextjs-payments.md') &&
+        !computeRecommendedResources(['node'], { http_route_handler: 1 }).includes('resources/stacks/baas-nextjs-payments.md'),
+      'recommends baas-nextjs-payments only when Next.js, Supabase, Firebase, or payment gateway stacks/signals are present'
+    );
+    const directExampleInv = buildInventory(path.join(stackHygieneDir, 'examples', 'py_demo'));
+    const includeTestsStackInv = buildInventory(stackHygieneDir, { includeTests: true });
+    assert(
+      directExampleInv.detected_stacks.includes('python') &&
+        directExampleInv.recommended_resources.includes('resources/stacks/python.md') &&
+        directExampleInv.coverage.excluded_stack_signals.length === 0 &&
+        includeTestsStackInv.detected_stacks.includes('python'),
+      'detects python legitimately when scanning examples/py_demo directly or when includeTests=true'
+    );
+    const legitExampleNameDir = path.join(tmpCov, 'legit-example-name');
+    fs.mkdirSync(path.join(legitExampleNameDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(legitExampleNameDir, 'src', 'example_helper.py'),
+      'def applyCoupon(code): return ledger_entries + urn_scim\n'
+    );
+    fs.writeFileSync(
+      path.join(legitExampleNameDir, 'src', 'scim.ts'),
+      'export const scimSchema = "urn:ietf:params:scim:schemas:core:2.0:User";\nexport const ledger = "double_entry";\nexport const promo = "promo_code";\n'
+    );
+    const legitNameInv = buildInventory(legitExampleNameDir);
+    assert(
+      legitNameInv.detected_stacks.includes('python') &&
+        legitNameInv.recommended_resources.includes('resources/stacks/python.md') &&
+        legitNameInv.recommended_resources.includes('resources/domains/b2b-client-iam.md') &&
+        legitNameInv.recommended_resources.includes('resources/domains/ecommerce-anti-abuse.md') &&
+        legitNameInv.recommended_resources.includes('resources/domains/fintech-banking.md'),
+      'preserves real src/example_helper.py stack detection and emits web domain packs on explicit domain signals'
+    );
+    const compactInv = buildInventory(stackHygieneDir, { compact: true });
+    const compactCapped = buildInventory(stackHygieneDir, { compact: true, maxEntries: 1 });
+    assert(
+      compactInv.compact === true &&
+        compactInv.total_entry_files === 3 &&
+        compactInv.returned_entry_files === 3 &&
+        compactInv.returned_entry_points === compactInv.total_entry_points &&
+        compactInv.entry_points.some(
+          (ep) =>
+            ep.file === 'src/routes.ts' &&
+            ep.categories.includes('http_route_handler') &&
+            ep.lines.length === 2 &&
+            ep.lines[0] === 1 &&
+            ep.lines[1] === 2
+        ) &&
+        compactCapped.truncated === true &&
+        compactCapped.returned_entry_files === 1,
+      'groups entry_points by file with sorted lines/categories and file-level maxEntries truncation in --compact mode'
+    );
   } finally {
     fs.rmSync(tmpCov, { recursive: true, force: true });
   }
@@ -4679,7 +4860,7 @@ function runSelfTest() {
 
 function printUsage() {
   console.error(
-    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]\n  node audit-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]\n  node audit-guard.cjs self-test'
+    'Usage:\n  node audit-guard.cjs inventory [targetDir] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--compact] [--include-tests] [--fail-on-red-flags]\n  node audit-guard.cjs validate <findings.json> --root <dir> [--allow-unverified-locations] [--require-snippet]\n  node audit-guard.cjs self-test'
   );
 }
 
@@ -4696,6 +4877,7 @@ if (require.main === module) {
     let maxRedFlags = 100;
     let maxFiles = DEFAULT_MAX_FILES;
     let includeTests = false;
+    let compact = false;
     let failOnRedFlags = false;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
@@ -4704,6 +4886,8 @@ if (require.main === module) {
         process.exit(0);
       } else if (arg === '--include-tests') {
         includeTests = true;
+      } else if (arg === '--compact') {
+        compact = true;
       } else if (arg === '--fail-on-red-flags') {
         failOnRedFlags = true;
       } else if (arg === '--max-entries' || arg.startsWith('--max-entries=')) {
@@ -4762,8 +4946,8 @@ if (require.main === module) {
       console.error(`Invalid inventory target "${sanitizeOutputPath(targetDir)}": directory does not exist or is not accessible.`);
       process.exit(1);
     }
-    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests });
-    console.log(JSON.stringify(result, null, 2));
+    const result = buildInventory(targetDir, { maxEntries, maxRedFlags, maxFiles, includeTests, compact });
+    console.log(compact ? JSON.stringify(result) : JSON.stringify(result, null, 2));
     if (failOnRedFlags && result.total_red_flags > 0) process.exitCode = 2;
   } else if (command === 'validate') {
     let findingsPath = null;
@@ -4848,6 +5032,8 @@ module.exports = {
   computeRecommendedResources,
   isValidSecRule,
   isTestOrFixturePath,
+  isNonProdStackPath,
+  compactEntryPoints,
   stripInlineComment,
   maskMultilineBlockComments,
   maskDiagnosticMessageStrings,
