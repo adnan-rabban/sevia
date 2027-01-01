@@ -1,5 +1,5 @@
 /**
- * mobile-guard.cjs (sevia v2.2.3)
+ * mobile-guard.cjs (sevia v2.3.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency mobile attack-surface inventory and evidence-based findings validator.
  *

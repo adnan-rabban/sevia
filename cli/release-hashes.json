@@ -111,6 +111,13 @@
       "sevia-desktop-security": "374a5c129c2272b5ca4a5d60f5e7de98d8ad3ea5e784e42b1986c8ab325835d8",
       "sevia-mobile-security": "6ee9f2af4f2ef220d4f45e4e8d076e92e1e3fa13757e63848d3298a01a907b64",
       "sevia-web-security": "270f1bcd58eb11a03d8391a1556242badd6c1379bceb9f5588d7ef0c49bab3ef"
+    },
+    "2.2.3": {
+      "sevia-cloud-security": "8dac14b3fa01826caded34ef18c35ca0512019289c90308eb200564350a44fbc",
+      "sevia-data-security": "a4bc5018fe91ba31cd0d935932ff07f2e063f6f29b29ed3449b231471693c071",
+      "sevia-desktop-security": "e7d5471e234bfede3eb67dbc981eef9c528297db53bd126eed768dccca83a5b4",
+      "sevia-mobile-security": "a5f19ae3171ad2365e70dcd1f68506ecdb800922cebf91c72ca111ab50473fcb",
+      "sevia-web-security": "95ea40608741ebf2469d252e8366fee431a8ff0a6dc4b5c540ee749bcfe077e7"
     }
   }
 }

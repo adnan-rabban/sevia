@@ -1,5 +1,5 @@
 /**
- * data-guard.cjs (sevia v2.2.3)
+ * data-guard.cjs (sevia v2.3.0)
  * Repository: https://github.com/adnan-rabban/sevia | License: MIT
  * Standalone zero-dependency database data-plane, migration/pool, and
  * Privacy-by-Code attack-surface inventory and evidence-based findings validator.

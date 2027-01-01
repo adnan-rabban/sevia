@@ -2,6 +2,32 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.3.0] - 2027-01-01
+
+### Added
+- **Full 5-module deep security audit & 2026–2027 attack-class updates across all 5 standalone skills (`49` deep-dive resources, `179/179` hardened code snippets verified at `0` FP):**
+  - **Web (`sevia-web-security`):** Added Node.js 26 V8 `JSON.parse()` UAF RCE (`CVE-2026-143945`), Livewire `WithPagination` unauthenticated RCE (`GHSA-cj62-77f8-5j8p`), Spring Framework/Security 7.0 OAuth2 non-atomic concurrent redemption races and DataBinder/MVC path traversals (`CVE-2026-123897`/`123889`/`123896`/`59402`/`59421`/`59423`/`59448`), Astro middleware `next()` rewrite & trailing-slash action authz bypasses (`GHSA-v2f4-925c-4gpg`, `GHSA-gpc7-gg9f-5q7r`), Vite dev RCE KEV (`CVE-2026-140097`), and aligned the anti-excuse Pass 1/Pass 2 falsification boundary in `SKILL.md` across all 5 modules.
+  - **Mobile (`sevia-mobile-security`):** Expanded Android/iOS/RN/Flutter/KMP/Capacitor/FFI playbooks with `CVE-2026-145459` (Apple MobileBackup KEV), Android `HostnameVerifier` & iOS `WKWebView` `allowFileAccessFromFileURLs`/`allowUniversalAccessFromFileURLs` hardening, updated `advisory_notes` for unpatched `react-native-webview` `CVE-2026-130629`/`130590`, and added 2 deterministic zero-FP rules (`mobile-guard.cjs` `35 -> 37/40`): `android_hostname_verifier_bypass` (`MOB-03`) and `ios_webview_file_access` (`MOB-05`), plus 4 balanced corpus fixtures (`tests/corpus-mobile/` -> `60` cases).
+  - **Desktop (`sevia-desktop-security`):** Updated Electron (`45.8.3`), Sparkle (`2.11.2`, `GHSA-x8vx-9cjg-vr2f`), Windows/macOS/Linux, .NET, Qt, Wails, Python/JVM, Rust native, and Local AI/MCP playbooks; fixed Windows `jaraco/keyring` backend module casing (`keyring.backends.Windows.WinVaultKeyring`) in `resources/stacks/python-jvm-desktop.md`; and hardened `desktop-guard.cjs` parser/CLI checks.
+  - **Cloud (`sevia-cloud-security`):** Updated OpenTofu (`1.13.14`), AWS/GCP/Azure multi-cloud IAM/KMS/workload-identity, Kubernetes/Helm/Gateway API, Terraform/IaC, and CI/CD/GitOps playbooks; aligned OpenTofu `.tofu`, `Containerfile`, `kind: Secret`, and `terraform.tfstate` detection with `cli/index.mjs` and `cli/doctor.mjs`.
+  - **Data (`sevia-data-security`):** Updated Go `pgx_v5` (`5.14.1`), PostgreSQL/MySQL/SQL Server/Redis/Valkey/MongoDB/ClickHouse/RabbitMQ/Kafka/ORM/Privacy-by-Code playbooks, replaced tautological permissive `USING (true) WITH CHECK (true)` RLS policy in `01-postgresql-mysql-hardening.md`, wrapped the `privacy.erasure_receipts` `UPDATE` inside a tenant-scoped `FORCE RLS` transaction in `privacy-by-code-pdp-gdpr.md`, and added 4 deterministic zero-FP rules (`data-guard.cjs` `30 -> 34/40`): `pg_role_bypassrls_or_server_file_priv` (`DAT-04`), `rabbitmq_guest_remote_access` (`DAT-01`), `mongo_server_side_js_operator` (`DAT-06`), and `clickhouse_empty_default_password` (`DAT-06`), plus 8 balanced corpus fixtures (`tests/corpus-data/` -> `64` cases; `368` total across all 5 platforms, `0` FP).
+- **Updated platform baselines (`skills/sevia-*-security/baselines.json`):**
+  - Bumped 9 verified patched floors (`0` downgrades): `node 26_active_lts` `26.15.1`, `livewire_4` `4.4.14`, `spring_boot_4` `4.0.11`, `spring_security_7` `7.0.10`, `spring_webmvc_7` `7.0.12`, `electron` `45.8.3`, `sparkle` `2.11.2`, `opentofu` `1.13.14`, and `pgx_v5` `5.14.1`, and refreshed manual-review metadata across all 5 platforms.
+- **Canonical release digests (`cli/release-hashes.json`):**
+  - Appended canonical SHA-256 tree digests for `v2.2.3` (`19` published releases verified).
+
+### Fixed
+- **5-guard ReDoS/quadratic DoS linearizations, parser bypasses & false positives (`audit-guard.cjs`, `mobile-guard.cjs`, `desktop-guard.cjs`, `cloud-guard.cjs`, `data-guard.cjs`):**
+  - Eliminated quadratic `O(N^2)` CPU stalls on adversarial large files (`cloud-guard.cjs` `isWildcardIamStatementAllow` `2,371 ms -> 15 ms` via per-file `boundsCache`/`iamLine` memo; `mobile-guard.cjs` `checkAndroidDynamicReceiverExported` `1,288 ms -> 15 ms` and `findEnclosingXmlStartTag` `578 ms -> 8 ms` via cached single-line XML tag parsing and local backward scans; added matching adversarial workloads to `tests/fuzz-guards.mjs`).
+  - Closed minified multi-statement JSON IAM wildcard Allow-after-Deny bypass in `cloud-guard.cjs`, added `.py` to `HASH_COMMENT_EXTS` and docstring-only masking in `maskPythonMultilineStrings()` so `validate` rejects Python `#`/docstring comments while accepting assigned triple-quoted policies, and ported JSX `https?://` preservation in `stripInlineComment()` to `cloud-guard.cjs` and `data-guard.cjs`.
+  - Fixed false positives on `tar.extractall(filter="data")` in `audit-guard.cjs` (`py_archive_extractall_unfiltered`) and JSX sibling-attribute backtracking on `rn_webview_allow_file_access` (`allowFileAccessFromFileURLs={false}`) and `android_webview_debug_enabled` in `mobile-guard.cjs`.
+  - Precompiled global regexes in `audit-guard.cjs`, stripped UTF-8 BOM in `audit-guard.cjs` `safeReadText()` and `cli/sarif.mjs` `readSafeLineForHash()`, added macOS (`darwin`) case-insensitive path confinement in `audit-guard.cjs`, `mobile-guard.cjs`, and `cli/doctor.mjs`, and enforced strict decimal/non-whitespace validation for `--root`, `--max-*`, and `--output` across all 5 guards and the CLI.
+- **Cross-skill deduplication precision, `--platform auto` / `--doctor` parity & SARIF scoring (`cli/index.mjs`, `cli/doctor.mjs`, `cli/sarif.mjs`, `README.md`, `tests/corpus/README.md`):**
+  - Narrowed `CROSS_SKILL_PRECEDENCE` to exact overlapping rule pairs so unrelated `MOB-*`/`DSK-*` alerts never silence live `SEC-02` secrets or `SEC-01` Node RCE, removed dead `SEC-10`/`SEC-12` entries, and added `desktop > mobile` deduplication on shared Rust FFI and Swift Keychain rules.
+  - Added `Package.swift` `.iOS`/`.macOS` auto-routing in `cli/index.mjs` and synced 8 `--doctor` vs `inventory` detection drifts in `cli/doctor.mjs` (K8s YAML, CFN/ARM templates, `.policy`/`.desktop`/`flatpak`, `docker-compose[._-]`, `network_security_config.xml`, and `Package.swift`).
+  - Classified `tf_kms_rotation_or_kv_purge_disabled`, `android_encrypted_prefs_deprecated`, and `flutter_deprecated_encrypted_prefs` as `HARDENING` (`note`/`4.5`) and promoted `CLD-07`, `CLD-08`, and `DAT-06` to `8.5` in `cli/sarif.mjs`.
+  - Synced documentation counts (`49` resources, `191/191` benchmark rules, `368` balanced corpus cases) across `README.md` and corpus READMEs.
+
 ## [2.2.3] - 2026-12-29
 
 ### Fixed
