@@ -3952,6 +3952,167 @@ try {
     "CLI rejects whitespace-only --output and web/mobile guards reject hex or whitespace-only --max-entries"
   );
 
+  // Phase A: CLI --compact inventory (single, multi, --output, SARIF compat, >64 KiB pipe) & --platform auto test/example exclusion
+  const compactCliDir = path.join(tmp, "compact-cli-repo");
+  fs.mkdirSync(path.join(compactCliDir, "src"), { recursive: true });
+  fs.mkdirSync(path.join(compactCliDir, "tests", "fixtures"), { recursive: true });
+  fs.mkdirSync(path.join(compactCliDir, "examples", "mobile", "android"), { recursive: true });
+  fs.writeFileSync(path.join(compactCliDir, "package.json"), '{"name":"web-only","dependencies":{"express":"^5.0.0"}}\n');
+  fs.writeFileSync(
+    path.join(compactCliDir, "src", "routes.ts"),
+    [
+      "app.get('/a', fn);",
+      "app.post('/b', fn);",
+      "app.put('/c', fn);",
+      "app.delete('/d', fn);",
+    ].join("\n") + "\n"
+  );
+  fs.writeFileSync(
+    path.join(compactCliDir, "tests", "fixtures", "mock.tf"),
+    'resource "aws_s3_bucket_acl" "x" { acl = "public-read" }\n'
+  );
+  fs.writeFileSync(
+    path.join(compactCliDir, "examples", "mobile", "android", "AndroidManifest.xml"),
+    '<manifest><application android:allowBackup="true"/></manifest>\n'
+  );
+  const autoCleanCompact = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", compactCliDir, "--platform", "auto", "--compact"],
+    { encoding: "utf8" }
+  );
+  const autoCleanPretty = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", compactCliDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const autoCompactJson = JSON.parse(autoCleanCompact.stdout || "{}");
+  assert(
+    autoCleanCompact.status === 0 &&
+      !autoCompactJson.platforms &&
+      autoCompactJson.compact === true &&
+      !autoCleanCompact.stdout.trim().includes("\n") &&
+      autoCleanCompact.stdout.length < autoCleanPretty.stdout.length &&
+      autoCompactJson.entry_points.some((ep) => ep.file === "src/routes.ts" && ep.lines.length === 4) &&
+      Array.isArray(autoCompactJson.coverage?.excluded_platform_signals) &&
+      autoCompactJson.coverage.excluded_platform_signals.some(
+        (s) => s.platform === "cloud" && s.directories.includes("tests/fixtures")
+      ) &&
+      autoCompactJson.coverage.excluded_platform_signals.some(
+        (s) => s.platform === "mobile" && s.directories.includes("examples/mobile/android")
+      ) &&
+      autoCleanCompact.stderr.includes("Warning: --platform auto skipped platform(s)"),
+    "CLI --platform auto ignores test/fixture/example manifests for other platforms while warning on stderr and emitting coverage.excluded_platform_signals"
+  );
+
+  // Examples-only Terraform module repo (no root .tf or package.json): falls back to cloud guard instead of silently missing Terraform
+  const examplesOnlyTfDir = path.join(tmp, "examples-only-tf-module");
+  fs.mkdirSync(path.join(examplesOnlyTfDir, "examples", "complete"), { recursive: true });
+  fs.writeFileSync(
+    path.join(examplesOnlyTfDir, "examples", "complete", "main.tf"),
+    'resource "aws_s3_bucket_acl" "demo" {\n  acl = "public-read"\n}\n'
+  );
+  const examplesTfAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", examplesOnlyTfDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const examplesTfJson = JSON.parse(examplesTfAuto.stdout || "{}");
+  assert(
+    examplesTfAuto.status === 2 &&
+      examplesTfJson.platform === "cloud" &&
+      examplesTfJson.coverage?.auto_fallback_from_excluded_paths === true &&
+      examplesTfJson.coverage?.excluded_platform_signals?.some(
+        (s) => s.platform === "cloud" && s.directories.includes("examples/complete")
+      ) &&
+      examplesTfJson.red_flags.some((rf) => rf.file === "examples/complete/main.tf" && rf.rule === "CLD-03") &&
+      examplesTfAuto.stderr.includes("falling back to platform(s) detected only under test/fixture/example paths"),
+    "CLI --platform auto falls back to cloud guard with a clear warning when Terraform signals exist only under examples/"
+  );
+  const autoWithTests = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", compactCliDir, "--platform", "auto", "--include-tests", "--compact"],
+    { encoding: "utf8" }
+  );
+  const autoWithTestsJson = JSON.parse(autoWithTests.stdout || "{}");
+  assert(
+    autoWithTests.status === 0 &&
+      Array.isArray(autoWithTestsJson.platforms) &&
+      autoWithTestsJson.platforms.includes("cloud") &&
+      autoWithTestsJson.platforms.includes("mobile") &&
+      autoWithTestsJson.compact === true &&
+      !autoWithTests.stdout.trim().includes("\n") &&
+      autoWithTestsJson.results.web?.compact === true,
+    "CLI --platform auto --include-tests detects test/example platform manifests and aggregates --compact multi-platform JSON"
+  );
+  const directMobExample = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", path.join(compactCliDir, "examples", "mobile"), "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  assert(
+    directMobExample.status === 0 && JSON.parse(directMobExample.stdout || "{}").platform === "mobile",
+    "CLI --platform auto still routes directly targeted examples/mobile directory to mobile"
+  );
+  const compactOutFile = path.join(tmp, "compact-out.json");
+  const compactOutRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", compactCliDir, "--compact", "--output", compactOutFile],
+    { encoding: "utf8" }
+  );
+  const compactOutRaw = fs.existsSync(compactOutFile) ? fs.readFileSync(compactOutFile, "utf8") : "";
+  assert(
+    compactOutRes.status === 0 &&
+      !compactOutRaw.trim().includes("\n") &&
+      JSON.parse(compactOutRaw || "{}").compact === true,
+    "CLI inventory --compact --output writes minified grouped JSON file"
+  );
+  const compactSarifRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", compactCliDir, "--compact", "--format", "sarif"],
+    { encoding: "utf8" }
+  );
+  assert(
+    compactSarifRes.status === 0 && JSON.parse(compactSarifRes.stdout || "{}").version === "2.1.0",
+    "CLI inventory --compact --format sarif stays compatible and emits valid SARIF 2.1.0"
+  );
+  const badValidateCompact = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "validate", compactOutFile, "--compact"],
+    { encoding: "utf8" }
+  );
+  assert(badValidateCompact.status === 1, "CLI validate rejects unknown --compact flag with exit 1");
+
+  // Backpressured > 64 KiB piped stdout test for --compact
+  const bigCompactDir = path.join(tmp, "big-compact-pipe");
+  fs.mkdirSync(path.join(bigCompactDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(bigCompactDir, "package.json"), '{"name":"big","dependencies":{"express":"^5.0.0"}}\n');
+  for (let i = 0; i < 420; i++) {
+    fs.writeFileSync(
+      path.join(bigCompactDir, "src", `very_long_route_handler_module_name_for_pipe_flush_check_${String(i).padStart(4, "0")}.ts`),
+      "app.get('/a', fn);\napp.post('/b', fn);\nconst r = { rejectUnauthorized: false };\n"
+    );
+  }
+  const bigPipeHelper = [
+    'const { spawn } = require("node:child_process");',
+    'const child = spawn(process.execPath, [process.argv[1], "inventory", process.argv[2], "--platform", "web", "--compact", "--max-entries", "0", "--max-red-flags", "0", "--fail-on-red-flags"], { stdio: ["ignore", "pipe", "pipe"] });',
+    'const chunks = [];',
+    'child.stdout.on("data", (c) => { chunks.push(c); child.stdout.pause(); setTimeout(() => child.stdout.resume(), 5); });',
+    'child.on("close", (code) => { const raw = Buffer.concat(chunks).toString("utf8"); const parsed = JSON.parse(raw); console.log(JSON.stringify({ code, bytes: raw.length, compact: parsed.compact, files: parsed.returned_entry_files, flags: parsed.returned_red_flags })); });',
+  ].join(" ");
+  const bigPipeRes = spawnSync(process.execPath, ["-e", bigPipeHelper, path.join(ROOT, "cli", "index.mjs"), bigCompactDir], {
+    encoding: "utf8",
+  });
+  const bigPipeOut = bigPipeRes.status === 0 ? JSON.parse(bigPipeRes.stdout || "{}") : null;
+  assert(
+    bigPipeRes.status === 0 &&
+      bigPipeOut?.code === 2 &&
+      bigPipeOut?.bytes > 65536 &&
+      bigPipeOut?.compact === true &&
+      bigPipeOut?.files >= 420 &&
+      bigPipeOut?.flags === 420,
+    `CLI inventory --compact flushes >64 KiB backpressured piped stdout cleanly with exit 2 (got ${bigPipeOut?.bytes} bytes)`
+  );
+
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

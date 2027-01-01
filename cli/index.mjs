@@ -64,6 +64,8 @@ const DETECT_IGNORE_DIRS = new Set([
 const DETECT_BUILD_OUTPUT_DIRS = new Set(["dist", "build", "out", "target"]);
 const DETECT_BACKEND_SOURCE_EXTS = new Set([".py", ".php", ".twig", ".go"]);
 const DETECT_TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
+const DETECT_EXAMPLE_DIR_RE = /(?:^|\/)examples?(?:\/|$)/i;
+const DETECT_TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:go|rs|py|dart|sql|tf|tofu)$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php|kt|swift|cs|m|mm)$)/;
 const DETECT_MANIFEST_NAMES = new Set([
   "package.json",
   "Cargo.toml",
@@ -323,7 +325,7 @@ function printHelp(themeMode) {
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Audit Guard Subcommands"),
-      `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --format json|sarif, --output <file>, --fail-on-red-flags, --include-tests)`,
+      `${palette.accent("inventory [path]")}     Map entry points & red flags (--platform, --format json|sarif, --output <file>, --compact, --fail-on-red-flags, --include-tests)`,
       `${palette.accent("validate <file>")}      Validate structured findings JSON (--platform, --root <dir>, --require-snippet, --allow-unverified-locations)`,
       `${palette.accent("self-test")}            Run built-in unit tests across web, mobile, desktop, cloud, and data guards`,
       `${palette.accent("--platform <mode>")}    Guard target: auto | web | mobile | desktop | cloud | data | all (default: auto)`,
@@ -889,7 +891,7 @@ function printGuardHelp() {
   console.error(
     [
       "Usage:",
-      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|cloud|data|all] [--format json|sarif] [--output <file>] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--include-tests] [--fail-on-red-flags]",
+      "  npx sevia inventory [targetDir] [--platform auto|web|mobile|desktop|cloud|data|all] [--format json|sarif] [--output <file>] [--max-entries <N>] [--max-red-flags <N>] [--max-files <N>] [--compact] [--include-tests] [--fail-on-red-flags]",
       "  npx sevia validate <findings.json> [--platform auto|web|mobile|desktop|cloud|data] --root <dir> [--require-snippet] [--allow-unverified-locations]",
       "  npx sevia self-test [--platform auto|web|mobile|desktop|cloud|data|all]",
     ].join("\n")
@@ -1022,14 +1024,28 @@ function writeSafeOutputFile(outputPath, content) {
   return resolved;
 }
 
-function detectTargetPlatforms(targetDir) {
-  const root = path.resolve(targetDir || ".");
+function scanPlatformsInRoot(root, { includeTests = false } = {}) {
   const found = { web: false, mobile: false, desktop: false, cloud: false, data: false };
+  const dirsByPlatform = {
+    web: new Set(),
+    mobile: new Set(),
+    desktop: new Set(),
+    cloud: new Set(),
+    data: new Set(),
+  };
   let hasNonMacosXcodeProj = false;
+  let nonMacosXcodeDir = ".";
   let hasMacosPlist = false;
   let hasIosPlist = false;
   let hasRootIosLock = false;
   let hasNonIosEntitlements = false;
+  let nonIosEntitlementsDir = ".";
+
+  const mark = (platform, relPath) => {
+    found[platform] = true;
+    const rawDir = relPath ? path.posix.dirname(relPath) : ".";
+    dirsByPlatform[platform].add(sanitizeDisplayPath(rawDir === "" ? "." : rawDir));
+  };
 
   function scan(dir, depth) {
     if (depth > 6) return;
@@ -1049,9 +1065,10 @@ function detectTargetPlatforms(targetDir) {
       const inMacosDir = MACOS_PATH_RE.test(rel);
       if (entry.isDirectory()) {
         if (INSTALLED_SKILLS_DIR_RE.test(rel)) continue;
-        if (entry.name === "src-tauri" || entry.name === "flatpak" || entry.name === "macos") found.desktop = true;
-        if (entry.name === "supabase") found.web = true;
-        if (entry.name === "migrations" || entry.name === "prisma") found.data = true;
+        if (!includeTests && (DETECT_TEST_DIR_RE.test(rel) || DETECT_EXAMPLE_DIR_RE.test(rel))) continue;
+        if (entry.name === "src-tauri" || entry.name === "flatpak" || entry.name === "macos") mark("desktop", `${rel}/_`);
+        if (entry.name === "supabase") mark("web", `${rel}/_`);
+        if (entry.name === "migrations" || entry.name === "prisma") mark("data", `${rel}/_`);
         if (
           entry.name === "android" ||
           entry.name === "ios" ||
@@ -1059,7 +1076,7 @@ function detectTargetPlatforms(targetDir) {
           entry.name === "iosMain" ||
           (entry.name === "apple" && /(?:^|\/)gen\/apple$/i.test(rel))
         ) {
-          found.mobile = true;
+          mark("mobile", `${rel}/_`);
         }
         if ((entry.name.endsWith(".xcodeproj") || entry.name.endsWith(".xcworkspace")) && !inMacosDir) {
           let xcodeIsMacosOnly = false;
@@ -1067,16 +1084,20 @@ function detectTargetPlatforms(targetDir) {
             const pbx = readSmallRegularFile(path.join(full, "project.pbxproj"));
             if (pbx && /\bSDKROOT\s*=\s*macosx\b/.test(pbx) && !/\bSDKROOT\s*=\s*iphoneos\b/.test(pbx)) {
               xcodeIsMacosOnly = true;
-              found.desktop = true;
+              mark("desktop", `${rel}/_`);
             }
           }
-          if (!xcodeIsMacosOnly) hasNonMacosXcodeProj = true;
+          if (!xcodeIsMacosOnly) {
+            hasNonMacosXcodeProj = true;
+            nonMacosXcodeDir = rel;
+          }
         }
         scan(full, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;
       const name = entry.name;
+      if (!includeTests && DETECT_TEST_FILE_RE.test(name)) continue;
       const inIos = IOS_PATH_RE.test(rel);
       const inMacos = inMacosDir;
       const inTauriNonApple = /(?:^|\/)src-tauri\//i.test(rel) && !/(?:^|\/)gen\/apple\//i.test(rel);
@@ -1087,7 +1108,7 @@ function detectTargetPlatforms(targetDir) {
         name === "eas.json" ||
         /^capacitor\.config\.(?:ts|js|mjs|cjs|mts|cts|json)$/i.test(name)
       ) {
-        found.mobile = true;
+        mark("mobile", rel);
       }
       if (/^build\.gradle(?:\.kts)?$/i.test(name) || name === "libs.versions.toml") {
         const rawGradle = readSmallRegularFile(full);
@@ -1101,10 +1122,10 @@ function detectTargetPlatforms(targetDir) {
               rawGradle
             );
           if (isKmpGradle || isAndroidGradle) {
-            found.mobile = true;
+            mark("mobile", rel);
           }
           if (JVM_DESKTOP_MANIFEST_RE.test(rawGradle)) {
-            found.desktop = true;
+            mark("desktop", rel);
           }
           if (
             name !== "libs.versions.toml" &&
@@ -1115,66 +1136,69 @@ function detectTargetPlatforms(targetDir) {
                 !isKmpGradle &&
                 /\b(?:id\s*\(\s*["']java(?:-library)?["']\s*\)|apply\s+plugin:\s*['"]java(?:-library)?['"])/.test(rawGradle)))
           ) {
-            found.web = true;
+            mark("web", rel);
           }
         }
       }
       if ((name === "PrivacyInfo.xcprivacy" || name === "Podfile") && !inMacos) {
         hasRootIosLock = true;
-        found.mobile = true;
+        mark("mobile", rel);
       }
       if (name === "Package.swift") {
         const rawSwiftPkg = readSmallRegularFile(full);
         if (rawSwiftPkg) {
           const isIosPkg = /\.iOS\s*\(|\bUIKit\b/.test(rawSwiftPkg);
           const isMacosPkg = /\.macOS\s*\(|\bAppKit\b/.test(rawSwiftPkg);
-          if (isIosPkg) found.mobile = true;
-          if (isMacosPkg && !isIosPkg) found.desktop = true;
+          if (isIosPkg) mark("mobile", rel);
+          if (isMacosPkg && !isIosPkg) mark("desktop", rel);
         }
       }
       if (INFO_PLIST_RE.test(name) && !inTauriNonApple) {
         if (inMacos) {
           hasMacosPlist = true;
-          found.desktop = true;
+          mark("desktop", rel);
         } else if (inIos) {
           hasIosPlist = true;
-          found.mobile = true;
+          mark("mobile", rel);
         } else {
           const rawPlist = readSmallRegularFile(full);
           if (rawPlist && MACOS_PLIST_CONTENT_RE.test(rawPlist) && !IOS_PLIST_CONTENT_RE.test(rawPlist)) {
             hasMacosPlist = true;
-            found.desktop = true;
+            mark("desktop", rel);
           } else {
             hasIosPlist = true;
-            found.mobile = true;
+            mark("mobile", rel);
           }
         }
       }
       if (/^app\.config\.(?:js|ts|mjs|cjs|mts|cts)$/i.test(name)) {
         const rawCfg = readSmallRegularFile(full);
         if (rawCfg && /\b(?:expo|ExpoConfig|ConfigContext|react-native|eas)\b/i.test(rawCfg)) {
-          found.mobile = true;
+          mark("mobile", rel);
         }
       }
       if (name.endsWith(".entitlements") && !inIos) {
-        if (inMacos) found.desktop = true;
-        else hasNonIosEntitlements = true;
+        if (inMacos) mark("desktop", rel);
+        else {
+          hasNonIosEntitlements = true;
+          nonIosEntitlementsDir = rel;
+        }
       }
       if (name.endsWith(".manifest")) {
         const rawManifest = readSmallRegularFile(full);
-        if (rawManifest && WIN_MANIFEST_CONTENT_RE.test(rawManifest)) found.desktop = true;
+        if (rawManifest && WIN_MANIFEST_CONTENT_RE.test(rawManifest)) mark("desktop", rel);
       }
       if (name.endsWith(".csproj")) {
         const rawCsproj = readSmallRegularFile(full);
-        if (rawCsproj && CSPROJ_DESKTOP_RE.test(rawCsproj)) found.desktop = true;
+        if (rawCsproj && CSPROJ_DESKTOP_RE.test(rawCsproj)) mark("desktop", rel);
       }
       if (name === "CMakeLists.txt") {
         const rawCmake = readSmallRegularFile(full);
-        if (rawCmake && QT_CMAKE_RE.test(rawCmake)) found.desktop = true;
+        if (rawCmake && QT_CMAKE_RE.test(rawCmake)) mark("desktop", rel);
       }
       if (name.endsWith(".pro")) {
         const rawPro = readSmallRegularFile(full);
-        if (rawPro && QT_PRO_RE.test(rawPro)) found.desktop = true;
+        if (rawPro && QT_PRO_RE.test(rawPro)) mark("desktop", rel);
       }
       if (
         TAURI_CONF_RE.test(name) ||
@@ -1192,7 +1216,7 @@ function detectTargetPlatforms(targetDir) {
         /(?:^|\/)(?:windows|linux)\/CMakeLists\.txt$/i.test(rel) ||
         /(?:^|\/)flatpak\/.+\.(?:json|ya?ml)$|(?:^|\/)flatpak[^/]*\.(?:json|ya?ml)$/i.test(rel)
       ) {
-        found.desktop = true;
+        mark("desktop", rel);
       }
       if (
         name.endsWith(".tf") ||
@@ -1222,41 +1246,41 @@ function detectTargetPlatforms(targetDir) {
         COMPOSE_FILE_RE.test(name) ||
         /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)
       ) {
-        found.cloud = true;
+        mark("cloud", rel);
       }
       if (!found.desktop && REVERSE_DNS_FLATPAK_RE.test(name)) {
         const rawFlatpak = readSmallRegularFile(full);
         if (rawFlatpak && FLATPAK_ID_KEY_RE.test(rawFlatpak) && FLATPAK_FINISH_ARGS_RE.test(rawFlatpak)) {
-          found.desktop = true;
+          mark("desktop", rel);
         }
       }
       if (!found.desktop && name === "go.mod") {
         const rawGoMod = readSmallRegularFile(full);
         if (rawGoMod && /\bgithub\.com\/wailsapp\/wails(?:\/v[23])?\b/.test(rawGoMod)) {
-          found.desktop = true;
+          mark("desktop", rel);
         }
       }
       if (name === "pyproject.toml" || /^requirements.*\.txt$/i.test(name)) {
         const rawPy = readSmallRegularFile(full);
         if (rawPy) {
           if (!found.desktop && PY_DESKTOP_MANIFEST_RE.test(rawPy)) {
-            found.desktop = true;
+            mark("desktop", rel);
           }
           if (!found.data && DATA_PY_MANIFEST_RE.test(rawPy)) {
-            found.data = true;
+            mark("data", rel);
           }
         }
       }
       if (!found.desktop && name.endsWith(".spec")) {
         const rawSpec = readSmallRegularFile(full);
         if (rawSpec && /\bAnalysis\s*\(/.test(rawSpec) && /\b(?:EXE|PYZ)\s*\(/.test(rawSpec)) {
-          found.desktop = true;
+          mark("desktop", rel);
         }
       }
       if (!found.desktop && name === "pom.xml") {
         const rawPom = readSmallRegularFile(full);
         if (rawPom && JVM_DESKTOP_MANIFEST_RE.test(rawPom)) {
-          found.desktop = true;
+          mark("desktop", rel);
         }
       }
       if (
@@ -1264,11 +1288,11 @@ function detectTargetPlatforms(targetDir) {
         (COMPOSE_FILE_RE.test(name) ||
           name.endsWith(".service") ||
           (name.startsWith(".env") && !ENV_TEMPLATE_FILE_RE.test(name)) ||
-          ((name.endsWith(".sh") || name.endsWith(".bash")) && !DETECT_TEST_DIR_RE.test(rel)))
+          ((name.endsWith(".sh") || name.endsWith(".bash")) && (includeTests || !DETECT_TEST_DIR_RE.test(rel))))
       ) {
         const rawOllama = readSmallRegularFile(full);
         if (rawOllama && OLLAMA_DESKTOP_CONTENT_RE.test(rawOllama)) {
-          found.desktop = true;
+          mark("desktop", rel);
         }
       }
       if (name.endsWith(".yml") || name.endsWith(".yaml")) {
@@ -1276,10 +1300,10 @@ function detectTargetPlatforms(targetDir) {
           const rawYaml = readSmallRegularFile(full);
           if (rawYaml) {
             if (!found.cloud && (isCloudK8sYamlContent(rawYaml) || CFN_CONTENT_RE.test(rawYaml))) {
-              found.cloud = true;
+              mark("cloud", rel);
             }
             if (!found.data && DATA_YAML_OR_PROPS_CONTENT_RE.test(rawYaml)) {
-              found.data = true;
+              mark("data", rel);
             }
           }
         }
@@ -1287,25 +1311,25 @@ function detectTargetPlatforms(targetDir) {
       if (!found.data && name.endsWith(".properties")) {
         const rawProps = readSmallRegularFile(full);
         if (rawProps && DATA_YAML_OR_PROPS_CONTENT_RE.test(rawProps)) {
-          found.data = true;
+          mark("data", rel);
         }
       }
       if (!found.data && /^users[^/]*\.xml$/i.test(name)) {
         const rawXml = readSmallRegularFile(full);
         if (rawXml && /<(?:clickhouse|yandex)>/i.test(rawXml)) {
-          found.data = true;
+          mark("data", rel);
         }
       }
       if (!found.data && name === "advanced.config") {
         const rawAdv = readSmallRegularFile(full);
         if (rawAdv && /\bloopback_users\b/i.test(rawAdv)) {
-          found.data = true;
+          mark("data", rel);
         }
       }
       if (name.endsWith(".json") && !found.cloud) {
         const rawJson = readSmallRegularFile(full);
         if (rawJson && (CFN_CONTENT_RE.test(rawJson) || ARM_CONTENT_RE.test(rawJson))) {
-          found.cloud = true;
+          mark("cloud", rel);
         }
       }
       if (
@@ -1334,9 +1358,9 @@ function detectTargetPlatforms(targetDir) {
         name === "dbt_project.yml" ||
         name === "dbt_project.yaml" ||
         name.endsWith(".acl") ||
-        (name.endsWith(".sql") && !DETECT_TEST_DIR_RE.test(rel))
+        (name.endsWith(".sql") && (includeTests || !DETECT_TEST_DIR_RE.test(rel)))
       ) {
-        found.data = true;
+        mark("data", rel);
       }
       if (
         name.startsWith("next.config.") ||
@@ -1350,32 +1374,32 @@ function detectTargetPlatforms(targetDir) {
         name === "go.mod" ||
         name === "composer.json" ||
         name === "pom.xml" ||
-        (name.endsWith(".astro") && !DETECT_TEST_DIR_RE.test(rel)) ||
-        (DETECT_BACKEND_SOURCE_EXTS.has(path.extname(name).toLowerCase()) && !DETECT_TEST_DIR_RE.test(rel))
+        (name.endsWith(".astro") && (includeTests || !DETECT_TEST_DIR_RE.test(rel))) ||
+        (DETECT_BACKEND_SOURCE_EXTS.has(path.extname(name).toLowerCase()) && (includeTests || !DETECT_TEST_DIR_RE.test(rel)))
       ) {
-        found.web = true;
+        mark("web", rel);
       }
       if (name === "Cargo.toml" && !/(?:^|\/)src-tauri\//i.test(rel)) {
         try {
           const rawCargo = readSmallRegularFile(full);
           if (rawCargo) {
             const info = classifyCargoToml(rawCargo);
-            if (info.hasDesktopGui) found.desktop = true;
-            if (info.hasWebBackend) found.web = true;
-            if (info.hasMobileFfi) found.mobile = true;
+            if (info.hasDesktopGui) mark("desktop", rel);
+            if (info.hasWebBackend) mark("web", rel);
+            if (info.hasMobileFfi) mark("mobile", rel);
             if (!info.hasDesktopGui && !info.hasWebBackend && !info.hasMobileFfi && !info.isVirtualWorkspace) {
-              found.web = true;
+              mark("web", rel);
             }
           }
         } catch {
-          found.web = true;
+          mark("web", rel);
         }
       }
       if (name === "app.json") {
         try {
           const rawApp = readSmallRegularFile(full);
           const parsed = rawApp ? JSON.parse(rawApp) : null;
-          if (parsed && (parsed.expo || parsed.displayName)) found.mobile = true;
+          if (parsed && (parsed.expo || parsed.displayName)) mark("mobile", rel);
         } catch {
           // ignore malformed app.json
         }
@@ -1405,10 +1429,10 @@ function detectTargetPlatforms(targetDir) {
                 depKeys.some((k) => k.startsWith("@aws-cdk/") || k.startsWith("@pulumi/"))
             );
             const isDataPkg = DATA_NODE_PKG_DEPS.some((k) => Boolean(deps[k]));
-            if (isRnOrExpo || isCapacitor) found.mobile = true;
-            if (isDesktopPkg) found.desktop = true;
-            if (isCloudPkg) found.cloud = true;
-            if (isDataPkg) found.data = true;
+            if (isRnOrExpo || isCapacitor) mark("mobile", rel);
+            if (isDesktopPkg) mark("desktop", rel);
+            if (isCloudPkg) mark("cloud", rel);
+            if (isDataPkg) mark("data", rel);
             const isExplicitWeb = Boolean(
               deps.next ||
                 deps.vite ||
@@ -1458,23 +1482,58 @@ function detectTargetPlatforms(targetDir) {
               !pkg.bin &&
               Object.keys(pkg.dependencies || {}).length === 0;
             if (isExplicitWeb || (!isRnOrExpo && !isCapacitor && !isDesktopPkg && !isCloudPkg && !isWorkspaceContainer)) {
-              found.web = true;
+              mark("web", rel);
             }
           }
         } catch {
-          found.web = true;
+          mark("web", rel);
         }
       }
     }
   }
 
   scan(root, 0);
-  if (hasNonMacosXcodeProj && !hasMacosPlist) found.mobile = true;
+  if (hasNonMacosXcodeProj && !hasMacosPlist) mark("mobile", `${nonMacosXcodeDir}/_`);
   if (hasNonIosEntitlements && (hasMacosPlist || !(hasIosPlist || hasRootIosLock))) {
-    found.desktop = true;
+    mark("desktop", nonIosEntitlementsDir);
   }
-  const selected = GUARD_ORDER.filter((p) => found[p]);
-  return selected.length > 0 ? selected : ["web"];
+  return {
+    platforms: GUARD_ORDER.filter((p) => found[p]),
+    dirsByPlatform,
+  };
+}
+
+function detectTargetPlatformsWithDiagnostics(targetDir, { includeTests = false } = {}) {
+  const root = path.resolve(targetDir || ".");
+  const primary = scanPlatformsInRoot(root, { includeTests });
+  if (includeTests) {
+    return {
+      platforms: primary.platforms.length > 0 ? primary.platforms : ["web"],
+      excludedPlatforms: [],
+      fellBackToExcluded: false,
+    };
+  }
+  const all = scanPlatformsInRoot(root, { includeTests: true });
+  const primarySet = new Set(primary.platforms);
+  const excludedPlatforms = all.platforms
+    .filter((p) => !primarySet.has(p))
+    .map((p) => ({
+      platform: p,
+      directories: [...all.dirsByPlatform[p]].sort().slice(0, 10),
+    }));
+
+  if (primary.platforms.length === 0 && excludedPlatforms.length > 0) {
+    return {
+      platforms: excludedPlatforms.map((e) => e.platform),
+      excludedPlatforms,
+      fellBackToExcluded: true,
+    };
+  }
+  return {
+    platforms: primary.platforms.length > 0 ? primary.platforms : ["web"],
+    excludedPlatforms,
+    fellBackToExcluded: false,
+  };
 }
 
 function extractInventoryTarget(rest) {
@@ -1642,10 +1701,37 @@ function runGuardSubcommand(rawArgs) {
 
   // inventory
   const targetDir = extractInventoryTarget(rest);
+  const includeTests = rest.includes("--include-tests");
+  const compact = rest.includes("--compact");
+  const autoDetect =
+    platform === "auto"
+      ? detectTargetPlatformsWithDiagnostics(targetDir, { includeTests })
+      : null;
   const activePlatforms =
-    platform === "all" ? GUARD_ORDER : platform === "auto" ? detectTargetPlatforms(targetDir) : [platform];
+    platform === "all"
+      ? GUARD_ORDER
+      : platform === "auto"
+        ? autoDetect.platforms
+        : [platform];
+  const excludedPlatformSignals = autoDetect ? autoDetect.excludedPlatforms : [];
+  const fellBackToExcluded = autoDetect ? autoDetect.fellBackToExcluded : false;
 
-  if (activePlatforms.length === 1 && format === "json" && !outputPath) {
+  if (excludedPlatformSignals.length > 0) {
+    const summary = excludedPlatformSignals
+      .map((e) => `${e.platform} (${e.directories.join(", ")})`)
+      .join("; ");
+    if (fellBackToExcluded) {
+      console.error(
+        `Warning: --platform auto found no top-level platform signals; falling back to platform(s) detected only under test/fixture/example paths: ${summary}. Pass --include-tests to also scan red flags inside test/fixture files.`
+      );
+    } else {
+      console.error(
+        `Warning: --platform auto skipped platform(s) detected only under test/fixture/example paths: ${summary}. Pass --include-tests or --platform <name> to scan them.`
+      );
+    }
+  }
+
+  if (activePlatforms.length === 1 && format === "json" && !outputPath && excludedPlatformSignals.length === 0) {
     const res = spawnSync(process.execPath, [GUARD_SCRIPTS[activePlatforms[0]], "inventory", ...rest], {
       stdio: "inherit",
     });
@@ -1693,7 +1779,9 @@ function runGuardSubcommand(rawArgs) {
             null,
             2
           )
-        : JSON.stringify(payload, null, 2);
+        : compact
+          ? JSON.stringify(payload)
+          : JSON.stringify(payload, null, 2);
     if (outputPath) {
       try {
         const writtenPath = writeSafeOutputFile(outputPath, `${serialized}\n`);
@@ -1729,6 +1817,13 @@ function runGuardSubcommand(rawArgs) {
       return;
     }
     const parsed = JSON.parse(res.stdout);
+    if (excludedPlatformSignals.length > 0 && parsed && typeof parsed === "object") {
+      if (!parsed.coverage || typeof parsed.coverage !== "object") parsed.coverage = {};
+      parsed.coverage.excluded_platform_signals = excludedPlatformSignals;
+      if (fellBackToExcluded) {
+        parsed.coverage.auto_fallback_from_excluded_paths = true;
+      }
+    }
     emitInventoryPayload(parsed, Number(parsed.total_red_flags || 0), p);
     return;
   }
@@ -1773,6 +1868,13 @@ function runGuardSubcommand(rawArgs) {
   const aggregated = {
     target: sanitizeDisplayPath(path.resolve(targetDir || ".")),
     platforms: activePlatforms,
+    ...(compact ? { compact: true } : {}),
+    ...(excludedPlatformSignals.length > 0
+      ? {
+          excluded_platform_signals: excludedPlatformSignals,
+          ...(fellBackToExcluded ? { auto_fallback_from_excluded_paths: true } : {}),
+        }
+      : {}),
     total_files_walked: totalFilesWalked,
     total_files_scanned: totalFilesScanned,
     files_scanned_by_platform: filesScannedByPlatform,
