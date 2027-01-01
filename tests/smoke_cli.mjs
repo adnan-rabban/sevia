@@ -814,6 +814,52 @@ try {
     "pure Android repo with .java files routes to mobile-only without triggering web"
   );
 
+  // Gradle Java/Spring Boot backend with Dockerfile must route to web + cloud (never drop web)
+  const gradleSpringDir = path.join(tmp, "gradle-spring-boot");
+  fs.mkdirSync(path.join(gradleSpringDir, "src", "main", "java"), { recursive: true });
+  fs.writeFileSync(
+    path.join(gradleSpringDir, "build.gradle.kts"),
+    'plugins { id("org.springframework.boot") version "4.0.11"; java }\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(gradleSpringDir, "src", "main", "java", "App.java"),
+    "import java.io.ObjectInputStream;\npublic class App { Object x = new ObjectInputStream(null); }\n",
+    "utf8"
+  );
+  fs.writeFileSync(path.join(gradleSpringDir, "Dockerfile"), "FROM eclipse-temurin:21-jre\n", "utf8");
+  const gradleSpringAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", gradleSpringDir, "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const gradleSpringJson = JSON.parse(gradleSpringAuto.stdout);
+  assert(
+    gradleSpringAuto.status === 2 &&
+      Array.isArray(gradleSpringJson.platforms) &&
+      gradleSpringJson.platforms.includes("web") &&
+      gradleSpringJson.platforms.includes("cloud") &&
+      gradleSpringJson.results?.web?.red_flags?.some((rf) => rf.id === "java_unsafe_deserialization"),
+    "Gradle Spring Boot repo with Dockerfile routes to web + cloud and detects Java red flags"
+  );
+
+  // Doctor parity for next.config.cjs and compose.yaml
+  const doctorParityDir = path.join(tmp, "doctor-web-parity");
+  fs.mkdirSync(doctorParityDir, { recursive: true });
+  fs.writeFileSync(path.join(doctorParityDir, "next.config.cjs"), "module.exports = {};\n", "utf8");
+  fs.writeFileSync(path.join(doctorParityDir, "compose.yaml"), "services:\n  app:\n    image: node:26\n", "utf8");
+  const doctorParityOut = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", doctorParityDir],
+    { encoding: "utf8" }
+  );
+  assert(
+    doctorParityOut.status === 0 &&
+      doctorParityOut.stdout.includes("Next.js") &&
+      doctorParityOut.stdout.includes("Docker"),
+    "doctor detects Next.js from next.config.cjs and Docker from compose.yaml"
+  );
+
   // Avalonia .csproj & Qt .qml auto-detect in CLI inventory and --doctor
   const avaloniaDir = path.join(tmp, "avalonia-desktop");
   fs.mkdirSync(avaloniaDir, { recursive: true });
@@ -3222,6 +3268,688 @@ try {
   assert(
     ollamaSafeComposeRes.status === 0 && JSON.parse(ollamaSafeComposeRes.stdout || "{}").total_red_flags === 0,
     "CLI inventory --platform auto exits 0 with 0 red flags on loopback-pinned Ollama docker-compose.yml"
+  );
+
+  // Mobile CLI/doctor parity: AGP 8+ library -> mobile (not web/Java), pure macOS SwiftPM/Xcode -> desktop (not mobile), hybrid Expo+Supabase dedup (MOB-01 > SEC-35), --root=<dir>
+  const agpLibDir = path.join(tmp, "agp8-android-lib");
+  fs.mkdirSync(agpLibDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(agpLibDir, "build.gradle.kts"),
+    'plugins { id("com.android.library") }\nandroid { namespace = "com.example.lib" }\n',
+    "utf8"
+  );
+  const agpLibInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", agpLibDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const agpLibJson = JSON.parse(agpLibInv.stdout || "{}");
+  assert(
+    agpLibInv.status === 0 && agpLibJson.platform === "mobile",
+    "AGP 8+ Android library build.gradle.kts without AndroidManifest.xml auto-routes to mobile (not web)"
+  );
+  const agpLibDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", agpLibDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    agpLibDoc.status === 0 && agpLibDoc.stdout.includes("Mobile") && !/\bJava\b/.test(agpLibDoc.stdout),
+    "doctor detects AGP 8+ Android library as Mobile without mislabeling it as Java backend"
+  );
+
+  const macSwiftUiDir = path.join(tmp, "macos-swiftui-only");
+  fs.mkdirSync(path.join(macSwiftUiDir, "MyMacApp.xcodeproj"), { recursive: true });
+  fs.writeFileSync(
+    path.join(macSwiftUiDir, "Package.swift"),
+    '// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: "Desk", platforms: [.macOS(.v14)])\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(macSwiftUiDir, "MyMacApp.xcodeproj", "project.pbxproj"),
+    "buildSettings = { GENERATE_INFOPLIST_FILE = YES; SDKROOT = macosx; };\n",
+    "utf8"
+  );
+  const macSwiftUiInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", macSwiftUiDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const macSwiftUiJson = JSON.parse(macSwiftUiInv.stdout || "{}");
+  assert(
+    macSwiftUiInv.status === 0 && macSwiftUiJson.platform === "desktop",
+    "modern macOS SwiftUI .xcodeproj (SDKROOT = macosx) and macOS-only Package.swift route to desktop (not mobile)"
+  );
+  const macSwiftUiDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", macSwiftUiDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    macSwiftUiDoc.status === 0 && macSwiftUiDoc.stdout.includes("Desktop") && !/\bMobile\b/.test(macSwiftUiDoc.stdout),
+    "doctor classifies macOS-only Package.swift and SDKROOT=macosx .xcodeproj as Desktop, not Mobile"
+  );
+
+  const hybridExpoSupaDir = path.join(tmp, "hybrid-expo-supabase");
+  fs.mkdirSync(path.join(hybridExpoSupaDir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(hybridExpoSupaDir, "package.json"),
+    JSON.stringify({ dependencies: { expo: "^58.0.0", "@supabase/supabase-js": "^2.50.0" } }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(hybridExpoSupaDir, "src", "env.ts"),
+    "export const k = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;\n",
+    "utf8"
+  );
+  const hybridExpoSupaInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", hybridExpoSupaDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const hybridExpoSupaJson = JSON.parse(hybridExpoSupaInv.stdout || "{}");
+  assert(
+    hybridExpoSupaInv.status === 0 &&
+      hybridExpoSupaJson.total_red_flags === 1 &&
+      hybridExpoSupaJson.superseded_red_flags >= 1 &&
+      hybridExpoSupaJson.results.mobile.red_flags.some((rf) => rf.rule === "MOB-01" && !rf.superseded_by) &&
+      hybridExpoSupaJson.results.web.red_flags.every((rf) => Boolean(rf.superseded_by)),
+    "hybrid Expo + Supabase repo deduplicates web SEC-35 under mobile MOB-01 on the same line"
+  );
+
+  const mobValidateFindings = path.join(tmp, "mob-eq-root.json");
+  fs.writeFileSync(
+    mobValidateFindings,
+    JSON.stringify({
+      findings: [
+        {
+          id: "M-EQ-1",
+          rule: "MOB-01",
+          status: "EXPLOITABLE",
+          severity: "HIGH",
+          location: "src/env.ts:1",
+          code_snippet: "export const k = process.env.EXPO_PUBLIC_STRIPE_SECRET_KEY;",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "Mobile JS bundle reads EXPO_PUBLIC_STRIPE_SECRET_KEY",
+            data_flow: "Metro inlines private Stripe secret directly into APK/IPA bundle",
+            failed_control: "No backend proxy isolating private server API key from client bundle",
+            impact: "Any user extracts Stripe secret key from installed app package",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const mobEqRootRes = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, "skills", "sevia-mobile-security", "scripts", "mobile-guard.cjs"),
+      "validate",
+      mobValidateFindings,
+      `--root=${hybridExpoSupaDir}`,
+      "--require-snippet",
+    ],
+    { encoding: "utf8" }
+  );
+  assert(
+    mobEqRootRes.status === 0 && JSON.parse(mobEqRootRes.stdout || "{}").valid === true,
+    "mobile-guard.cjs validate supports --root=<dir> equals syntax"
+  );
+
+  // Desktop CLI/doctor parity: Sparkle Info.plist -> desktop (not mobile), Ollama network_mode: host dedup (DSK-06 > CLD-05), tauri.conf.toml, Wails go.mod, root Flatpak, desktop-guard --root= & empty --max-entries rejection
+  const sparklePlistDir = path.join(tmp, "sparkle-macos-plist");
+  fs.mkdirSync(sparklePlistDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(sparklePlistDir, "Info.plist"),
+    '<plist><dict><key>SUFeedURL</key><string>http://updates.example.com/appcast.xml</string></dict></plist>\n',
+    "utf8"
+  );
+  const sparkleAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", sparklePlistDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  const sparkleJson = JSON.parse(sparkleAuto.stdout || "{}");
+  assert(
+    sparkleAuto.status === 2 &&
+      sparkleJson.platform === "desktop" &&
+      sparkleJson.red_flags.some((rf) => rf.id === "macos_sparkle_http_feed"),
+    `Sparkle Info.plist auto-routes to desktop and flags macos_sparkle_http_feed (got status=${sparkleAuto.status} platform=${sparkleJson.platform})`
+  );
+  const sparkleDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", sparklePlistDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    sparkleDoc.status === 0 && sparkleDoc.stdout.includes("Desktop") && !sparkleDoc.stdout.includes("Mobile"),
+    "doctor classifies Sparkle Info.plist repo as Desktop (not Mobile)"
+  );
+
+  const ollamaHostNetDir = path.join(tmp, "ollama-hostnet-dedup");
+  fs.mkdirSync(ollamaHostNetDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ollamaHostNetDir, "docker-compose.yml"),
+    "services:\n  ollama:\n    image: ollama/ollama:latest\n    network_mode: host\n",
+    "utf8"
+  );
+  const ollamaHostNetInv = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", ollamaHostNetDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const ollamaHostNetJson = JSON.parse(ollamaHostNetInv.stdout || "{}");
+  assert(
+    ollamaHostNetInv.status === 0 &&
+      ollamaHostNetJson.total_red_flags === 1 &&
+      ollamaHostNetJson.superseded_red_flags === 1 &&
+      ollamaHostNetJson.results.desktop.red_flags.some((rf) => rf.rule === "DSK-06" && !rf.superseded_by) &&
+      ollamaHostNetJson.results.cloud.red_flags.every((rf) => Boolean(rf.superseded_by && rf.superseded_by.rule === "DSK-06")),
+    "Ollama Compose network_mode: host deduplicates cloud CLD-05 under desktop DSK-06 on the same line"
+  );
+
+  const wailsTomlDir = path.join(tmp, "wails-gomod-desktop");
+  fs.mkdirSync(wailsTomlDir, { recursive: true });
+  fs.writeFileSync(path.join(wailsTomlDir, "go.mod"), "module demo\nrequire github.com/wailsapp/wails/v2 v2.10.0\n", "utf8");
+  const wailsGoModAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", wailsTomlDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const wailsGoModJson = JSON.parse(wailsGoModAuto.stdout || "{}");
+  assert(
+    wailsGoModAuto.status === 0 &&
+      Array.isArray(wailsGoModJson.platforms) &&
+      wailsGoModJson.platforms.includes("desktop") &&
+      wailsGoModJson.results.desktop.detected_stacks.includes("wails"),
+    "Wails go.mod repo auto-routes to desktop and detects wails stack"
+  );
+  const wailsGoModDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", wailsTomlDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(wailsGoModDoc.status === 0 && wailsGoModDoc.stdout.includes("Desktop"), "doctor detects Desktop for Wails go.mod repo");
+
+  const tauriTomlDir = path.join(tmp, "tauri-toml-desktop");
+  fs.mkdirSync(path.join(tauriTomlDir, "src-tauri"), { recursive: true });
+  fs.writeFileSync(
+    path.join(tauriTomlDir, "src-tauri", "tauri.conf.toml"),
+    '[app.security]\ndangerousDisableAssetCspModification = true\n',
+    "utf8"
+  );
+  const tauriTomlAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", tauriTomlDir, "--platform", "auto", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
+  assert(
+    tauriTomlAuto.status === 2 && JSON.parse(tauriTomlAuto.stdout || "{}").platform === "desktop",
+    "tauri.conf.toml auto-routes to desktop and exits 2 on dangerousDisableAssetCspModification = true"
+  );
+
+  const dskValidateFindings = path.join(tmp, "dsk-eq-root.json");
+  fs.writeFileSync(
+    dskValidateFindings,
+    JSON.stringify({
+      findings: [
+        {
+          id: "D-EQ-1",
+          rule: "DSK-01",
+          status: "EXPLOITABLE",
+          severity: "HIGH",
+          location: "src-tauri/tauri.conf.toml:2",
+          code_snippet: "dangerousDisableAssetCspModification = true",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "Tauri WebView loads bundled HTML/JS assets",
+            data_flow: "dangerousDisableAssetCspModification disables Tauri CSP nonce injection",
+            failed_control: "Strict CSP asset modification guard explicitly disabled in tauri.conf.toml",
+            impact: "WebView XSS bypasses nonce protection and invokes privileged Tauri commands",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const dskEqRootRes = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, "skills", "sevia-desktop-security", "scripts", "desktop-guard.cjs"),
+      "validate",
+      dskValidateFindings,
+      `--root=${tauriTomlDir}`,
+      "--require-snippet",
+    ],
+    { encoding: "utf8" }
+  );
+  assert(
+    dskEqRootRes.status === 0 && JSON.parse(dskEqRootRes.stdout || "{}").valid === true,
+    "desktop-guard.cjs validate supports --root=<dir> equals syntax"
+  );
+  const dskEmptyMax = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "skills", "sevia-desktop-security", "scripts", "desktop-guard.cjs"), "inventory", tauriTomlDir, "--max-entries", ""],
+    { encoding: "utf8" }
+  );
+  assert(dskEmptyMax.status !== 0, "desktop-guard.cjs rejects empty --max-entries value instead of coercing to 0");
+
+  // Cloud auto-routing parity (.tfstate, K8s Secret, .tofu, Containerfile), CLD-13 > SEC-02 dedup, and cloud-guard CLI equals/empty flags
+  const tfstateAutoDir = path.join(tmp, "cloud-tfstate-auto");
+  fs.mkdirSync(tfstateAutoDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(tfstateAutoDir, "terraform.tfstate"),
+    '{\n  "version": 4,\n  "terraform_version": "1.11.0",\n  "resources": []\n}\n',
+    "utf8"
+  );
+  const tfstateAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", tfstateAutoDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const tfstateJson = JSON.parse(tfstateAuto.stdout || "{}");
+  assert(
+    tfstateAuto.status === 0 &&
+      tfstateJson.platform === "cloud" &&
+      tfstateJson.red_flags.some((rf) => rf.id === "tf_committed_tfstate"),
+    "isolated terraform.tfstate auto-routes to cloud and triggers tf_committed_tfstate"
+  );
+
+  const k8sSecretAutoDir = path.join(tmp, "cloud-k8s-secret-auto");
+  fs.mkdirSync(k8sSecretAutoDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(k8sSecretAutoDir, "secret.yaml"),
+    'apiVersion: v1\nkind: Secret\nmetadata:\n  name: app-creds\nstringData:\n  token: "literal-demo-secret"\n',
+    "utf8"
+  );
+  const k8sSecretAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", k8sSecretAutoDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const k8sSecretJson = JSON.parse(k8sSecretAuto.stdout || "{}");
+  assert(
+    k8sSecretAuto.status === 0 &&
+      k8sSecretJson.platform === "cloud" &&
+      k8sSecretJson.red_flags.some((rf) => rf.id === "k8s_committed_plain_secret"),
+    "isolated K8s kind: Secret auto-routes to cloud and triggers k8s_committed_plain_secret"
+  );
+
+  const tofuContainerDir = path.join(tmp, "cloud-tofu-containerfile");
+  fs.mkdirSync(tofuContainerDir, { recursive: true });
+  fs.writeFileSync(path.join(tofuContainerDir, "main.tofu"), 'resource "aws_db_instance" "db" {\n  publicly_accessible = true\n}\n', "utf8");
+  fs.writeFileSync(path.join(tofuContainerDir, "Containerfile"), "FROM ubuntu\nUSER 65532:65532\n", "utf8");
+  const tofuAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", tofuContainerDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const tofuJson = JSON.parse(tofuAuto.stdout || "{}");
+  assert(
+    tofuAuto.status === 0 &&
+      tofuJson.platform === "cloud" &&
+      tofuJson.red_flags.some((rf) => rf.file === "main.tofu" && rf.id === "tf_rds_publicly_accessible") &&
+      tofuJson.red_flags.some((rf) => rf.file === "Containerfile" && rf.id === "dockerfile_latest_or_final_root"),
+    "OpenTofu .tofu and Containerfile auto-route to cloud and flag exposure/untagged base"
+  );
+  const tofuDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", tofuContainerDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    tofuDoc.status === 0 && tofuDoc.stdout.includes("Cloud/IaC") && tofuDoc.stdout.includes("Docker"),
+    "doctor detects Cloud/IaC and Docker for .tofu + Containerfile repo"
+  );
+
+  const cloudWebCredDir = path.join(tmp, "cloud-web-cred-dedup");
+  fs.mkdirSync(path.join(cloudWebCredDir, ".aws"), { recursive: true });
+  fs.writeFileSync(path.join(cloudWebCredDir, "package.json"), JSON.stringify({ dependencies: { express: "^5.0.0" } }), "utf8");
+  fs.writeFileSync(path.join(cloudWebCredDir, "main.tf"), 'provider "aws" { region = "us-east-1" }\n', "utf8");
+  fs.writeFileSync(
+    path.join(cloudWebCredDir, ".aws", "credentials"),
+    `[default]\naws_access_key_id = ${"AKIA" + "Q3EXAMPL" + "7K2M9TXB"}\n`,
+    "utf8"
+  );
+  const cloudWebDedup = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", cloudWebCredDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const cloudWebDedupJson = JSON.parse(cloudWebDedup.stdout || "{}");
+  assert(
+    cloudWebDedup.status === 0 &&
+      cloudWebDedupJson.total_red_flags === 1 &&
+      cloudWebDedupJson.superseded_red_flags === 1 &&
+      cloudWebDedupJson.results.cloud.red_flags.some((rf) => rf.rule === "CLD-13" && !rf.superseded_by) &&
+      cloudWebDedupJson.results.web.red_flags.every((rf) => Boolean(rf.superseded_by && rf.superseded_by.rule === "CLD-13")),
+    "Web+Cloud repo deduplicates web SEC-02 under cloud CLD-13 on shared .aws/credentials"
+  );
+
+  const cldValidateFindings = path.join(tmp, "cld-eq-root.json");
+  fs.writeFileSync(
+    cldValidateFindings,
+    JSON.stringify({
+      findings: [
+        {
+          id: "C-EQ-1",
+          rule: "CLD-04",
+          status: "EXPLOITABLE",
+          severity: "HIGH",
+          location: "main.tofu:2",
+          code_snippet: "publicly_accessible = true",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "RDS resource in main.tofu exposes database publicly",
+            data_flow: "Public DNS/IP allows direct internet TCP connections to DB port",
+            failed_control: "aws_db_instance sets publicly_accessible = true instead of false",
+            impact: "Direct internet reachability enables credential brute force and DB exploits",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const cldEqRootRes = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, "skills", "sevia-cloud-security", "scripts", "cloud-guard.cjs"),
+      "validate",
+      cldValidateFindings,
+      `--root=${tofuContainerDir}`,
+      "--require-snippet",
+    ],
+    { encoding: "utf8" }
+  );
+  assert(
+    cldEqRootRes.status === 0 && JSON.parse(cldEqRootRes.stdout || "{}").valid === true,
+    "cloud-guard.cjs validate supports --root=<dir> equals syntax"
+  );
+  const cldEmptyMax = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "skills", "sevia-cloud-security", "scripts", "cloud-guard.cjs"), "inventory", tofuContainerDir, "--max-entries", ""],
+    { encoding: "utf8" }
+  );
+  assert(cldEmptyMax.status !== 0, "cloud-guard.cjs rejects empty --max-entries value instead of coercing to 0");
+
+  // Data auto-routing parity (mysql.conf, Kafka server.properties/compose, Prisma package.json, SQLAlchemy requirements.txt,
+  // RabbitMQ, ClickHouse), cross-skill dedup anti-over-supersession, SARIF DAT-09/DAT-10 scoring, and data-guard CLI equals/empty flags
+  const dataAutoParityDir = path.join(tmp, "data-auto-parity");
+  fs.mkdirSync(dataAutoParityDir, { recursive: true });
+  fs.writeFileSync(path.join(dataAutoParityDir, "mysql.conf"), "[mysqld]\nlocal_infile = 1\n", "utf8");
+  fs.writeFileSync(path.join(dataAutoParityDir, "rabbitmq.conf"), "loopback_users.guest = false\n", "utf8");
+  fs.writeFileSync(
+    path.join(dataAutoParityDir, "users.xml"),
+    "<clickhouse><users><default><password></password></default></users></clickhouse>\n",
+    "utf8"
+  );
+  const dataParityAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", dataAutoParityDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const dataParityJson = JSON.parse(dataParityAuto.stdout || "{}");
+  assert(
+    dataParityAuto.status === 0 &&
+      dataParityJson.platform === "data" &&
+      dataParityJson.red_flags.some((rf) => rf.id === "mysql_local_infile_on") &&
+      dataParityJson.red_flags.some((rf) => rf.id === "rabbitmq_guest_remote_access") &&
+      dataParityJson.red_flags.some((rf) => rf.id === "clickhouse_empty_default_password"),
+    "mysql.conf, rabbitmq.conf, and ClickHouse users.xml auto-route to data and flag all three rules"
+  );
+  const dataParityDoc = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", dataAutoParityDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    dataParityDoc.status === 0 && dataParityDoc.stdout.includes("Database/Data"),
+    "doctor detects Database/Data for mysql.conf/rabbitmq.conf/ClickHouse repo"
+  );
+
+  const kafkaPropsDir = path.join(tmp, "data-kafka-props");
+  fs.mkdirSync(kafkaPropsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(kafkaPropsDir, "server.properties"),
+    "allow.everyone.if.no.acl.found=true\nlisteners=PLAINTEXT://0.0.0.0:9092\n",
+    "utf8"
+  );
+  const kafkaPropsAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", kafkaPropsDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const kafkaPropsJson = JSON.parse(kafkaPropsAuto.stdout || "{}");
+  assert(
+    kafkaPropsAuto.status === 0 &&
+      kafkaPropsJson.platform === "data" &&
+      kafkaPropsJson.red_flags.some((rf) => rf.id === "kafka_allow_everyone_no_acl_or_plaintext_all"),
+    "Kafka server.properties auto-routes to data and flags unauthenticated PLAINTEXT listener"
+  );
+
+  const dataWebDedupDir = path.join(tmp, "data-web-no-oversupersede");
+  fs.mkdirSync(path.join(dataWebDedupDir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dataWebDedupDir, "package.json"),
+    JSON.stringify({ dependencies: { express: "^5.0.0", "@prisma/client": "^6.0.0" } }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(dataWebDedupDir, "src", "app.ts"),
+    [
+      "export async function bad(q: string, user: any) {",
+      "  console.log(prisma.$queryRawUnsafe(q), user.password);",
+      "  const agent = new https.Agent({ rejectUnauthorized: false }); console.log(user.password);",
+      "}",
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const dataWebAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", dataWebDedupDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  const dataWebJson = JSON.parse(dataWebAuto.stdout || "{}");
+  assert(
+    dataWebAuto.status === 0 &&
+      Array.isArray(dataWebJson.platforms) &&
+      dataWebJson.platforms.includes("web") &&
+      dataWebJson.platforms.includes("data") &&
+      dataWebJson.results.web.red_flags.some((rf) => rf.id === "prisma_raw_unsafe" && !rf.superseded_by) &&
+      dataWebJson.results.web.red_flags.some((rf) => rf.id === "tls_reject_unauthorized_false" && !rf.superseded_by),
+    "@prisma/client auto-routes to [web, data] and DAT-10 console_log_sensitive_field NEVER supersedes web SEC-01 or SEC-08"
+  );
+
+  const dataSarifDir = path.join(tmp, "data-sarif-scoring");
+  fs.mkdirSync(dataSarifDir, { recursive: true });
+  fs.writeFileSync(path.join(dataSarifDir, "rce.sql"), "COPY app.audit TO PROGRAM 'id';\n", "utf8");
+  fs.writeFileSync(path.join(dataSarifDir, "app.ts"), "console.log(user.password);\n", "utf8");
+  const dataSarifRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", dataSarifDir, "--platform", "data", "--format", "sarif"],
+    { encoding: "utf8" }
+  );
+  const dataSarifJson = JSON.parse(dataSarifRes.stdout || "{}");
+  const sarifRules = dataSarifJson.runs?.[0]?.tool?.driver?.rules || [];
+  const dat09Rule = sarifRules.find((r) => r.id === "DAT-09/pg_copy_program_exec");
+  const dat10Rule = sarifRules.find((r) => r.id === "DAT-10/console_log_sensitive_field");
+  assert(
+    dataSarifRes.status === 0 &&
+      dat09Rule?.properties?.["security-severity"] === "8.5" &&
+      dat10Rule?.properties?.precision === "medium",
+    "SARIF scores DAT-09 as security-severity 8.5 and DAT-10 console_log_sensitive_field as precision medium"
+  );
+
+  const datValidateFindings = path.join(tmp, "dat-eq-root.json");
+  fs.writeFileSync(
+    datValidateFindings,
+    JSON.stringify({
+      findings: [
+        {
+          id: "DAT-EQ-1",
+          rule: "DAT-09",
+          status: "EXPLOITABLE",
+          severity: "CRITICAL",
+          location: "mysql.conf:2",
+          code_snippet: "local_infile = 1",
+          falsification_checked: true,
+          exploit_trace: {
+            entry_point: "MySQL server loads mysql.conf with local_infile enabled",
+            data_flow: "Malicious server or SQL client triggers LOAD DATA LOCAL INFILE",
+            failed_control: "mysql.conf sets local_infile = 1 instead of OFF",
+            impact: "Arbitrary local file read from database client or host filesystem",
+          },
+        },
+      ],
+    }),
+    "utf8"
+  );
+  const datEqRootRes = spawnSync(
+    process.execPath,
+    [
+      path.join(ROOT, "skills", "sevia-data-security", "scripts", "data-guard.cjs"),
+      "validate",
+      datValidateFindings,
+      `--root=${dataAutoParityDir}`,
+      "--require-snippet",
+    ],
+    { encoding: "utf8" }
+  );
+  assert(
+    datEqRootRes.status === 0 && JSON.parse(datEqRootRes.stdout || "{}").valid === true,
+    "data-guard.cjs validate supports --root=<dir> equals syntax"
+  );
+  const datEmptyMax = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "skills", "sevia-data-security", "scripts", "data-guard.cjs"), "inventory", dataAutoParityDir, "--max-entries", ""],
+    { encoding: "utf8" }
+  );
+  assert(datEmptyMax.status !== 0, "data-guard.cjs rejects empty --max-entries value instead of coercing to 0");
+
+  // Cross-skill dedup anti-over-supersession, desktop > mobile dedup, Package.swift .iOS auto-routing,
+  // doctor parity, SARIF CLD-07/DAT-06/hardening/BOM parity, and strict CLI whitespace/hex rejection
+  const crossPrecDir = path.join(tmp, "cross-precedence-parity");
+  fs.mkdirSync(crossPrecDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(crossPrecDir, "mix.ts"),
+    [
+      `const STRIPE = "${"sk_" + "live_" + "4T3rF9xQ2LkdIwHu7ixAbCdE"}"; const allow = { allowFileAccess: true };`,
+      'child_process.exec(`ls ${req.query.cmd}`); server.listen(8080, "0.0.0.0");',
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(path.join(crossPrecDir, "keychain.swift"), "let q = [kSecAttrAccessible: kSecAttrAccessibleAlways]\n", "utf8");
+  const crossPrecRes = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", crossPrecDir, "--platform", "all"],
+    { encoding: "utf8" }
+  );
+  const crossPrecJson = JSON.parse(crossPrecRes.stdout || "{}");
+  assert(
+    crossPrecRes.status === 0 &&
+      crossPrecJson.results.web.red_flags.some((rf) => rf.rule === "SEC-02" && !rf.superseded_by) &&
+      crossPrecJson.results.web.red_flags.some((rf) => rf.rule === "SEC-01" && !rf.superseded_by) &&
+      crossPrecJson.results.desktop.red_flags.some((rf) => rf.file === "keychain.swift" && !rf.superseded_by) &&
+      crossPrecJson.results.mobile.red_flags.some((rf) => rf.file === "keychain.swift" && rf.superseded_by?.platform === "desktop"),
+    "cross-skill dedup preserves unrelated web SEC-02/SEC-01 alerts while deduplicating shared Swift Keychain (desktop > mobile)"
+  );
+
+  const iosPkgDir = path.join(tmp, "swift-ios-pkg");
+  fs.mkdirSync(iosPkgDir, { recursive: true });
+  fs.writeFileSync(path.join(iosPkgDir, "Package.swift"), '// swift-tools-version: 6.0\nlet package = Package(name: "App", platforms: [.iOS(.v17)])\n', "utf8");
+  const iosPkgAuto = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", iosPkgDir, "--platform", "auto"],
+    { encoding: "utf8" }
+  );
+  assert(
+    iosPkgAuto.status === 0 && JSON.parse(iosPkgAuto.stdout || "{}").platform === "mobile",
+    "Package.swift with .iOS platform auto-routes to mobile"
+  );
+
+  const doctorSyncDir = path.join(tmp, "doctor-sync-parity");
+  fs.mkdirSync(doctorSyncDir, { recursive: true });
+  fs.writeFileSync(path.join(doctorSyncDir, "deploy.yaml"), "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n", "utf8");
+  fs.writeFileSync(path.join(doctorSyncDir, "org.example.policy"), "<policyconfig><action id='a'/></policyconfig>\n", "utf8");
+  fs.writeFileSync(path.join(doctorSyncDir, "network_security_config.xml"), "<network-security-config/>\n", "utf8");
+  const doctorSyncOut = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "--doctor", "--dir", doctorSyncDir],
+    { encoding: "utf8", env: strictEnv }
+  );
+  assert(
+    doctorSyncOut.status === 0 &&
+      doctorSyncOut.stdout.includes("Cloud/IaC") &&
+      doctorSyncOut.stdout.includes("Desktop") &&
+      doctorSyncOut.stdout.includes("Mobile"),
+    "doctor detects K8s YAML, Linux .policy, and Android network_security_config.xml in parity with inventory"
+  );
+
+  const sarifParityDir = path.join(tmp, "sarif-parity-bom");
+  fs.mkdirSync(sarifParityDir, { recursive: true });
+  const sarifTf = path.join(sarifParityDir, "kms.tf");
+  fs.writeFileSync(sarifTf, 'resource "aws_kms_key" "k" { enable_key_rotation = false }\n', "utf8");
+  const sarifPlain = buildSarifLog(
+    {
+      platform: "cloud",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 3,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [
+        { id: "tf_kms_rotation_or_kv_purge_disabled", rule: "CLD-06", file: "kms.tf", line: 1, message: "KMS rotation disabled" },
+        { id: "k8s_rbac_wildcard_rule", rule: "CLD-07", file: "kms.tf", line: 1, message: "RBAC wildcard" },
+        { id: "mongo_auth_disabled", rule: "DAT-06", file: "kms.tf", line: 1, message: "Mongo auth off" },
+      ],
+    },
+    { toolVersion: "2.3.0", targetDir: sarifParityDir }
+  );
+  const sarifParityRules = sarifPlain.runs[0].tool.driver.rules;
+  const kmsSarifRule = sarifParityRules.find((r) => r.id === "CLD-06/tf_kms_rotation_or_kv_purge_disabled");
+  assert(
+    kmsSarifRule?.defaultConfiguration?.level === "note" &&
+      kmsSarifRule?.properties?.["security-severity"] === "4.5" &&
+      sarifParityRules.find((r) => r.id === "CLD-07/k8s_rbac_wildcard_rule")?.properties?.["security-severity"] === "8.5" &&
+      sarifParityRules.find((r) => r.id === "DAT-06/mongo_auth_disabled")?.properties?.["security-severity"] === "8.5",
+    "SARIF scores tf_kms_rotation_or_kv_purge_disabled as note/4.5 and CLD-07/DAT-06 as 8.5"
+  );
+  const plainBomHash = sarifPlain.runs[0].results.find((r) => r.ruleId === "CLD-06/tf_kms_rotation_or_kv_purge_disabled").partialFingerprints.primaryLocationLineHash;
+  fs.writeFileSync(sarifTf, '\uFEFFresource "aws_kms_key" "k" { enable_key_rotation = false }\n', "utf8");
+  const sarifBom = buildSarifLog(
+    {
+      platform: "cloud",
+      total_files_walked: 1,
+      total_files_scanned: 1,
+      total_red_flags: 1,
+      coverage: { complete: true, files_walked: 1, files_pattern_scanned: 1 },
+      red_flags: [{ id: "tf_kms_rotation_or_kv_purge_disabled", rule: "CLD-06", file: "kms.tf", line: 1, message: "KMS rotation disabled" }],
+    },
+    { toolVersion: "2.3.0", targetDir: sarifParityDir }
+  );
+  assert(
+    plainBomHash === sarifBom.runs[0].results[0].partialFingerprints.primaryLocationLineHash,
+    "SARIF strips UTF-8 BOM on line 1 when computing primaryLocationLineHash"
+  );
+
+  const wsOutputCli = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", iosPkgDir, "--format", "sarif", "--output", "   "],
+    { encoding: "utf8" }
+  );
+  const hexWebMax = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "skills", "sevia-web-security", "scripts", "audit-guard.cjs"), "inventory", iosPkgDir, "--max-entries", "0x10"],
+    { encoding: "utf8" }
+  );
+  const wsMobMax = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "skills", "sevia-mobile-security", "scripts", "mobile-guard.cjs"), "inventory", iosPkgDir, "--max-entries", "   "],
+    { encoding: "utf8" }
+  );
+  assert(
+    wsOutputCli.status !== 0 && hexWebMax.status !== 0 && wsMobMax.status !== 0,
+    "CLI rejects whitespace-only --output and web/mobile guards reject hex or whitespace-only --max-entries"
   );
 
   console.log("PASS: Cross-OS CLI smoke tests succeeded.");

@@ -49,7 +49,7 @@ const RUST_WEB_BACKEND_DEPS = new Set([
   "dioxus-fullstack",
 ]);
 
-const RUST_MOBILE_FFI_DEPS = new Set(["flutter_rust_bridge", "uniffi", "jni"]);
+const RUST_MOBILE_FFI_DEPS = new Set(["flutter_rust_bridge", "uniffi", "jni", "android-activity", "ndk", "swift-bridge"]);
 
 function stripTomlComment(line) {
   let quote = null;
@@ -179,6 +179,18 @@ const QT_CMAKE_RE = /find_package\s*\(\s*Qt[56]\b|\bQt[56]::(?:Widgets|Quick|Web
 const QT_PRO_RE = /^\s*QT\s*\+=/m;
 
 const MAX_DOCTOR_FILE_BYTES = 2 * 1024 * 1024;
+const CLOUD_K8S_APIVERSION_RE = /\bapiVersion\s*:/;
+const CLOUD_K8S_KIND_RE =
+  /^kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Secret|ConfigMap|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|GitRepository|OCIRepository|HelmRepository|Bucket|Receiver|Alert|Provider|ClusterPolicy|Policy|PolicyException|CleanupPolicy|NamespacedValidatingPolicy|NamespacedMutatingPolicy|NamespacedGeneratingPolicy|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
+const CFN_CONTENT_RE = /^\s*["']?AWSTemplateFormatVersion["']?\s*:/m;
+const ARM_CONTENT_RE = /"\$schema"\s*:\s*"https?:\/\/schema\.management\.azure\.com\/schemas\//i;
+
+function isPathWithin(basePath, candidatePath) {
+  const normBase = process.platform === "win32" || process.platform === "darwin" ? basePath.toLowerCase() : basePath;
+  const normCand = process.platform === "win32" || process.platform === "darwin" ? candidatePath.toLowerCase() : candidatePath;
+  const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
+  return normCand === normBase || normCand.startsWith(prefix);
+}
 
 function readSmallRegularFile(filePath, maxBytes = MAX_DOCTOR_FILE_BYTES, realRoot = null) {
   try {
@@ -186,14 +198,42 @@ function readSmallRegularFile(filePath, maxBytes = MAX_DOCTOR_FILE_BYTES, realRo
     if (!st.isFile() || st.isSymbolicLink() || st.size > maxBytes) return null;
     if (realRoot) {
       const realFile = fs.realpathSync(filePath);
-      const prefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
-      if (realFile !== realRoot && !realFile.startsWith(prefix)) return null;
+      if (!isPathWithin(realRoot, realFile)) return null;
     }
-    return fs.readFileSync(filePath, "utf8");
+    return fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   } catch {
     return null;
   }
 }
+
+const INFO_PLIST_RE = /(?:^|[-_A-Za-z0-9])Info(?:-[A-Za-z0-9_.]+)?\.plist$/i;
+const REVERSE_DNS_FLATPAK_RE = /^[a-z]{2,12}\.[a-z0-9_-]+\.[a-z0-9_.-]+\.(?:json|ya?ml)$/i;
+const FLATPAK_ID_KEY_RE = /["']?(?:app-id|id)["']?\s*:/;
+const FLATPAK_FINISH_ARGS_RE = /["']?finish-args["']?\s*:/;
+const ENV_TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)$/i;
+const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.(?:json5?|toml)$/i;
+const PY_DESKTOP_MANIFEST_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5|PyInstaller|customtkinter|wxPython|flet)\b/i;
+const JVM_DESKTOP_MANIFEST_RE = /\b(?:javafx|org\.jetbrains\.compose|compose\.desktop|jcef|jpackage)\b/;
+const DATA_YAML_OR_PROPS_CONTENT_RE =
+  /\b(?:allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?(?:ALLOW_EVERYONE_IF_NO_ACL_FOUND|(?:ADVERTISED_)?LISTENERS)|xpack\.security\.enabled|plugins\.security\.disabled|DISABLE_SECURITY_PLUGIN|spring\.jpa\.show-sql|hibernate\.show_sql)\b/;
+const DATA_PY_MANIFEST_RE =
+  /(?:^|[\s"'\[,;])(?:sqlalchemy|alembic|celery|psycopg|psycopg2(?:-binary)?|pymongo|dbt-core|apache-airflow|pyspark)(?:$|[\s"'\]<>=!~;,])/im;
+const DATA_NODE_PKG_DEPS = [
+  "prisma",
+  "@prisma/client",
+  "drizzle-orm",
+  "typeorm",
+  "sequelize",
+  "pg",
+  "mysql2",
+  "mongodb",
+  "mongoose",
+  "ioredis",
+  "kafkajs",
+  "@qdrant/js-client-rest",
+  "@elastic/elasticsearch",
+  "@opensearch-project/opensearch",
+];
 
 function classifyInfoPlist(filePath, realRoot = null) {
   const plist = readSmallRegularFile(filePath, MAX_DOCTOR_FILE_BYTES, realRoot);
@@ -205,7 +245,12 @@ function classifyInfoPlist(filePath, realRoot = null) {
   const hasMacos =
     plist.includes("LSMinimumSystemVersion") ||
     plist.includes("NSMainNibFile") ||
-    plist.includes("NSPrincipalClass");
+    plist.includes("NSPrincipalClass") ||
+    plist.includes("SUFeedURL") ||
+    plist.includes("SUPublicEDKey") ||
+    plist.includes("LSUIElement") ||
+    plist.includes("LSApplicationCategoryType") ||
+    plist.includes("NSAppleScriptEnabled");
   if (hasMacos && !hasIos) return "macos";
   if (hasIos && !hasMacos) return "ios";
   return "unknown";
@@ -228,7 +273,7 @@ function resolveCargoWorkspaceMembers(dir, patterns) {
       const st = fs.lstatSync(cargo);
       if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_DOCTOR_FILE_BYTES) return;
       const realCargo = fs.realpathSync(cargo);
-      if (realCargo !== realRoot && !realCargo.startsWith(rootPrefix)) return;
+      if (!isPathWithin(realRoot, realCargo)) return;
       if (!seen.has(realCargo)) {
         seen.add(realCargo);
         cargoPaths.push(realCargo);
@@ -243,10 +288,10 @@ function resolveCargoWorkspaceMembers(dir, patterns) {
     if (!pat || pat.startsWith("/") || pat.includes("..")) continue;
     if (pat.endsWith("/*")) {
       const parent = path.resolve(realRoot, pat.slice(0, -2));
-      if ((parent === realRoot || parent.startsWith(rootPrefix)) && fs.existsSync(parent)) {
+      if (isPathWithin(realRoot, parent) && fs.existsSync(parent)) {
         try {
           const parentReal = fs.realpathSync(parent);
-          if (parentReal !== realRoot && !parentReal.startsWith(rootPrefix)) continue;
+          if (!isPathWithin(realRoot, parentReal)) continue;
           for (const entry of fs.readdirSync(parentReal, { withFileTypes: true })) {
             if (entry.isDirectory() && !entry.isSymbolicLink()) addCargo(path.join(parentReal, entry.name));
           }
@@ -273,11 +318,62 @@ function detectStacks(dir) {
   const readText = (rel) => readSmallRegularFile(path.join(realRoot, rel), MAX_DOCTOR_FILE_BYTES, realRoot);
 
   if (exists("package.json")) stacks.push("Node.js");
-  if (exists("next.config.js") || exists("next.config.mjs") || exists("next.config.ts") || exists("next.config.mts")) stacks.push("Next.js");
-  if (exists("supabase")) stacks.push("Supabase");
-  if (exists("firebase.json") || exists("firestore.rules")) stacks.push("Firebase");
-  if (exists("pyproject.toml") || exists("requirements.txt")) stacks.push("Python");
+  const rootEntriesForWeb = (() => {
+    try {
+      return fs.readdirSync(realRoot, { withFileTypes: true }).map((e) => e.name);
+    } catch {
+      return [];
+    }
+  })();
+  let hasNextConfig = rootEntriesForWeb.some((n) => /^next\.config\.(?:js|mjs|cjs|ts|mts|cts)$/i.test(n));
+  let hasSsrMetaConfig = rootEntriesForWeb.some((n) =>
+    /^(?:vite|astro|nuxt|svelte|nitro|react-router|vinxi|qwik)\.config\./i.test(n)
+  );
+  let hasPkgNext = false;
+  let hasPkgSupabase = false;
+  let hasPkgFirebase = false;
+  let hasPkgSsrMeta = false;
+  if (exists("package.json")) {
+    try {
+      const rawWebPkg = readText("package.json");
+      const webPkg = rawWebPkg ? JSON.parse(rawWebPkg) : null;
+      if (webPkg) {
+        const wDeps = { ...(webPkg.dependencies || {}), ...(webPkg.devDependencies || {}) };
+        hasPkgNext = Boolean(wDeps.next);
+        hasPkgSupabase = Object.keys(wDeps).some((k) => k.startsWith("@supabase/"));
+        hasPkgFirebase = Boolean(wDeps.firebase || wDeps["firebase-admin"]);
+        hasPkgSsrMeta = Boolean(
+          wDeps.astro ||
+            wDeps.nuxt ||
+            wDeps["@sveltejs/kit"] ||
+            wDeps["react-router"] ||
+            wDeps["@tanstack/react-start"] ||
+            wDeps["@solidjs/start"] ||
+            wDeps["@builder.io/qwik-city"] ||
+            wDeps["@qwik.dev/router"]
+        );
+      }
+    } catch {
+      // ignore malformed package.json
+    }
+  }
+  if (hasNextConfig || hasPkgNext) stacks.push("Next.js");
+  if (hasSsrMetaConfig || hasPkgSsrMeta) stacks.push("SSR Meta-Framework");
+  if (exists("supabase") || hasPkgSupabase) stacks.push("Supabase");
+  if (exists("firebase.json") || exists("firestore.rules") || exists("storage.rules") || hasPkgFirebase) {
+    stacks.push("Firebase");
+  }
+  if (exists("pyproject.toml") || exists("setup.py") || rootEntriesForWeb.some((n) => /^requirements.*\.txt$/i.test(n))) {
+    stacks.push("Python");
+  }
   if (exists("go.mod")) stacks.push("Go");
+  let hasWailsGoMod = false;
+  if (exists("go.mod")) {
+    const rawGoMod = readText("go.mod");
+    if (rawGoMod && /\bgithub\.com\/wailsapp\/wails(?:\/v[23])?\b/.test(rawGoMod)) {
+      hasWailsGoMod = true;
+    }
+  }
   if (exists("composer.json")) stacks.push("PHP");
   let rustDesktopGui = false;
   let rustMobileFfi = false;
@@ -304,8 +400,53 @@ function detectStacks(dir) {
       // ignore malformed Cargo.toml
     }
   }
-  if (exists("pom.xml") || exists("build.gradle") || exists("build.gradle.kts")) stacks.push("Java");
-  if (exists("Dockerfile") || exists("docker-compose.yml") || exists("compose.yml")) stacks.push("Docker");
+  let hasGradleJavaBackend = false;
+  let hasGradleAndroidMobile = false;
+  let hasGradleKmpMobile = false;
+  let hasJvmDesktop = false;
+  if (exists("pom.xml")) {
+    const rawPom = readText("pom.xml");
+    if (rawPom && JVM_DESKTOP_MANIFEST_RE.test(rawPom)) hasJvmDesktop = true;
+  }
+  for (const gf of ["build.gradle.kts", "build.gradle", "app/build.gradle.kts", "app/build.gradle", "shared/build.gradle.kts", "composeApp/build.gradle.kts", "gradle/libs.versions.toml"]) {
+    if (!exists(gf)) continue;
+    const rawG = readText(gf);
+    if (!rawG) continue;
+    if (JVM_DESKTOP_MANIFEST_RE.test(rawG)) hasJvmDesktop = true;
+    const isKmpG =
+      /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library|\balias\s*\(\s*libs\.plugins\.[A-Za-z0-9_.]*kotlinMultiplatform\b/i.test(
+        rawG
+      );
+    const isAndroidG =
+      /\bcom\.android\.(?:application|library|dynamic-feature|test)\b|\balias\s*\(\s*libs\.plugins\.[A-Za-z0-9_.]*android(?:Application|Library)\b/i.test(
+        rawG
+      );
+    if (isKmpG) hasGradleKmpMobile = true;
+    if (isAndroidG) hasGradleAndroidMobile = true;
+    if (
+      gf !== "gradle/libs.versions.toml" &&
+      (/\b(?:org\.springframework|spring-boot|io\.quarkus|io\.micronaut|jakarta\.servlet|javax\.servlet|org\.apache\.tomcat|org\.eclipse\.jetty|io\.ktor|io\.javalin|io\.vertx)\b/.test(
+        rawG
+      ) ||
+        (!isAndroidG &&
+          !isKmpG &&
+          /\b(?:id\s*\(\s*["']java(?:-library)?["']\s*\)|apply\s+plugin:\s*['"]java(?:-library)?['"])/.test(rawG)))
+    ) {
+      hasGradleJavaBackend = true;
+    }
+  }
+  if (exists("pom.xml") || hasGradleJavaBackend || ((exists("build.gradle") || exists("build.gradle.kts")) && !hasGradleAndroidMobile && !hasGradleKmpMobile)) {
+    stacks.push("Java");
+  }
+  if (
+    rootEntriesForWeb.some(
+      (n) =>
+        /^(?:(?:Dockerfile|Containerfile)(?:[._-][a-z0-9_-]+)?|[^/]+\.(?:dockerfile|containerfile))$/i.test(n) ||
+        /^(?:docker-)?compose(?:[._-][a-z0-9_-]+)?\.ya?ml$/i.test(n)
+    )
+  ) {
+    stacks.push("Docker");
+  }
   let hasMobileAppJson = false;
   if (exists("app.json")) {
     try {
@@ -329,6 +470,7 @@ function detectStacks(dir) {
   let hasCapacitorPkg = false;
   let hasDesktopPkg = false;
   let hasCloudPkg = false;
+  let hasDataPkg = false;
   if (exists("package.json")) {
     try {
       const rawPkg = readText("package.json");
@@ -353,12 +495,14 @@ function detectStacks(dir) {
             deps.cdktf ||
             depKeys.some((k) => k.startsWith("@aws-cdk/") || k.startsWith("@pulumi/"))
         );
+        hasDataPkg = DATA_NODE_PKG_DEPS.some((k) => Boolean(deps[k]));
       }
     } catch {
       hasRnOrExpoPkg = false;
       hasCapacitorPkg = false;
       hasDesktopPkg = false;
       hasCloudPkg = false;
+      hasDataPkg = false;
     }
   }
   const hasCapacitorConfig =
@@ -370,25 +514,21 @@ function detectStacks(dir) {
     exists("capacitor.config.cts") ||
     exists("capacitor.config.json");
   let hasKmpMobile =
-    exists("shared/src/commonMain") ||
-    exists("composeApp/src/commonMain") ||
-    exists("src/commonMain");
-  if (!hasKmpMobile) {
-    for (const gf of ["build.gradle.kts", "build.gradle", "shared/build.gradle.kts", "composeApp/build.gradle.kts"]) {
-      if (!exists(gf)) continue;
-      const rawG = readText(gf);
-      if (
-        rawG &&
-        /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library/.test(
-          rawG
-        )
-      ) {
-        hasKmpMobile = true;
-        break;
-      }
+    hasGradleKmpMobile ||
+    (exists("shared/src/commonMain") && (exists("shared/src/androidMain") || exists("shared/src/iosMain"))) ||
+    (exists("composeApp/src/commonMain") && (exists("composeApp/src/androidMain") || exists("composeApp/src/iosMain"))) ||
+    (exists("src/commonMain") && (exists("src/androidMain") || exists("src/iosMain")));
+  let hasRootXcodeProj = false;
+  let hasMacosOnlyXcodeProj = false;
+  let hasIosSwiftPackage = false;
+  let hasMacosSwiftPackage = false;
+  if (exists("Package.swift")) {
+    const rawSwiftPkg = readText("Package.swift");
+    if (rawSwiftPkg) {
+      if (/\.iOS\s*\(|\bUIKit\b/.test(rawSwiftPkg)) hasIosSwiftPackage = true;
+      else if (/\.macOS\s*\(|\bAppKit\b/.test(rawSwiftPkg)) hasMacosSwiftPackage = true;
     }
   }
-  let hasRootXcodeProj = false;
   let hasRootDesktopInstaller = false;
   let hasRootEntitlements = false;
   let hasMacosInfoPlist = false;
@@ -397,47 +537,118 @@ function detectStacks(dir) {
   let hasRootDataConfig = false;
   try {
     const rootEntries = fs.readdirSync(realRoot, { withFileTypes: true });
-    hasRootCloudIac = rootEntries.some(
-      (e) =>
-        e.isFile() &&
-        !e.isSymbolicLink() &&
-        (e.name.endsWith(".tf") ||
-          e.name.endsWith(".tfvars") ||
-          e.name.endsWith(".bicep") ||
-          e.name === "terragrunt.hcl" ||
-          e.name === ".terraform.lock.hcl" ||
-          e.name === "serverless.yml" ||
-          e.name === "serverless.yaml" ||
-          e.name === "samconfig.toml")
-    );
-    hasRootDataConfig = rootEntries.some(
-      (e) =>
-        e.isFile() &&
-        !e.isSymbolicLink() &&
-        (e.name.endsWith(".sql") ||
-          e.name.endsWith(".acl") ||
-          /^pg_hba[^/]*\.conf$/i.test(e.name) ||
-          /^postgresql[^/]*\.conf$/i.test(e.name) ||
-          /^pgbouncer[^/]*\.ini$/i.test(e.name) ||
-          /^(?:my|mysql|mysqld|mariadb)[^/]*\.(?:cnf|ini)$/i.test(e.name) ||
-          /^(?:redis|valkey)[^/]*\.conf$/i.test(e.name) ||
-          /^mongod[^/]*\.(?:conf|ya?ml)$/i.test(e.name) ||
-          /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i.test(e.name) ||
-          /^drizzle\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(e.name))
-    );
-    hasRootXcodeProj = rootEntries.some(
-      (e) => e.isDirectory() && !e.isSymbolicLink() && (e.name.endsWith(".xcodeproj") || e.name.endsWith(".xcworkspace"))
-    );
+    hasRootCloudIac = rootEntries.some((e) => {
+      if (!e.isFile() || e.isSymbolicLink()) return false;
+      if (
+        e.name.endsWith(".tf") ||
+        e.name.endsWith(".tofu") ||
+        e.name.endsWith(".tfvars") ||
+        /\.(?:tf|tofu)\.json$/i.test(e.name) ||
+        /\.tfstate(?:\.backup)?$/i.test(e.name) ||
+        e.name.endsWith(".bicep") ||
+        e.name.endsWith(".bicepparam") ||
+        e.name === "terragrunt.hcl" ||
+        e.name === ".terraform.lock.hcl" ||
+        e.name === "serverless.yml" ||
+        e.name === "serverless.yaml" ||
+        e.name === "samconfig.toml" ||
+        /^(?:cloudbuild|buildspec|azure-pipelines)\.ya?ml$/i.test(e.name)
+      ) {
+        return true;
+      }
+      if (e.name.endsWith(".yml") || e.name.endsWith(".yaml")) {
+        const raw = readText(e.name);
+        return Boolean(raw && ((CLOUD_K8S_APIVERSION_RE.test(raw) && CLOUD_K8S_KIND_RE.test(raw)) || CFN_CONTENT_RE.test(raw)));
+      }
+      if (e.name.endsWith(".json")) {
+        const raw = readText(e.name);
+        return Boolean(raw && (CFN_CONTENT_RE.test(raw) || ARM_CONTENT_RE.test(raw)));
+      }
+      return false;
+    });
+    hasRootDataConfig = rootEntries.some((e) => {
+      if (!e.isFile() || e.isSymbolicLink()) return false;
+      if (
+        e.name.endsWith(".sql") ||
+        e.name.endsWith(".acl") ||
+        /^pg_hba[^/]*\.conf$/i.test(e.name) ||
+        /^postgres(?:ql)?[^/]*\.conf$/i.test(e.name) ||
+        /^pg_service[^/]*\.conf$/i.test(e.name) ||
+        /^pgbouncer[^/]*\.ini$/i.test(e.name) ||
+        /^(?:my|mysql|mysqld|mariadb|proxysql)[^/]*\.(?:cnf|ini|conf)$/i.test(e.name) ||
+        /^(?:redis|valkey)[^/]*\.conf$/i.test(e.name) ||
+        /^rabbitmq[^/]*\.(?:conf|config)$/i.test(e.name) ||
+        /^mongod[^/]*\.(?:conf|ya?ml)$/i.test(e.name) ||
+        /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i.test(e.name) ||
+        /^drizzle\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(e.name) ||
+        /^prisma\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(e.name) ||
+        /^ormconfig\.(?:json|js|ts|mjs|cjs)$/i.test(e.name) ||
+        /^liquibase\.ya?ml$/i.test(e.name) ||
+        /^db\.changelog[^/]*\.ya?ml$/i.test(e.name) ||
+        e.name === "flyway.toml" ||
+        e.name === ".sequelizerc" ||
+        e.name === "hibernate.cfg.xml" ||
+        e.name === "airflow.cfg"
+      ) {
+        return true;
+      }
+      if (e.name === "pyproject.toml" || /^requirements.*\.txt$/i.test(e.name)) {
+        const raw = readText(e.name);
+        return Boolean(raw && DATA_PY_MANIFEST_RE.test(raw));
+      }
+      if (e.name.endsWith(".properties") || e.name.endsWith(".yml") || e.name.endsWith(".yaml")) {
+        const raw = readText(e.name);
+        return Boolean(raw && DATA_YAML_OR_PROPS_CONTENT_RE.test(raw));
+      }
+      if (/^users[^/]*\.xml$/i.test(e.name)) {
+        const raw = readText(e.name);
+        return Boolean(raw && /<(?:clickhouse|yandex)>/i.test(raw));
+      }
+      if (e.name === "advanced.config") {
+        const raw = readText(e.name);
+        return Boolean(raw && /\bloopback_users\b/i.test(raw));
+      }
+      return false;
+    });
+    for (const e of rootEntries) {
+      if (!e.isDirectory() || e.isSymbolicLink()) continue;
+      if (e.name.endsWith(".xcodeproj")) {
+        const pbx = readText(path.join(e.name, "project.pbxproj"));
+        if (pbx && /\bSDKROOT\s*=\s*macosx\b/.test(pbx) && !/\bSDKROOT\s*=\s*iphoneos\b/.test(pbx)) {
+          hasMacosOnlyXcodeProj = true;
+        } else {
+          hasRootXcodeProj = true;
+        }
+      } else if (e.name.endsWith(".xcworkspace")) {
+        hasRootXcodeProj = true;
+      }
+    }
     hasRootEntitlements = rootEntries.some((e) => e.isFile() && !e.isSymbolicLink() && e.name.endsWith(".entitlements"));
     hasRootDesktopInstaller = rootEntries.some((e) => {
       if (!e.isFile() || e.isSymbolicLink()) return false;
       if (
+        TAURI_CONF_RE.test(e.name) ||
         e.name.endsWith(".wixproj") ||
         e.name.endsWith(".nsi") ||
+        e.name.endsWith(".policy") ||
+        e.name.endsWith(".desktop") ||
+        /^flatpak[^/]*\.(?:json|ya?ml)$/i.test(e.name) ||
         /^electron-builder\./i.test(e.name) ||
         /^forge\.config\./i.test(e.name)
       ) {
         return true;
+      }
+      if (REVERSE_DNS_FLATPAK_RE.test(e.name)) {
+        const raw = readText(e.name);
+        return Boolean(raw && FLATPAK_ID_KEY_RE.test(raw) && FLATPAK_FINISH_ARGS_RE.test(raw));
+      }
+      if (e.name === "pyproject.toml" || /^requirements.*\.txt$/i.test(e.name)) {
+        const raw = readText(e.name);
+        return Boolean(raw && PY_DESKTOP_MANIFEST_RE.test(raw));
+      }
+      if (e.name.endsWith(".spec")) {
+        const raw = readText(e.name);
+        return Boolean(raw && /\bAnalysis\s*\(/.test(raw) && /\b(?:EXE|PYZ)\s*\(/.test(raw));
       }
       if (e.name.endsWith(".manifest")) {
         const raw = readText(e.name);
@@ -458,7 +669,9 @@ function detectStacks(dir) {
       }
       if (/^(?:\.?mcp\.json|claude_desktop_config\.json)$/i.test(e.name)) return true;
       if (
-        /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i.test(e.name) ||
+        /^(?:docker-)?compose(?:[._-][a-z0-9_-]+)?\.ya?ml$/i.test(e.name) ||
+        e.name.endsWith(".service") ||
+        (e.name.startsWith(".env") && !ENV_TEMPLATE_FILE_RE.test(e.name)) ||
         e.name.endsWith(".sh") ||
         e.name.endsWith(".bash")
       ) {
@@ -473,13 +686,24 @@ function detectStacks(dir) {
       return false;
     });
     const plistCandidates = [];
-    if (exists("Info.plist")) plistCandidates.push(path.join(realRoot, "Info.plist"));
+    for (const e of rootEntries) {
+      if (e.isFile() && !e.isSymbolicLink() && INFO_PLIST_RE.test(e.name)) {
+        plistCandidates.push(path.join(realRoot, e.name));
+      }
+    }
     for (const e of rootEntries) {
       if (!e.isDirectory() || e.isSymbolicLink() || e.name === "ios" || e.name === "android" || e.name === "node_modules" || e.name.startsWith(".")) {
         continue;
       }
-      const nestedPlist = path.join(realRoot, e.name, "Info.plist");
-      if (fs.existsSync(nestedPlist)) plistCandidates.push(nestedPlist);
+      try {
+        for (const sub of fs.readdirSync(path.join(realRoot, e.name), { withFileTypes: true })) {
+          if (sub.isFile() && !sub.isSymbolicLink() && INFO_PLIST_RE.test(sub.name)) {
+            plistCandidates.push(path.join(realRoot, e.name, sub.name));
+          }
+        }
+      } catch {
+        // ignore unreadable subdir
+      }
     }
     for (const plistPath of plistCandidates) {
       const kind = classifyInfoPlist(plistPath, realRoot);
@@ -499,17 +723,19 @@ function detectStacks(dir) {
     hasCapacitorPkg ||
     hasCapacitorConfig ||
     hasKmpMobile ||
+    hasGradleAndroidMobile ||
     rustMobileFfi ||
     exists("eas.json") ||
     exists("pubspec.yaml") ||
     exists("android") ||
     exists("AndroidManifest.xml") ||
+    exists("network_security_config.xml") ||
     exists("app/src/main/AndroidManifest.xml") ||
     exists("ios") ||
     (exists("Info.plist") && !rootInfoPlistIsMacos) ||
     exists("PrivacyInfo.xcprivacy") ||
     exists("Podfile") ||
-    exists("Package.swift") ||
+    hasIosSwiftPackage ||
     (hasRootXcodeProj && !rootInfoPlistIsMacos) ||
     exists("src-tauri/gen/android") ||
     exists("src-tauri/gen/apple")
@@ -520,9 +746,15 @@ function detectStacks(dir) {
     rustDesktopGui ||
     hasDesktopPkg ||
     hasRootDesktopInstaller ||
+    hasWailsGoMod ||
+    hasJvmDesktop ||
+    hasMacosOnlyXcodeProj ||
+    hasMacosSwiftPackage ||
     (hasRootEntitlements && !hasRootIosMarkers) ||
     hasMacosInfoPlist ||
     exists("src-tauri/tauri.conf.json") ||
+    exists("src-tauri/tauri.conf.json5") ||
+    exists("src-tauri/tauri.conf.toml") ||
     exists("src-tauri/Cargo.toml") ||
     exists("flatpak") ||
     exists("snapcraft.yaml") ||
@@ -543,20 +775,27 @@ function detectStacks(dir) {
     exists("kustomization.yaml") ||
     exists("kustomization.yml") ||
     exists("helmfile.yaml") ||
+    exists("helmfile.yml") ||
     exists("Pulumi.yaml") ||
     exists("Pulumi.yml") ||
     exists("cdk.json") ||
     exists(".gitlab-ci.yml") ||
+    exists(".gitlab-ci.yaml") ||
+    exists(".gitlab/ci") ||
     exists(".github/workflows") ||
     exists("terraform") ||
-    exists("k8s")
+    exists("k8s") ||
+    exists("kubernetes") ||
+    exists("charts")
   ) {
     stacks.push("Cloud/IaC");
   }
 
   if (
     hasRootDataConfig ||
+    hasDataPkg ||
     exists("schema.prisma") ||
+    exists("prisma") ||
     exists("prisma/schema.prisma") ||
     exists("alembic.ini") ||
     exists("flyway.conf") ||
@@ -593,6 +832,8 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
     "package-lock.json",
     "pnpm-lock.yaml",
     "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
     "uv.lock",
     "poetry.lock",
     "go.sum",
@@ -605,6 +846,8 @@ export function collectDoctorInfo(dir, { pkgVersion = null } = {}) {
     "Package.resolved",
     "gradle.lockfile",
     "android/gradle.lockfile",
+    "gradle/verification-metadata.xml",
+    "android/gradle/verification-metadata.xml",
     ".terraform.lock.hcl",
   ].some((f) => fs.existsSync(path.join(dir, f)));
 

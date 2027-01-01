@@ -184,6 +184,20 @@ function writeAdversarialWorkspace(tmpDir) {
       '\n    <trust-anchors><certificates src="user" /></trust-anchors>\n  </debug-overrides>\n</network-security-config>\n',
     "utf8"
   );
+  fs.writeFileSync(
+    path.join(mobDir, "RxDos.kt"),
+    "fun f() {\n" +
+      Array(2000).fill("  registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED)").join("\n") +
+      "\n  val flag = Context.RECEIVER_EXPORTED\n}\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(mobDir, "SingleLineManifest.xml"),
+    "<manifest><application>\n" +
+      Array(1500).fill('<activity android:name=".A" android:exported="false" android:permission="com.example.P"/>').join("\n") +
+      "\n</application></manifest>\n",
+    "utf8"
+  );
   dirs.mobile = mobDir;
 
   // 3. Desktop adversarial workspace
@@ -262,6 +276,22 @@ function writeAdversarialWorkspace(tmpDir) {
     "utf8"
   );
   fs.writeFileSync(
+    path.join(cldDir, "sg_dos.tf"),
+    Array(60).fill('resource "azurerm_network_security_rule" "r" { ' + 'destination_port_ranges=['.repeat(140) + ' "::/0" }').join("\n") +
+      "\n" +
+      Array(20).fill('resource "google_compute_firewall" "f" { ' + 'ports=['.repeat(400) + ' "::/0" }').join("\n") +
+      "\n" +
+      'resource "aws_security_group" "eg" {\n  egress {\n' +
+      Array(3000).fill('    cidr_blocks = ["0.0.0.0/0"]').join("\n") +
+      "\n  }\n}\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(cldDir, "Dockerfile"),
+    "FROM node:22-alpine AS b\n" + Array(12000).fill("USER root").join("\n") + "\nFROM gcr.io/distroless/static-debian12@sha256:0000000000000000000000000000000000000000000000000000000000000000\nUSER 65532\n",
+    "utf8"
+  );
+  fs.writeFileSync(
     path.join(cldDir, "pod.yaml"),
     "apiVersion: v1\nkind: Pod\nspec:\n" + Array(120).fill("  hostPath: " + "a: ".repeat(1200) + "x").join("\n") + "\n",
     "utf8"
@@ -269,6 +299,13 @@ function writeAdversarialWorkspace(tmpDir) {
   fs.writeFileSync(
     path.join(cldDir, ".github", "workflows", "ci.yml"),
     Array(120).fill("      - uses: actions/" + "a".repeat(3600) + "@v1.2.3").join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(cldDir, "iam_deny_dos.json"),
+    '{"Version":"2012-10-17","Statement":[' +
+      Array(2000).fill('{"Effect":"Deny","Action":"*","Resource":"*"}').join(",\n") +
+      ']}\n',
     "utf8"
   );
   dirs.cloud = cldDir;
@@ -307,6 +344,32 @@ function writeAdversarialWorkspace(tmpDir) {
     "services:\n  kafka:\n    environment:\n" +
       Array(60).fill('      - "KAFKA_CFG_LISTENERS=' + "SASL_SSL://broker:9093,".repeat(140) + 'x"').join("\n") +
       "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(datDir, "console_log_dos.ts"),
+    Array(60)
+      .fill("console.log(".repeat(100) + "u.password.length,".repeat(140))
+      .concat(Array(60).fill("console.log(".repeat(250) + "a".repeat(250)))
+      .join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(datDir, "orm_logging_dos.ts"),
+    Array(60)
+      .fill("logging: true, ".repeat(240))
+      .concat(Array(60).fill('log: ["query"], '.repeat(220)))
+      .join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(datDir, "sql_dos.sql"),
+    Array(60)
+      .fill("x " + "SECURITY DEFINER ".repeat(200))
+      .concat(["SET search_path = '';"])
+      .concat(Array(60).fill("x " + "CREATE POLICY ".repeat(240)))
+      .concat(Array(60).fill("GRANT ALL ON t ".repeat(180) + "TO " + "r,".repeat(380) + "app"))
+      .join("\n") + "\n",
     "utf8"
   );
   dirs.data = datDir;

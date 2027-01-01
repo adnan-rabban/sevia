@@ -83,6 +83,7 @@ const DETECT_MANIFEST_NAMES = new Set([
   "build.sbt",
   "wails.json",
   "tauri.conf.json",
+  "tauri.conf.toml",
   "Chart.yaml",
   "Pulumi.yaml",
   "Pulumi.yml",
@@ -94,11 +95,24 @@ const DETECT_MANIFEST_NAMES = new Set([
   "serverless.yaml",
   "samconfig.toml",
   "schema.prisma",
+  "prisma.config.ts",
+  "prisma.config.js",
   "alembic.ini",
   "flyway.conf",
+  "flyway.toml",
   "liquibase.properties",
+  "liquibase.yml",
+  "liquibase.yaml",
+  "ormconfig.json",
+  ".sequelizerc",
+  "hibernate.cfg.xml",
+  "airflow.cfg",
+  "rabbitmq.conf",
   "pg_hba.conf",
   "postgresql.conf",
+  "postgres.conf",
+  "pg_service.conf",
+  "proxysql.cnf",
   "redis.conf",
   "valkey.conf",
   "mongod.conf",
@@ -109,7 +123,7 @@ const DETECT_MANIFEST_NAMES = new Set([
 ]);
 function isDetectManifestEntry(entry) {
   if (DETECT_MANIFEST_NAMES.has(entry.name)) return true;
-  if (entry.isFile() && /\.(?:tf|bicep|csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
+  if (entry.isFile() && /\.(?:tf|tofu|bicep|csproj|fsproj|vbproj|sln|wixproj)$/i.test(entry.name)) return true;
   if (entry.isDirectory() && /\.(?:xcodeproj|xcworkspace)$/i.test(entry.name)) return true;
   return false;
 }
@@ -120,16 +134,50 @@ const WIN_MANIFEST_CONTENT_RE = /(?:requestedExecutionLevel|schemas-microsoft-co
 const CSPROJ_DESKTOP_RE = /<(?:UseWPF|UseWinUI|UseWindowsForms)>\s*true\s*<\/(?:UseWPF|UseWinUI|UseWindowsForms)>|<PackageReference\b[^>]*Include\s*=\s*["']Avalonia(?:\.[^"']*)?["']/i;
 const QT_CMAKE_RE = /find_package\s*\(\s*Qt[56]\b|\bQt[56]::(?:Widgets|Quick|WebEngineWidgets|Qml)\b/i;
 const QT_PRO_RE = /^\s*QT\s*\+=/m;
+const INFO_PLIST_RE = /(?:^|[-_A-Za-z0-9])Info(?:-[A-Za-z0-9_.]+)?\.plist$/i;
 const IOS_PLIST_CONTENT_RE = /<key>\s*(?:LSRequiresIPhoneOS|UIRequiredDeviceCapabilities|UILaunchStoryboardName)\s*<\/key>/i;
-const MACOS_PLIST_CONTENT_RE = /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass)\s*<\/key>/i;
-const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.json5?$/i;
-const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i;
+const MACOS_PLIST_CONTENT_RE =
+  /<key>\s*(?:LSMinimumSystemVersion|NSMainNibFile|NSPrincipalClass|SUFeedURL|SUPublicEDKey|LSUIElement|LSApplicationCategoryType|NSAppleScriptEnabled)\s*<\/key>/i;
+const TAURI_CONF_RE = /^tauri(?:\.[a-z0-9_-]+)?\.conf\.(?:json5?|toml)$/i;
+const REVERSE_DNS_FLATPAK_RE = /^[a-z]{2,12}\.[a-z0-9_-]+\.[a-z0-9_.-]+\.(?:json|ya?ml)$/i;
+const FLATPAK_ID_KEY_RE = /["']?(?:app-id|id)["']?\s*:/;
+const FLATPAK_FINISH_ARGS_RE = /["']?finish-args["']?\s*:/;
+const ENV_TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)$/i;
+const PY_DESKTOP_MANIFEST_RE = /\b(?:PySide6|PyQt6|PySide2|PyQt5|PyInstaller|customtkinter|wxPython|flet)\b/i;
+const JVM_DESKTOP_MANIFEST_RE = /\b(?:javafx|org\.jetbrains\.compose|compose\.desktop|jcef|jpackage)\b/;
+const COMPOSE_FILE_RE = /^(?:docker-)?compose(?:[._-][a-z0-9_-]+)?\.ya?ml$/i;
+const DOCKERFILE_NAME_RE = /^(?:(?:Dockerfile|Containerfile)(?:[._-][a-z0-9_-]+)?|[^/]+\.(?:dockerfile|containerfile))$/i;
 const MCP_DESKTOP_CONFIG_RE = /^(?:\.?mcp\.json|claude_desktop_config\.json)$/i;
 const OLLAMA_DESKTOP_CONTENT_RE =
   /\b(?:OLLAMA_HOST|OLLAMA_ORIGINS)\b|(?:^|[\s'"=])(?:(?:(?:index\.|registry-1\.)?docker\.io\/)?ollama\/ollama)(?=$|[\s'":@,;}\)\]])/i;
-const CLOUD_K8S_CONTENT_RE =
-  /\bapiVersion\s*:[\s\S]{0,600}^\s*kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|ClusterPolicy|Policy|PolicyException|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
-const CFN_CONTENT_RE = /^\s*AWSTemplateFormatVersion\s*:/m;
+const CLOUD_K8S_APIVERSION_RE = /\bapiVersion\s*:/;
+const CLOUD_K8S_KIND_RE =
+  /^kind\s*:\s*(?:Deployment|DaemonSet|StatefulSet|Pod|Job|CronJob|ReplicaSet|ClusterRole|ClusterRoleBinding|Role|RoleBinding|Secret|ConfigMap|Ingress|HTTPRoute|Gateway|ReferenceGrant|NetworkPolicy|ServiceAccount|Application|ApplicationSet|AppProject|Kustomization|HelmRelease|GitRepository|OCIRepository|HelmRepository|Bucket|Receiver|Alert|Provider|ClusterPolicy|Policy|PolicyException|CleanupPolicy|NamespacedValidatingPolicy|NamespacedMutatingPolicy|NamespacedGeneratingPolicy|ValidatingAdmissionPolicy|ExternalSecret|SecretStore)\b/m;
+const CFN_CONTENT_RE = /^\s*["']?AWSTemplateFormatVersion["']?\s*:/m;
+const ARM_CONTENT_RE = /"\$schema"\s*:\s*"https?:\/\/schema\.management\.azure\.com\/schemas\//i;
+const DATA_YAML_OR_PROPS_CONTENT_RE =
+  /\b(?:allow\.everyone\.if\.no\.acl\.found|KAFKA_(?:CFG_)?(?:ALLOW_EVERYONE_IF_NO_ACL_FOUND|(?:ADVERTISED_)?LISTENERS)|xpack\.security\.enabled|plugins\.security\.disabled|DISABLE_SECURITY_PLUGIN|spring\.jpa\.show-sql|hibernate\.show_sql)\b/;
+const DATA_PY_MANIFEST_RE =
+  /(?:^|[\s"'\[,;])(?:sqlalchemy|alembic|celery|psycopg|psycopg2(?:-binary)?|pymongo|dbt-core|apache-airflow|pyspark)(?:$|[\s"'\]<>=!~;,])/im;
+const DATA_NODE_PKG_DEPS = [
+  "prisma",
+  "@prisma/client",
+  "drizzle-orm",
+  "typeorm",
+  "sequelize",
+  "pg",
+  "mysql2",
+  "mongodb",
+  "mongoose",
+  "ioredis",
+  "kafkajs",
+  "@qdrant/js-client-rest",
+  "@elastic/elasticsearch",
+  "@opensearch-project/opensearch",
+];
+function isCloudK8sYamlContent(raw) {
+  return CLOUD_K8S_APIVERSION_RE.test(raw) && CLOUD_K8S_KIND_RE.test(raw);
+}
 const GUARD_MAX_BUFFER = 16 * 1024 * 1024;
 const MAX_DETECT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FINDINGS_FILE_BYTES = 10 * 1024 * 1024;
@@ -242,7 +290,7 @@ function readSmallRegularFile(filePath, maxBytes = MAX_DETECT_FILE_BYTES) {
   try {
     const st = fs.lstatSync(filePath);
     if (!st.isFile() || st.isSymbolicLink() || st.size > maxBytes) return null;
-    return fs.readFileSync(filePath, "utf8");
+    return fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   } catch {
     return null;
   }
@@ -876,14 +924,14 @@ function parseGuardInvocation(rawArgs) {
       format = arg.slice("--format=".length).toLowerCase();
     } else if (arg === "--output" || arg === "-o") {
       const val = rawArgs[++i];
-      if (!val || val.startsWith("-")) {
+      if (!val || !val.trim() || val.startsWith("-")) {
         console.error(`Missing value for ${arg} (expected file path).`);
         process.exit(1);
       }
       outputPath = val;
     } else if (arg.startsWith("--output=")) {
       outputPath = arg.slice("--output=".length);
-      if (!outputPath) {
+      if (!outputPath || !outputPath.trim()) {
         console.error("Missing value for --output (expected file path).");
         process.exit(1);
       }
@@ -1003,6 +1051,7 @@ function detectTargetPlatforms(targetDir) {
         if (INSTALLED_SKILLS_DIR_RE.test(rel)) continue;
         if (entry.name === "src-tauri" || entry.name === "flatpak" || entry.name === "macos") found.desktop = true;
         if (entry.name === "supabase") found.web = true;
+        if (entry.name === "migrations" || entry.name === "prisma") found.data = true;
         if (
           entry.name === "android" ||
           entry.name === "ios" ||
@@ -1012,8 +1061,16 @@ function detectTargetPlatforms(targetDir) {
         ) {
           found.mobile = true;
         }
-        if (entry.name.endsWith(".xcodeproj") && !inMacosDir) {
-          hasNonMacosXcodeProj = true;
+        if ((entry.name.endsWith(".xcodeproj") || entry.name.endsWith(".xcworkspace")) && !inMacosDir) {
+          let xcodeIsMacosOnly = false;
+          if (entry.name.endsWith(".xcodeproj")) {
+            const pbx = readSmallRegularFile(path.join(full, "project.pbxproj"));
+            if (pbx && /\bSDKROOT\s*=\s*macosx\b/.test(pbx) && !/\bSDKROOT\s*=\s*iphoneos\b/.test(pbx)) {
+              xcodeIsMacosOnly = true;
+              found.desktop = true;
+            }
+          }
+          if (!xcodeIsMacosOnly) hasNonMacosXcodeProj = true;
         }
         scan(full, depth + 1);
         continue;
@@ -1032,22 +1089,50 @@ function detectTargetPlatforms(targetDir) {
       ) {
         found.mobile = true;
       }
-      if (/^build\.gradle(?:\.kts)?$/i.test(name)) {
+      if (/^build\.gradle(?:\.kts)?$/i.test(name) || name === "libs.versions.toml") {
         const rawGradle = readSmallRegularFile(full);
-        if (
-          rawGradle &&
-          /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library/.test(
-            rawGradle
-          )
-        ) {
-          found.mobile = true;
+        if (rawGradle) {
+          const isKmpGradle =
+            /\bkotlin\s*\(\s*["']multiplatform["']\s*\)|org\.jetbrains\.kotlin\.multiplatform|kotlin\.multiplatform|com\.android\.kotlin\.multiplatform\.library|\balias\s*\(\s*libs\.plugins\.[A-Za-z0-9_.]*kotlinMultiplatform\b/i.test(
+              rawGradle
+            );
+          const isAndroidGradle =
+            /\bcom\.android\.(?:application|library|dynamic-feature|test)\b|\balias\s*\(\s*libs\.plugins\.[A-Za-z0-9_.]*android(?:Application|Library)\b/i.test(
+              rawGradle
+            );
+          if (isKmpGradle || isAndroidGradle) {
+            found.mobile = true;
+          }
+          if (JVM_DESKTOP_MANIFEST_RE.test(rawGradle)) {
+            found.desktop = true;
+          }
+          if (
+            name !== "libs.versions.toml" &&
+            (/\b(?:org\.springframework|spring-boot|io\.quarkus|io\.micronaut|jakarta\.servlet|javax\.servlet|org\.apache\.tomcat|org\.eclipse\.jetty|io\.ktor|io\.javalin|io\.vertx)\b/.test(
+              rawGradle
+            ) ||
+              (!isAndroidGradle &&
+                !isKmpGradle &&
+                /\b(?:id\s*\(\s*["']java(?:-library)?["']\s*\)|apply\s+plugin:\s*['"]java(?:-library)?['"])/.test(rawGradle)))
+          ) {
+            found.web = true;
+          }
         }
       }
       if ((name === "PrivacyInfo.xcprivacy" || name === "Podfile") && !inMacos) {
         hasRootIosLock = true;
         found.mobile = true;
       }
-      if (/(?:^|-)Info\.plist$/i.test(name) && !inTauriNonApple) {
+      if (name === "Package.swift") {
+        const rawSwiftPkg = readSmallRegularFile(full);
+        if (rawSwiftPkg) {
+          const isIosPkg = /\.iOS\s*\(|\bUIKit\b/.test(rawSwiftPkg);
+          const isMacosPkg = /\.macOS\s*\(|\bAppKit\b/.test(rawSwiftPkg);
+          if (isIosPkg) found.mobile = true;
+          if (isMacosPkg && !isIosPkg) found.desktop = true;
+        }
+      }
+      if (INFO_PLIST_RE.test(name) && !inTauriNonApple) {
         if (inMacos) {
           hasMacosPlist = true;
           found.desktop = true;
@@ -1111,14 +1196,18 @@ function detectTargetPlatforms(targetDir) {
       }
       if (
         name.endsWith(".tf") ||
+        name.endsWith(".tofu") ||
         name.endsWith(".tfvars") ||
+        /\.(?:tf|tofu)\.json$/i.test(name) ||
+        /\.tfstate(?:\.backup)?$/i.test(name) ||
         name.endsWith(".bicep") ||
+        name.endsWith(".bicepparam") ||
         name === "terragrunt.hcl" ||
         name === ".terraform.lock.hcl" ||
         name === "Chart.yaml" ||
         name === "kustomization.yaml" ||
         name === "kustomization.yml" ||
-        name === "helmfile.yaml" ||
+        /^helmfile\.ya?ml$/i.test(name) ||
         name === "Pulumi.yaml" ||
         name === "Pulumi.yml" ||
         name === "cdk.json" ||
@@ -1127,39 +1216,121 @@ function detectTargetPlatforms(targetDir) {
         name === "samconfig.toml" ||
         name === ".gitlab-ci.yml" ||
         name === ".gitlab-ci.yaml" ||
-        name.startsWith("Dockerfile") ||
-        name.endsWith(".Dockerfile") ||
-        name.endsWith(".dockerfile") ||
+        /(?:^|\/)\.gitlab\/ci\/[^/]+\.ya?ml$/i.test(rel) ||
+        /^(?:cloudbuild|buildspec|azure-pipelines)\.ya?ml$/i.test(name) ||
+        DOCKERFILE_NAME_RE.test(name) ||
         COMPOSE_FILE_RE.test(name) ||
         /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)
       ) {
         found.cloud = true;
       }
-      if (!found.desktop && (COMPOSE_FILE_RE.test(name) || ((name.endsWith(".sh") || name.endsWith(".bash")) && !DETECT_TEST_DIR_RE.test(rel)))) {
+      if (!found.desktop && REVERSE_DNS_FLATPAK_RE.test(name)) {
+        const rawFlatpak = readSmallRegularFile(full);
+        if (rawFlatpak && FLATPAK_ID_KEY_RE.test(rawFlatpak) && FLATPAK_FINISH_ARGS_RE.test(rawFlatpak)) {
+          found.desktop = true;
+        }
+      }
+      if (!found.desktop && name === "go.mod") {
+        const rawGoMod = readSmallRegularFile(full);
+        if (rawGoMod && /\bgithub\.com\/wailsapp\/wails(?:\/v[23])?\b/.test(rawGoMod)) {
+          found.desktop = true;
+        }
+      }
+      if (name === "pyproject.toml" || /^requirements.*\.txt$/i.test(name)) {
+        const rawPy = readSmallRegularFile(full);
+        if (rawPy) {
+          if (!found.desktop && PY_DESKTOP_MANIFEST_RE.test(rawPy)) {
+            found.desktop = true;
+          }
+          if (!found.data && DATA_PY_MANIFEST_RE.test(rawPy)) {
+            found.data = true;
+          }
+        }
+      }
+      if (!found.desktop && name.endsWith(".spec")) {
+        const rawSpec = readSmallRegularFile(full);
+        if (rawSpec && /\bAnalysis\s*\(/.test(rawSpec) && /\b(?:EXE|PYZ)\s*\(/.test(rawSpec)) {
+          found.desktop = true;
+        }
+      }
+      if (!found.desktop && name === "pom.xml") {
+        const rawPom = readSmallRegularFile(full);
+        if (rawPom && JVM_DESKTOP_MANIFEST_RE.test(rawPom)) {
+          found.desktop = true;
+        }
+      }
+      if (
+        !found.desktop &&
+        (COMPOSE_FILE_RE.test(name) ||
+          name.endsWith(".service") ||
+          (name.startsWith(".env") && !ENV_TEMPLATE_FILE_RE.test(name)) ||
+          ((name.endsWith(".sh") || name.endsWith(".bash")) && !DETECT_TEST_DIR_RE.test(rel)))
+      ) {
         const rawOllama = readSmallRegularFile(full);
         if (rawOllama && OLLAMA_DESKTOP_CONTENT_RE.test(rawOllama)) {
           found.desktop = true;
         }
       }
-      if ((name.endsWith(".yml") || name.endsWith(".yaml")) && !found.cloud) {
-        const rawYaml = readSmallRegularFile(full);
-        if (rawYaml && (CLOUD_K8S_CONTENT_RE.test(rawYaml) || CFN_CONTENT_RE.test(rawYaml))) {
+      if (name.endsWith(".yml") || name.endsWith(".yaml")) {
+        if (!found.cloud || !found.data) {
+          const rawYaml = readSmallRegularFile(full);
+          if (rawYaml) {
+            if (!found.cloud && (isCloudK8sYamlContent(rawYaml) || CFN_CONTENT_RE.test(rawYaml))) {
+              found.cloud = true;
+            }
+            if (!found.data && DATA_YAML_OR_PROPS_CONTENT_RE.test(rawYaml)) {
+              found.data = true;
+            }
+          }
+        }
+      }
+      if (!found.data && name.endsWith(".properties")) {
+        const rawProps = readSmallRegularFile(full);
+        if (rawProps && DATA_YAML_OR_PROPS_CONTENT_RE.test(rawProps)) {
+          found.data = true;
+        }
+      }
+      if (!found.data && /^users[^/]*\.xml$/i.test(name)) {
+        const rawXml = readSmallRegularFile(full);
+        if (rawXml && /<(?:clickhouse|yandex)>/i.test(rawXml)) {
+          found.data = true;
+        }
+      }
+      if (!found.data && name === "advanced.config") {
+        const rawAdv = readSmallRegularFile(full);
+        if (rawAdv && /\bloopback_users\b/i.test(rawAdv)) {
+          found.data = true;
+        }
+      }
+      if (name.endsWith(".json") && !found.cloud) {
+        const rawJson = readSmallRegularFile(full);
+        if (rawJson && (CFN_CONTENT_RE.test(rawJson) || ARM_CONTENT_RE.test(rawJson))) {
           found.cloud = true;
         }
       }
       if (
         /^pg_hba[^/]*\.conf$/i.test(name) ||
-        /^postgresql[^/]*\.conf$/i.test(name) ||
+        /^postgres(?:ql)?[^/]*\.conf$/i.test(name) ||
+        /^pg_service[^/]*\.conf$/i.test(name) ||
         /^pgbouncer[^/]*\.ini$/i.test(name) ||
-        /^(?:my|mysql|mysqld|mariadb)[^/]*\.(?:cnf|ini)$/i.test(name) ||
+        /^(?:my|mysql|mysqld|mariadb|proxysql)[^/]*\.(?:cnf|ini|conf)$/i.test(name) ||
         /^(?:redis|valkey)[^/]*\.conf$/i.test(name) ||
+        /^rabbitmq[^/]*\.(?:conf|config)$/i.test(name) ||
         /^mongod[^/]*\.(?:conf|ya?ml)$/i.test(name) ||
         /^(?:elasticsearch|opensearch)[^/]*\.ya?ml$/i.test(name) ||
         /^drizzle\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(name) ||
+        /^prisma\.config\.(?:ts|js|mjs|cjs|mts|cts)$/i.test(name) ||
+        /^ormconfig\.(?:json|js|ts|mjs|cjs)$/i.test(name) ||
+        /^liquibase\.ya?ml$/i.test(name) ||
+        /^db\.changelog[^/]*\.ya?ml$/i.test(name) ||
         name === "schema.prisma" ||
         name === "alembic.ini" ||
         name === "flyway.conf" ||
+        name === "flyway.toml" ||
         name === "liquibase.properties" ||
+        name === ".sequelizerc" ||
+        name === "hibernate.cfg.xml" ||
+        name === "airflow.cfg" ||
         name === "dbt_project.yml" ||
         name === "dbt_project.yaml" ||
         name.endsWith(".acl") ||
@@ -1169,9 +1340,12 @@ function detectTargetPlatforms(targetDir) {
       }
       if (
         name.startsWith("next.config.") ||
+        /^(?:vite|astro|nuxt|svelte|nitro|react-router|vinxi|qwik)\.config\./.test(name) ||
         name === "firebase.json" ||
         name === "firestore.rules" ||
+        name === "storage.rules" ||
         name === "pyproject.toml" ||
+        name === "setup.py" ||
         /^requirements.*\.txt$/i.test(name) ||
         name === "go.mod" ||
         name === "composer.json" ||
@@ -1230,9 +1404,11 @@ function detectTargetPlatforms(targetDir) {
                 deps.cdktf ||
                 depKeys.some((k) => k.startsWith("@aws-cdk/") || k.startsWith("@pulumi/"))
             );
+            const isDataPkg = DATA_NODE_PKG_DEPS.some((k) => Boolean(deps[k]));
             if (isRnOrExpo || isCapacitor) found.mobile = true;
             if (isDesktopPkg) found.desktop = true;
             if (isCloudPkg) found.cloud = true;
+            if (isDataPkg) found.data = true;
             const isExplicitWeb = Boolean(
               deps.next ||
                 deps.vite ||
@@ -1241,17 +1417,27 @@ function detectTargetPlatforms(targetDir) {
                 deps.hono ||
                 deps.h3 ||
                 deps.nitropack ||
+                deps.nitro ||
                 deps.koa ||
+                deps["@nestjs/core"] ||
                 deps["react-dom"] ||
                 (deps.react && !isRnOrExpo) ||
                 deps.vue ||
                 deps.svelte ||
                 deps["@sveltejs/kit"] ||
                 deps["react-router"] ||
+                deps["@remix-run/node"] ||
+                deps["@remix-run/react"] ||
+                deps["@remix-run/cloudflare"] ||
                 deps["@tanstack/react-start"] ||
                 deps["@tanstack/solid-start"] ||
+                deps["@tanstack/vue-start"] ||
+                deps["@tanstack/start"] ||
                 deps["@solidjs/start"] ||
+                deps.vinxi ||
+                deps["@builder.io/qwik"] ||
                 deps["@builder.io/qwik-city"] ||
+                deps["@qwik.dev/core"] ||
                 deps["@qwik.dev/router"] ||
                 deps.astro ||
                 deps["@angular/core"] ||
@@ -1259,6 +1445,10 @@ function detectTargetPlatforms(targetDir) {
                 deps.preact ||
                 deps.nuxt ||
                 deps.stripe ||
+                deps["midtrans-client"] ||
+                deps["xendit-node"] ||
+                deps.firebase ||
+                deps["firebase-admin"] ||
                 depKeys.some((k) => k.startsWith("@supabase/"))
             );
             const isWorkspaceContainer =
@@ -1330,10 +1520,24 @@ function detectValidatePlatform(rest) {
 }
 
 const CROSS_SKILL_PRECEDENCE = [
-  { winner: "cloud", winnerPrefix: "CLD-", loser: "web", loserRules: new Set(["SEC-31", "SEC-32"]) },
-  { winner: "data", winnerPrefix: "DAT-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-12", "SEC-18", "SEC-36"]) },
-  { winner: "desktop", winnerPrefix: "DSK-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-10", "SEC-12"]) },
-  { winner: "mobile", winnerPrefix: "MOB-", loser: "web", loserRules: new Set(["SEC-02", "SEC-08"]) },
+  { winner: "cloud", winnerPrefix: "CLD-04", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "cloud", winnerPrefix: "CLD-05", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "cloud", winnerPrefix: "CLD-06", loser: "web", loserRules: new Set(["SEC-32"]) },
+  { winner: "cloud", winnerPrefix: "CLD-13", loser: "web", loserRules: new Set(["SEC-02"]) },
+  { winner: "data", winnerPrefix: "DAT-02", loser: "web", loserRules: new Set(["SEC-08"]) },
+  { winner: "data", winnerPrefix: "DAT-03", loser: "web", loserRules: new Set(["SEC-36"]) },
+  { winner: "data", winnerPrefix: "DAT-04", loser: "web", loserRules: new Set(["SEC-36"]) },
+  { winner: "desktop", winnerPrefix: "DSK-02", loser: "web", loserRules: new Set(["SEC-01"]) },
+  { winner: "desktop", winnerPrefix: "DSK-07", loser: "web", loserRules: new Set(["SEC-08"]) },
+  { winner: "desktop", winnerPrefix: "DSK-06", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "desktop", winnerPrefix: "DSK-12", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "desktop", winnerPrefix: "DSK-06", loser: "cloud", loserRules: new Set(["CLD-05"]) },
+  { winner: "desktop", winnerPrefix: "DSK-02", loser: "mobile", loserRules: new Set(["MOB-11"]) },
+  { winner: "desktop", winnerPrefix: "DSK-03", loser: "mobile", loserRules: new Set(["MOB-02"]) },
+  { winner: "desktop", winnerPrefix: "DSK-07", loser: "mobile", loserRules: new Set(["MOB-03"]) },
+  { winner: "desktop", winnerPrefix: "DSK-12", loser: "mobile", loserRules: new Set(["MOB-03"]) },
+  { winner: "mobile", winnerPrefix: "MOB-01", loser: "web", loserRules: new Set(["SEC-35"]) },
+  { winner: "mobile", winnerPrefix: "MOB-03", loser: "web", loserRules: new Set(["SEC-08", "SEC-31"]) },
 ];
 
 function deduplicateCrossSkillRedFlags(results, activePlatforms) {
@@ -1580,10 +1784,10 @@ function runGuardSubcommand(rawArgs) {
     deduplication: {
       enabled: true,
       precedence: [
-        "CLD-* > SEC-31/32 (Docker/K8s/CI)",
-        "DAT-* > SEC-01/08/12/18/36 (SQL/DB configs)",
-        "DSK-* > SEC-01/08/10/12 (Desktop native/MCP)",
-        "MOB-* > SEC-02/08 (Mobile configs)",
+        "CLD-04/05 > SEC-31, CLD-06 > SEC-32 & CLD-13 > SEC-02 (Docker/K8s/CI & cloud creds)",
+        "DAT-02 > SEC-08 & DAT-03/04 > SEC-36 (DB TLS & SQL RLS/grants)",
+        "DSK-02/06/07/12 > SEC-01/08/31, DSK-06 > CLD-05 & DSK-02/03/07/12 > MOB-02/03/11 (Desktop native/Ollama & shared Rust/Apple FFI)",
+        "MOB-01 > SEC-35 & MOB-03 > SEC-08/31 (Mobile public env & Rust FFI TLS)",
       ],
       superseded_count: supersededTotal,
     },

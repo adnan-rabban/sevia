@@ -27,6 +27,9 @@ const HARDENING_DETECTOR_IDS = new Set([
   "rust_rustls_deprecated_ring",
   "rust_ffi_rustls_ring",
   "rust_desktop_rustls_ring",
+  "tf_kms_rotation_or_kv_purge_disabled",
+  "android_encrypted_prefs_deprecated",
+  "flutter_deprecated_encrypted_prefs",
 ]);
 const MEDIUM_PRECISION_DETECTOR_IDS = new Set([
   "iframe_sandbox_scripts_same_origin",
@@ -34,7 +37,9 @@ const MEDIUM_PRECISION_DETECTOR_IDS = new Set([
   "rust_rustls_deprecated_ring",
   "rust_ffi_rustls_ring",
   "rust_desktop_rustls_ring",
-  "k8s_latest_image_tag",
+  "dockerfile_latest_or_final_root",
+  "orm_prod_query_logging",
+  "console_log_sensitive_field",
 ]);
 
 const CRITICAL_HIGH_PREFIXES = new Set([
@@ -49,11 +54,15 @@ const CRITICAL_HIGH_PREFIXES = new Set([
   "CLD-01",
   "CLD-02",
   "CLD-05",
+  "CLD-07",
+  "CLD-08",
   "CLD-13",
   "CLD-15",
   "DAT-01",
   "DAT-03",
   "DAT-05",
+  "DAT-06",
+  "DAT-09",
 ]);
 
 export function sanitizeSarifText(text) {
@@ -124,7 +133,7 @@ function readSafeLineForHash(realRoot, relFile, lineNumber, fileLineCache) {
         if (isPathWithinRoot(realRoot, realCandidate)) {
           const st = fs.statSync(realCandidate);
           if (st.isFile() && st.size <= MAX_FINGERPRINT_FILE_BYTES) {
-            lines = fs.readFileSync(realCandidate, "utf8").split(/\r?\n/);
+            lines = fs.readFileSync(realCandidate, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
           }
         }
       }
