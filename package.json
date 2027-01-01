@@ -79,8 +79,9 @@
     "test:smoke": "node tests/smoke_cli.mjs",
     "test:cli": "node cli/index.mjs --help",
     "lint:snippets": "node scripts/lint-resource-snippets.mjs",
+    "check:tokens": "node scripts/report-token-budget.mjs --check --self-test",
     "verify:lifecycle": "node scripts/check-lifecycle-scripts.mjs",
     "verify:contracts": "node scripts/verify-shared-contracts.mjs",
-    "test": "npm run validate && npm run lint:snippets && npm run verify:lifecycle && npm run test:guard && npm run test:bench && npm run test:corpus && npm run test:fuzz && npm run test:smoke && npm run test:cli && npm run verify:contracts"
+    "test": "npm run validate && npm run lint:snippets && npm run check:tokens && npm run verify:lifecycle && npm run test:guard && npm run test:bench && npm run test:corpus && npm run test:fuzz && npm run test:smoke && npm run test:cli && npm run verify:contracts"
   }
 }

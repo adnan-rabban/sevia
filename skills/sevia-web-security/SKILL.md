@@ -19,12 +19,14 @@ Inspect manifests/configs (`package.json`, `pyproject.toml`, `requirements*.txt`
 | **Core Modules (By Surface)** | |
 | `resources/01-identity-access-session.md` | Login, passwords, JWT (`kid`/`jku`), OAuth/OIDC (RFC 9700/Pre-ATO), Passkeys, SAML, BOLA/BFLA, multi-tenant pools, AEAD |
 | `resources/02-input-api-upload-ws.md` | SQL/NoSQL/OS/SSTI/Email CRLF, XXE/OOXML, SSRF/PDF-headless, GraphQL/gRPC/Search, uploads/CSV, WebSockets/SSE |
-| `resources/03-logic-concurrency-dos-infra.md` | H2 single-packet races, workflows, idempotency, workers, Web Cache Poisoning/WCD, proxy normalization, subdomain takeover, Docker/TLS |
+| `resources/03-logic-concurrency-dos-infra.md` | H2 single-packet races, workflows, idempotency, workers, Web Cache Poisoning/WCD, Node.js runtime sinks, proxy normalization, subdomain takeover, Docker/TLS |
 | `resources/04-ai-llm-mcp-agentic.md` | LLM wrappers, RAG/memory (`ASI06`), MCP OAuth 2.1/RFC 8707 & tool shadowing, agentic skills (`AST01`–`AST10`), sandboxes (`ASI05`), Denial-of-Wallet, AI slop |
-| `resources/05-supply-chain-cve-tdd-owasp2025.md` | Lockfiles, dependency confusion, 3-Gate rollout, CI SHA/OIDC/cache poisoning, SLSA/SBOM, Security TDD, OWASP/ASVS, findings JSON schema |
+| `resources/05-supply-chain-cve-tdd-owasp2025.md` | Lockfiles, dependency confusion, 3-Gate rollout, CI SHA/OIDC/cache poisoning, SLSA/SBOM, findings JSON schema |
+| `resources/references/security-tdd.md` | Negative security regression tests (`during` mode edits & post-fix verification) |
+| `resources/references/standards-mapping.md` | **Optional compliance mapping ONLY** (OWASP 2025/API/ASVS/LLM/ASI/AST, CWE Top 25, NIST SSDF) |
 | `resources/06-frontend-client-web.md` | **ONLY** when browser UI (`frontend_web`: React, Vue, Svelte, Angular, Next.js UI, HTML/JS) is in scope (`WEB-01`–`WEB-07`) |
 | **Conditional Stack & Domain Packs** | *(Load **ONLY** when detected or in scope)* |
-| `resources/stacks/baas-nextjs-payments.md` | Node.js runtime sinks, Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) |
+| `resources/stacks/baas-nextjs-payments.md` | Next.js, Supabase, Firebase, or payment webhooks (`Stripe`, `Midtrans`, `Xendit`) |
 | `resources/stacks/ssr-metaframeworks.md` | Vite, Astro, Nuxt/Nitro/H3, SvelteKit, React Router (Remix), TanStack Start, SolidStart, or Qwik |
 | `resources/stacks/rust.md` | Rust (`Cargo.toml` / `.rs`: Axum, Actix-web, SQLx, Diesel, Reqwest) |
 | `resources/stacks/java.md` | Java (`pom.xml` / `build.gradle*` / `.java`: Spring Boot/Security, JPA/Hibernate, Jackson, Tomcat) |
@@ -35,9 +37,9 @@ Inspect manifests/configs (`package.json`, `pyproject.toml`, `requirements*.txt`
 
 ## Modes & Threat Surface
 
-- **`during` (default on edits):** Announce `sevia-web-security active: during (default).` (or `session override`) once, apply rules, add negative tests (`resources/05`), and close with the Delivery Gate.
+- **`during` (default on edits):** Announce `sevia-web-security active: during (default).` (or `session override`) once. Load **only** the single module matching the code being changed plus `resources/references/security-tdd.md` for negative tests, apply rules, and close with the Delivery Gate.
 - **`after` (read-only audit):** Announce `sevia-web-security active: after (session override).` once. Wait for user approval before editing.
-  1. **Inventory:** Run `node <skill_dir>/scripts/audit-guard.cjs inventory <target_path>` (or map surfaces manually). Read `coverage` and report skipped paths, oversize files, and unscanned languages as gaps, never as clean.
+  1. **Inventory:** Run `node <skill_dir>/scripts/audit-guard.cjs inventory <target_path> --compact` (or map surfaces manually). Read `coverage` and report skipped paths, oversize files, and unscanned languages as gaps, never as clean. Open modules from `recommended_resources` on demand as you verify leads rather than preloading all modules upfront.
   2. **Two-Pass Review (> 10 files):** Pass 1 collects leads; Pass 2 falsifies them against DTOs, auth/rate-limit middleware, ORM parameterization, or DB/RLS.
   3. **Statuses:** `EXPLOITABLE` (confirmed boundary breach; `CRITICAL`/`HIGH`/`MEDIUM` + 4-Link Trace: `entry_point`, `data_flow`, `failed_control`, `impact` + quoted `code_snippet`); `UNVERIFIED` (depends on runtime/env outside source; no `severity`, requires `verification_needed`); `HARDENING` (defense-in-depth; `LOW`/`INFO`).
   4. **Validation:** `node <skill_dir>/scripts/audit-guard.cjs validate <findings.json> --root <target_path> --require-snippet` verifies schema, rule IDs, `file:line` bounds, and quoted `code_snippet` on disk (schema in `resources/05-supply-chain-cve-tdd-owasp2025.md`).

@@ -12,7 +12,7 @@ Contributions are welcome for security rule improvements, baseline updates, guar
 - No baseline floor downgrades: PRs touching `skills/sevia-*-security/baselines.json` are checked in CI by `scripts/check-baseline-downgrades.mjs` against the PR base commit so version floors only move forward (EOL branch removals emit a visible CI warning for human review).
 - Standalone skills only: `sevia-web-security`, `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security` must work when installed alone, with no cross-skill file dependencies (verified by `scripts/verify-shared-contracts.mjs`).
 - Recurring security vulnerability classes only: skip single-app quirks, UX tweaks, and non-security performance advice.
-- `SKILL.md` size caps: `<= 20 KB` for `skills/sevia-web-security/SKILL.md`, and `<= 12 KB` each for `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security`.
+- `SKILL.md` and resource size caps: `<= 20 KB` for `skills/sevia-web-security/SKILL.md`, `<= 12 KB` each for `sevia-mobile-security`, `sevia-desktop-security`, `sevia-cloud-security`, and `sevia-data-security`, plus resource caps (`<= 34 KB` core surface playbooks, `<= 26 KB` stack/domain packs, `<= 4 KB` focused practice guides, `<= 14 KB` compliance references) enforced by `tests/validate_skills.py` and `npm run check:tokens` (`scripts/report-token-budget.mjs`).
 - `RED_FLAG_RULES` cap: at most `40` deterministic rules per guard script, with `0%` false positives on hardened fixtures (`tests/benchmark_guard.mjs`) and `safe_decoy` fixtures (`tests/corpus*`). Leave multi-line dataflow and business-logic reasoning to the reviewing agent and `resources/`.
 - Single source of truth for version floors: update the relevant platform `skills/sevia-*-security/baselines.json` instead of hardcoding baseline `X.Y.Z` versions in `.md` or `.cjs` files. Always verify candidate tags and advisories against primary registries and OSV/GHSA.
 - Strict YAML frontmatter: quote scalar values in `SKILL.md` whenever they contain `: `.
@@ -68,7 +68,7 @@ node scripts/check-advisories.mjs --check-watchlist           # when changing ad
 npm pack --dry-run                                            # when changing cli/, skills/, or package.json
 ```
 
-`npm test` runs `validate` (`tests/validate_skills.py`), `lint:snippets` (`scripts/lint-resource-snippets.mjs`), `verify:lifecycle` (`scripts/check-lifecycle-scripts.mjs`), `test:guard` (5-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:fuzz` (`tests/fuzz-guards.mjs` ReDoS/exhaustion fuzzing), `test:smoke` (cross-OS CLI smoke tests), `test:cli`, and `verify:contracts` (`scripts/verify-shared-contracts.mjs`).
+`npm test` runs `validate` (`tests/validate_skills.py`), `lint:snippets` (`scripts/lint-resource-snippets.mjs`), `check:tokens` (`scripts/report-token-budget.mjs --check --self-test`), `verify:lifecycle` (`scripts/check-lifecycle-scripts.mjs`), `test:guard` (5-platform `self-test`), `test:bench` (per-rule contract benchmark), `test:corpus` (`tests/score_corpus.mjs`), `test:fuzz` (`tests/fuzz-guards.mjs` ReDoS/exhaustion fuzzing), `test:smoke` (cross-OS CLI smoke tests), `test:cli`, and `verify:contracts` (`scripts/verify-shared-contracts.mjs`).
 
 ## Corpus Contributions
 

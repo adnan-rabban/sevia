@@ -49,7 +49,7 @@
       algorithms: ['EdDSA', 'ES256', 'RS256'], // explicit asymmetric allowlist; never HS* + RS* mix
       issuer: IDP_ISSUER,
       audience: API_AUDIENCE,
-      typ: 'at+jwt', // reject ID/refresh token substitution
+      typ: 'at+jwt', // RFC 9068 access token; match your IdP's exact typ (e.g., 'JWT' if non-RFC 9068) + aud/iss to block ID/refresh substitution
     });
     if (!protectedHeader.kid || typeof payload.sub !== 'string') {
       throw new Error('Malformed token claims');

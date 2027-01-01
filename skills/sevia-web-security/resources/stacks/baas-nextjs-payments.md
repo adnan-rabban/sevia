@@ -2,18 +2,9 @@
 
 > Conditional stack pack for [`sevia-web-security/SKILL.md`](../../SKILL.md) (`SEC-03`, `SEC-04`, `SEC-06`, `SEC-07`, `SEC-12`, `SEC-13`, `SEC-18`, `SEC-20`, `SEC-24`, `SEC-25`, `SEC-34`–`SEC-37`, paired with `baselines.json`).
 
-**Activation Condition:** Load this module **only** when the project uses Node.js/Next.js, Supabase, Firebase, or payment gateway webhooks (`Stripe`, `Midtrans`, `Xendit`). All exact minimum patched version numbers and per-release CVE lists live exclusively in `baselines.json` (`ecosystems.node.runtime_baselines`, `ecosystems.node.packages`, and `ecosystems.node.advisories`). This resource focuses on **source-detectable vulnerable sinks and remediation patterns**.
+**Activation Condition:** Load this module **only** when the project uses Next.js, Supabase, Firebase, or payment gateway webhooks (`Stripe`, `Midtrans`, `Xendit`). All exact minimum patched version numbers and per-release CVE lists live exclusively in `baselines.json` (`ecosystems.node.runtime_baselines`, `ecosystems.node.packages`, and `ecosystems.node.advisories`). This resource focuses on **source-detectable vulnerable sinks and remediation patterns**. (General Node.js runtime HTTP/2, Brotli, and TLS sink guidance lives in `resources/03-logic-concurrency-dos-infra.md`.)
 
 ## Patterns
-
-### Node.js Runtime & Sink Exposure (`SEC-12`, `SEC-27`, `SEC-31`)
-
-- **Tell:** Running production Node.js containers, VPS servers, or serverless workers below `ecosystems.node.runtime_baselines` (`22_lts`, `24_lts`, `26_active_lts`) in `baselines.json`, calling `res.flushHeaders()` before consuming incoming request bodies, passing `ca: []` to `https.Agent` or `server.addContext()` with only `ca`, using `respondWithFile()` / `respondWithFD()` or uncapped Brotli decompression on untrusted input, or logging raw `ERR_PROXY_INVALID_CONFIG` errors.
-- **Why:** Unpatched Node.js runtimes expose direct HTTPS/HTTP2/Brotli sinks to heap and TLS private key disclosure, HTTP/2 UAF/crashes, mTLS bypasses, Brotli RCE, and proxy credential leaks (see `ecosystems.node.advisories` in `baselines.json`). Runtime version checks against a repo without live host inspection must be reported as `UNVERIFIED` until verified via `node -v`.
-- **Fix:** Upgrade live production containers and workers to at least `ecosystems.node.runtime_baselines` in `baselines.json`, rotate TLS private keys if direct HTTPS servers ran unpatched runtimes, restart processes to flush TLS session caches, rebuild V8 snapshots/SEA binaries, and audit high-risk sinks with:
-  ```bash
-  rg -n --glob '!node_modules/**' 'flushHeaders|respondWithFile|respondWithFD|brotliDecompress|createBrotliDecompress|content-encoding' .
-  ```
 
 ### Next.js Middleware Bypass, RSC Flight / `"use cache"`, `/_next/image` & Response Injection (`SEC-03`, `SEC-04`, `SEC-09`, `SEC-11`, `SEC-12`, `SEC-26`)
 
@@ -67,7 +58,7 @@
 - **Tell:** `firestore.rules` or `storage.rules` containing `allow read, write: if true;` or `allow read, write: if request.auth != null;` without owner checks, trusting client-sent `uid` instead of verified token claims, or calling `admin.auth().verifyIdToken(token)` without `checkRevoked: true` on sensitive routes.
 - **Why:** Permissive rules let any anonymous or authenticated user read/overwrite the entire Firestore database or Storage bucket (`SEC-03`, `SEC-34`, `SEC-36`), and omitting `checkRevoked: true` accepts revoked sessions after password reset or account disable (`SEC-06`).
 - **Fix:** Enforce strict ownership and immutable field checks in `firestore.rules` / `storage.rules`, isolate `firebase-admin` strictly to server modules, and verify tokens with revocation checking (`SEC-06`, `SEC-36`):
-  ```javascript
+  ```text
   // firestore.rules
   match /users/{userId}/orders/{orderId} {
     allow read, create: if request.auth != null && request.auth.uid == userId;

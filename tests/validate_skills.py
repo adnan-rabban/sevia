@@ -94,13 +94,21 @@ def check_frontmatter(rel: str, expected_name: str) -> str:
 
 
 def check_sequential_rules(rel: str, text: str, prefix: str, count: int) -> None:
-    found = re.findall(rf"-\s+\*\*{prefix}-(\d{{2}})\s*\(", text)
+    matches = list(re.finditer(rf"^\s*-\s+\*\*{prefix}-(\d{{2}})\s*\((.+?)\):\*\*(.*)$", text, re.M))
+    found = [m.group(1) for m in matches]
     expected = [f"{i:02d}" for i in range(1, count + 1)]
     if found != expected:
         err(
             f"{rel}: rule IDs out of order or incomplete for {prefix}-01..{prefix}-{count:02d} "
             f"(got {len(found)} items: {found[:5]}...{found[-5:]})"
         )
+        return
+    # Guard against empty or truncated rule body text (not just heading preservation)
+    for idx, m in enumerate(matches):
+        block_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        body = text[m.end(2) + 4 : block_end].strip()
+        if len(body) < 40:
+            err(f"{rel}: rule {prefix}-{m.group(1)} body text too short ({len(body)} chars; min 40)")
 
 
 def check_version_sync() -> None:
@@ -245,6 +253,8 @@ def check_resources_and_baselines() -> None:
         "04-ai-llm-mcp-agentic.md",
         "05-supply-chain-cve-tdd-owasp2025.md",
         "06-frontend-client-web.md",
+        "references/security-tdd.md",
+        "references/standards-mapping.md",
         "stacks/baas-nextjs-payments.md",
         "stacks/ssr-metaframeworks.md",
         "stacks/rust.md",
@@ -275,6 +285,10 @@ def check_resources_and_baselines() -> None:
             err(f"skills/sevia-web-security/SKILL.md: stale reference to {stale}")
     if "resources/domains/*.md" not in web_skill_txt:
         err("skills/sevia-web-security/SKILL.md: missing conditional routing row for resources/domains/*.md")
+    if "resources/references/security-tdd.md" not in web_skill_txt:
+        err("skills/sevia-web-security/SKILL.md: missing routing row for resources/references/security-tdd.md")
+    if "resources/references/standards-mapping.md" not in web_skill_txt:
+        err("skills/sevia-web-security/SKILL.md: missing routing row for resources/references/standards-mapping.md")
 
     expected_mobile_resources = [
         "01-android-platform.md",
@@ -504,6 +518,13 @@ def check_resource_structure() -> None:
         "sevia-cloud-security": (6, 6, 3),
         "sevia-data-security": (6, 6, 3),
     }
+    # Per-file structural overrides for intentionally split/focused resources:
+    # (min_patterns, min_checks, min_snippets, require_checklist)
+    resource_overrides = {
+        "skills/sevia-web-security/resources/05-supply-chain-cve-tdd-owasp2025.md": (5, 6, 3, True),
+        "skills/sevia-web-security/resources/references/security-tdd.md": (1, 3, 2, True),
+        "skills/sevia-web-security/resources/references/standards-mapping.md": (0, 0, 0, False),
+    }
     for skill, (min_patterns, min_checks, min_snippets) in skill_groups.items():
         other_skills = []
         for s in skill_groups:
@@ -516,26 +537,29 @@ def check_resource_structure() -> None:
             txt = read_text(rel)
             if not txt:
                 continue
+            f_min_patterns, f_min_checks, f_min_snippets, require_checklist = resource_overrides.get(
+                rel, (min_patterns, min_checks, min_snippets, True)
+            )
             tell_n = len(re.findall(r"\*\*Tell:\*\*", txt))
             why_n = len(re.findall(r"\*\*Why:\*\*", txt))
             fix_n = len(re.findall(r"\*\*Fix:\*\*", txt))
-            if tell_n < min_patterns or why_n < min_patterns or fix_n < min_patterns:
+            if tell_n < f_min_patterns or why_n < f_min_patterns or fix_n < f_min_patterns:
                 err(
-                    f"{rel}: structural depth below floor (Tell={tell_n}, Why={why_n}, Fix={fix_n}; min {min_patterns})"
+                    f"{rel}: structural depth below floor (Tell={tell_n}, Why={why_n}, Fix={fix_n}; min {f_min_patterns})"
                 )
             if not (tell_n == why_n == fix_n):
                 err(f"{rel}: unbalanced Tell/Why/Fix blocks (Tell={tell_n}, Why={why_n}, Fix={fix_n})")
-            if not re.search(r"^## .*Checklist\b", txt, re.M):
+            if require_checklist and not re.search(r"^## .*Checklist\b", txt, re.M):
                 err(f"{rel}: missing '## ... Checklist' section")
             chk_n = len(re.findall(r"^- \[ \] ", txt, re.M))
-            if chk_n < min_checks:
-                err(f"{rel}: checklist has only {chk_n} items (min {min_checks})")
+            if chk_n < f_min_checks:
+                err(f"{rel}: checklist has only {chk_n} items (min {f_min_checks})")
             fence_n = len(re.findall(r"^\s*```", txt, re.M))
             if fence_n % 2 != 0:
                 err(f"{rel}: unbalanced fenced code block delimiters ({fence_n})")
             snip_n = fence_n // 2
-            if snip_n < min_snippets:
-                err(f"{rel}: code snippets below floor ({snip_n}; min {min_snippets})")
+            if snip_n < f_min_snippets:
+                err(f"{rel}: code snippets below floor ({snip_n}; min {f_min_snippets})")
             for other in other_skills:
                 if f"../{other}" in txt or f"skills/{other}" in txt:
                     err(f"{rel}: forbidden cross-skill file dependency on {other}")
@@ -579,6 +603,64 @@ def check_budgets_and_stoplines() -> None:
         actual = os.path.getsize(full)
         if actual > max_bytes:
             err(f"{rel}: size {actual / 1024:.2f} KB exceeds {max_bytes // 1024} KB budget cap")
+
+    # Resource file size caps (anti-bloat guardrail) and zero-loss H3 pattern preservation on web skill
+    for path in sorted(glob.glob(os.path.join(ROOT, "skills", "sevia-*-security", "resources", "**", "*.md"), recursive=True)):
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        if rel.endswith("/references/security-tdd.md"):
+            cap = 4 * 1024
+        elif rel.endswith("/references/standards-mapping.md"):
+            cap = 14 * 1024
+        elif "/resources/stacks/" in rel or "/resources/domains/" in rel:
+            cap = 26 * 1024
+        else:
+            cap = 34 * 1024
+        actual = os.path.getsize(path)
+        if actual > cap:
+            err(f"{rel}: size {actual / 1024:.2f} KB exceeds {cap // 1024} KB resource budget cap")
+
+    web_h3_count = 0
+    for path in sorted(glob.glob(os.path.join(ROOT, "skills", "sevia-web-security", "resources", "**", "*.md"), recursive=True)):
+        txt = read_text(os.path.relpath(path, ROOT).replace("\\", "/"))
+        web_h3_count += len(re.findall(r"^### ", txt, re.M))
+    if web_h3_count < 130:
+        err(f"skills/sevia-web-security/resources: zero-loss check failed ({web_h3_count} '### ' sections < 130 baseline from v2.3.0)")
+
+    # Zero-loss preservation check vs v2.3.0: every one of the 108 rule IDs must exist in both
+    # SKILL.md and resources/, every Tell/Why/Fix field must have non-empty body prose, and total
+    # pattern counts + resource body lengths must meet v2.3.0 baselines across all 5 skills.
+    v230_baselines = (
+        ("sevia-web-security", (("SEC", 37), ("WEB", 7)), 126, 325000),
+        ("sevia-mobile-security", (("MOB", 16),), 68, 162000),
+        ("sevia-desktop-security", (("DSK", 16),), 72, 183000),
+        ("sevia-cloud-security", (("CLD", 16),), 44, 95000),
+        ("sevia-data-security", (("DAT", 16),), 41, 89000),
+    )
+    for skill_name, rule_specs, min_patterns, min_res_chars in v230_baselines:
+        skill_txt = read_text(f"skills/{skill_name}/SKILL.md")
+        res_paths = sorted(glob.glob(os.path.join(ROOT, "skills", skill_name, "resources", "**", "*.md"), recursive=True))
+        res_texts = [read_text(os.path.relpath(p, ROOT).replace("\\", "/")) for p in res_paths]
+        combined_res = "\n".join(res_texts)
+        for prefix, upper in rule_specs:
+            for num in range(1, upper + 1):
+                rid = f"{prefix}-{num:02d}"
+                if not re.search(rf"\b{re.escape(rid)}\b", skill_txt):
+                    err(f"skills/{skill_name}/SKILL.md: missing v2.3.0 rule ID {rid}")
+                if not re.search(rf"\b{re.escape(rid)}\b", combined_res):
+                    err(f"skills/{skill_name}/resources: missing v2.3.0 rule ID {rid}")
+        tell_count = len(re.findall(r"\*\*Tell:\*\*", combined_res))
+        if tell_count < min_patterns:
+            err(f"skills/{skill_name}/resources: pattern count {tell_count} dropped below v2.3.0 floor ({min_patterns})")
+        lf_chars = len(combined_res.replace("\r\n", "\n"))
+        if lf_chars < min_res_chars:
+            err(f"skills/{skill_name}/resources: body size {lf_chars} chars dropped below v2.3.0 floor ({min_res_chars})")
+        for p, txt in zip(res_paths, res_texts):
+            rel = os.path.relpath(p, ROOT).replace("\\", "/")
+            for label in ("Tell", "Why", "Fix"):
+                for bm in re.finditer(rf"^- \*\*{label}:\*\*(.*(?:\n(?!- \*\*(?:Tell|Why|Fix):\*\*|## |### ).*)*)", txt, re.M):
+                    body = bm.group(1).strip()
+                    if len(body) < 30:
+                        err(f"{rel}: **{label}:** body text too short ({len(body)} chars; min 30)")
 
     guard_specs = [
         (
@@ -643,21 +725,13 @@ def check_budgets_and_stoplines() -> None:
 
 def check_standards_coverage() -> None:
     res05 = "skills/sevia-web-security/resources/05-supply-chain-cve-tdd-owasp2025.md"
+    res05_tdd = "skills/sevia-web-security/resources/references/security-tdd.md"
+    res05_std = "skills/sevia-web-security/resources/references/standards-mapping.md"
     txt05 = read_text(res05)
+    txt05_tdd = read_text(res05_tdd)
+    txt05_std = read_text(res05_std)
     if txt05:
-        cwe_top25 = [
-            79, 78, 89, 306, 284, 94, 22, 502, 416, 862, 20, 787, 918,
-            287, 434, 122, 288, 269, 121, 125, 200, 863, 693, 77, 98,
-        ]
-        missing_cwe = [f"CWE-{cid}" for cid in cwe_top25 if not re.search(rf"\bCWE-{cid}\b", txt05)]
-        if missing_cwe:
-            err(f"{res05}: missing 2026 CWE Top 25 entries: {', '.join(missing_cwe)}")
-
-        missing_api = [f"API{n}:2023" for n in range(1, 11) if not re.search(rf"\bAPI{n}:2023\b", txt05)]
-        if missing_api:
-            err(f"{res05}: missing OWASP API Top 10:2023 entries: {', '.join(missing_api)}")
-
-        required_markers = [
+        supply_markers = [
             "SLSA v1.2",
             "Source Track",
             "CycloneDX",
@@ -665,6 +739,31 @@ def check_standards_coverage() -> None:
             "OpenVEX",
             "gh attestation verify",
             "cosign verify-attestation",
+        ]
+        missing_supply = [m for m in supply_markers if m not in txt05]
+        if missing_supply:
+            err(f"{res05}: missing required supply-chain markers: {', '.join(missing_supply)}")
+
+    if txt05_tdd:
+        tdd_markers = ["Red-Green-Refactor", "SEC-03", "SEC-08", "SEC-24"]
+        missing_tdd = [m for m in tdd_markers if m not in txt05_tdd]
+        if missing_tdd:
+            err(f"{res05_tdd}: missing required Security TDD markers: {', '.join(missing_tdd)}")
+
+    if txt05_std:
+        cwe_top25 = [
+            79, 78, 89, 306, 284, 94, 22, 502, 416, 862, 20, 787, 918,
+            287, 434, 122, 288, 269, 121, 125, 200, 863, 693, 77, 98,
+        ]
+        missing_cwe = [f"CWE-{cid}" for cid in cwe_top25 if not re.search(rf"\bCWE-{cid}\b", txt05_std)]
+        if missing_cwe:
+            err(f"{res05_std}: missing 2026 CWE Top 25 entries: {', '.join(missing_cwe)}")
+
+        missing_api = [f"API{n}:2023" for n in range(1, 11) if not re.search(rf"\bAPI{n}:2023\b", txt05_std)]
+        if missing_api:
+            err(f"{res05_std}: missing OWASP API Top 10:2023 entries: {', '.join(missing_api)}")
+
+        required_markers = [
             "SP 800-218",
             "SP 800-218A",
             "PS.1",
@@ -680,9 +779,9 @@ def check_standards_coverage() -> None:
             "A10:2025",
             "EPSS",
         ]
-        missing_markers = [m for m in required_markers if m not in txt05]
+        missing_markers = [m for m in required_markers if m not in txt05_std]
         if missing_markers:
-            err(f"{res05}: missing required standards markers: {', '.join(missing_markers)}")
+            err(f"{res05_std}: missing required standards markers: {', '.join(missing_markers)}")
 
     surface_checks = {
         "skills/sevia-web-security/resources/01-identity-access-session.md": [
@@ -720,6 +819,8 @@ def check_standards_coverage() -> None:
             "BullMQ",
             "accept_content",
             "DLQ",
+            "Node.js Runtime & Sink Exposure",
+            "flushHeaders",
         ],
         "skills/sevia-web-security/resources/04-ai-llm-mcp-agentic.md": [
             "SP 800-218A",
@@ -1599,7 +1700,7 @@ def main() -> int:
 
     print(
         "PASS: All 5 platform skills (web: SEC-01..37 + WEB-01..07, mobile: MOB-01..16, "
-        "desktop: DSK-01..16, cloud: CLD-01..16, data: DAT-01..16), 49 deep-dive resources, "
+        "desktop: DSK-01..16, cloud: CLD-01..16, data: DAT-01..16), 51 deep-dive resources, "
         "web/mobile/desktop/cloud/data standards (OWASP 2025/API/ASVS/MASVS/Desktop/K8s, "
         "25/25 CWE Top 25, CIS, NSA-CISA, SLSA v1.2/SBOM/VEX, NIST SSDF/Privacy, UU PDP/GDPR), "
         "5 platform baselines.json files, and 12 plugin manifests validated."
