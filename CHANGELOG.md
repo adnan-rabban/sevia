@@ -2,6 +2,26 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.4.0] - 2027-01-02
+
+### Added
+- **Compact `--compact` inventory output mode (`cli/index.mjs`, all 5 `*-guard.cjs`, all 5 `SKILL.md`, `README.md`):**
+  - Added backward-compatible `--compact` flag to `npx sevia inventory` and all 5 standalone guard scripts, grouping `entry_points` per file (`{ file, categories, lines }`), reporting `compact: true`, `total_entry_files`, and `returned_entry_files`, and emitting single-line minified JSON for lower agent prompt-token overhead.
+  - Updated `after` mode instructions across all 5 `SKILL.md` files to use `--compact` and open modules from `recommended_resources` on demand rather than preloading all resources upfront.
+- **Progressive web resource disclosure & CI token-budget enforcement (`skills/sevia-web-security/`, `scripts/report-token-budget.mjs`, `package.json`, `README.md`, `CONTRIBUTING.md`, `tests/validate_skills.py`):**
+  - Split `skills/sevia-web-security/resources/05-supply-chain-cve-tdd-owasp2025.md` into two focused on-demand references — `resources/references/security-tdd.md` (`<= 4 KB`, for `during` mode negative tests) and `resources/references/standards-mapping.md` (`<= 14 KB`, optional compliance mapping only) — bringing total playbooks to **`51`** (`80` npm tarball files).
+  - Moved general Node.js runtime HTTP/2, Brotli, and TLS sink guidance from `resources/stacks/baas-nextjs-payments.md` into `resources/03-logic-concurrency-dos-infra.md` so plain Node.js repositories no longer preload Next.js/BaaS/payment guidance unnecessarily.
+  - Added zero-dependency `npm run check:tokens` (`scripts/report-token-budget.mjs --check --self-test`, wired into `npm test`) enforcing per-category byte caps (`<= 20 KB` web `SKILL.md`, `<= 12 KB` platform `SKILL.md`, `<= 34 KB` core surface playbooks, `<= 26 KB` stack/domain packs, `<= 4 KB` focused practice guides, `<= 14 KB` compliance references) and keeping the `README.md` `Estimated Token Budget` table synchronized; strengthened `tests/validate_skills.py` with minimum rule-body (`40` chars), `Tell`/`Why`/`Fix` (`30` chars), and resource-body floor checks.
+- **Test/fixture/example stack & platform hygiene + web domain detection (`cli/index.mjs`, all 5 `*-guard.cjs`, `scripts/verify-shared-contracts.mjs`, `tests/smoke_cli.mjs`):**
+  - Added `isNonProdStackPath()` and `collectExcludedStackSignals()` across all 5 guards plus `detectTargetPlatformsWithDiagnostics()` in `cli/index.mjs` so `tests?/`/`fixtures?/`/`examples?/` paths no longer pollute `detected_stacks` or `--platform auto` (unless `--include-tests` is passed), while transparently reporting skipped signals via `coverage.excluded_stack_signals`, `excluded_platform_signals`, and `stderr` warnings with automatic fallback when no top-level platform signals exist.
+  - Added explicit web domain-pack detection (`b2b-client-iam.md`, `ecommerce-anti-abuse.md`, `fintech-banking.md`) in `audit-guard.cjs` and synced cross-guard parity assertions in `scripts/verify-shared-contracts.mjs` and `tests/smoke_cli.mjs`.
+- **Multi-language resource snippet syntax linter (`scripts/lint-resource-snippets.mjs`, `skills/sevia-web-security/resources/stacks/baas-nextjs-payments.md`):**
+  - Extended `npm run lint:snippets` with balanced-fence checks, dedented syntax validation across JSON, JavaScript (CommonJS/ESM via `node --check`), Python (`ast.parse`), XML (`ElementTree`), and YAML (`PyYAML`), and mislabeled-DSL guards (fixed Firestore rules fence tag in `baas-nextjs-payments.md` and clarified RFC 9068 `typ` comment in `01-identity-access-session.md`).
+- **Multi-arm LLM ablation harness & pre-registered Experiment #2 protocol (`tests/eval-llm/*`, `.github/workflows/eval-llm.yml`):**
+  - Upgraded `tests/eval-llm/` to 6 ablation arms (`baseline`, `guard-line`, `inventory`, `skill`, `sevia`, `sevia-full`) sharing one identical `BASE_SYSTEM_PROMPT` (removing Experiment #1's prompt confound), added `--arms`, `--merge` (enforcing matching `git_sha`, `provider`, `model`, `temperature`, `runs_per_arm`, and disjoint arms), and `--ci-run-url`, expanded `--self-test` to `85` assertions, and pre-registered Experiment #2 in `tests/eval-llm/PROTOCOL.md` (`gemini/gemini-3.5-flash-lite`, Batch 1 + Batch 2 = `240` calls).
+- **Canonical release digests (`cli/release-hashes.json`):**
+  - Appended canonical SHA-256 tree digests for `v2.3.0` (`20` published releases verified).
+
 ## [2.3.0] - 2027-01-01
 
 ### Added

@@ -4,7 +4,7 @@ description: "Cross-platform desktop security filter and auditor (DSK-01 to DSK-
 ---
 # sevia-desktop-security
 
-> Part of **sevia** (`v2.3.0`). Desktop Security Module (`DSK-01`–`DSK-16`) for **Electron, Tauri, pure-Rust GUIs, .NET/Qt/Wails/Python/JVM, Local AI/MCP, and Windows/macOS/Linux**, aligned with **OWASP Desktop App Security Top 10 (`DA1`–`DA10`)**, **CWE Top 25**, **NIST SSDF (`SP 800-218`)**, and **SLSA `v1.2`**.
+> Part of **sevia** (`v2.4.0`). Desktop Security Module (`DSK-01`–`DSK-16`) for **Electron, Tauri, pure-Rust GUIs, .NET/Qt/Wails/Python/JVM, Local AI/MCP, and Windows/macOS/Linux**, aligned with **OWASP Desktop App Security Top 10 (`DA1`–`DA10`)**, **CWE Top 25**, **NIST SSDF (`SP 800-218`)**, and **SLSA `v1.2`**.
 
 Desktop apps inherit the OS user's full filesystem, network, and credential privileges. One XSS, unvalidated IPC handler, disabled Electron fuse, URI injection, or unsigned update escalates directly to local RCE.
 
