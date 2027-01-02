@@ -7,7 +7,7 @@ Reproducible, non-vendored evaluation harness measuring `sevia` against **real t
 `sevia` splits auditing into two distinct stages:
 
 1. **Pass 1 (`*-guard.cjs` deterministic offline locator):** Fast, zero-dependency, `0%` false-positive (`<= 40` rules per platform) triage that maps **entry points**, **recommended resources**, **coverage gaps**, and unambiguous single-line / bounded-block **red flags**. It intentionally excludes semantic business-logic flaws (BOLA, TOCTOU, multi-file taint, missing cloud resources) to avoid drowning developers in noisy regex alerts.
-2. **Pass 2 (`agent + sevia` semantic audit & falsification):** The AI coding agent reads `SKILL.md` + only the matching on-demand `resources/*.md` packs, inspects Pass 1 entry points and red flags, falsifies false leads, and catches semantic flaws that regex guards cannot detect. **Pass 2 A/B recall is currently unmeasured** (scheduled for controlled `>= 5`-run/arm A/B evaluation with raw committed findings in `v2.1.0`; see [`../eval-llm/README.md`](../eval-llm/README.md)).
+2. **Pass 2 (`agent + sevia` semantic audit & falsification):** The AI coding agent reads `SKILL.md` + only the matching on-demand `resources/*.md` packs, inspects Pass 1 entry points and red flags, falsifies false leads, and catches semantic flaws that regex guards cannot detect. **Full 7-repo Pass 2 recall remains unmeasured**; a controlled 2-repo Pass 2 pilot (DVGA & DVEA, 3 arms × 3 runs = 18 runs, with pre-registered ground truth, identical de-spoiling, uniform `sevia validate --root --require-snippet`, and manual adjudication) is frozen in [`pilot/PROTOCOL.md`](pilot/PROTOCOL.md). (Internal 6-arm fixture ablation results live separately in [`../eval-llm/RESULTS.md`](../eval-llm/RESULTS.md).)
 
 ## Pinned Targets (`targets.json`)
 
@@ -32,6 +32,13 @@ node tests/external/run-external-bench.mjs --target terragoat
 
 # Live reproducible Pass 1 benchmark across all 7 pinned targets & refresh RESULTS.md
 node tests/external/run-external-bench.mjs --target all --write-results
+
+# Offline Pass 2 pilot config, protocol, de-spoiling & scorer self-test (zero network, runs in CI)
+node tests/external/run-pass2-pilot.mjs --dry-run --self-test
+node tests/external/score-pass2-pilot.mjs --self-test
+
+# Live Pass 2 pilot (3 arms x 3 runs x 2 targets = 18 runs; see pilot/PROTOCOL.md)
+node tests/external/run-pass2-pilot.mjs --live --provider gemini --model gemini-3.5-flash-lite --runs 3 --delay-ms 25000
 ```
 
-See [RESULTS.md](RESULTS.md) for the latest empirically measured Pass 1 telemetry and explicit disclosure of classes requiring Pass 2 agent reasoning.
+See [RESULTS.md](RESULTS.md) for the latest empirically measured Pass 1 telemetry and [pilot/PROTOCOL.md](pilot/PROTOCOL.md) for the frozen 2-repo Pass 2 pilot design.

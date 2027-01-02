@@ -26,10 +26,24 @@ const VALID_PLATFORMS = new Set(["web", "mobile", "desktop", "cloud", "data"]);
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
 
 const CROSS_SKILL_PRECEDENCE = [
-  { winner: "cloud", winnerPrefix: "CLD-", loser: "web", loserRules: new Set(["SEC-31", "SEC-32"]) },
-  { winner: "data", winnerPrefix: "DAT-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-12", "SEC-18", "SEC-36"]) },
-  { winner: "desktop", winnerPrefix: "DSK-", loser: "web", loserRules: new Set(["SEC-01", "SEC-08", "SEC-10", "SEC-12"]) },
-  { winner: "mobile", winnerPrefix: "MOB-", loser: "web", loserRules: new Set(["SEC-02", "SEC-08"]) },
+  { winner: "cloud", winnerPrefix: "CLD-04", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "cloud", winnerPrefix: "CLD-05", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "cloud", winnerPrefix: "CLD-06", loser: "web", loserRules: new Set(["SEC-32"]) },
+  { winner: "cloud", winnerPrefix: "CLD-13", loser: "web", loserRules: new Set(["SEC-02"]) },
+  { winner: "data", winnerPrefix: "DAT-02", loser: "web", loserRules: new Set(["SEC-08"]) },
+  { winner: "data", winnerPrefix: "DAT-03", loser: "web", loserRules: new Set(["SEC-36"]) },
+  { winner: "data", winnerPrefix: "DAT-04", loser: "web", loserRules: new Set(["SEC-36"]) },
+  { winner: "desktop", winnerPrefix: "DSK-02", loser: "web", loserRules: new Set(["SEC-01"]) },
+  { winner: "desktop", winnerPrefix: "DSK-07", loser: "web", loserRules: new Set(["SEC-08"]) },
+  { winner: "desktop", winnerPrefix: "DSK-06", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "desktop", winnerPrefix: "DSK-12", loser: "web", loserRules: new Set(["SEC-31"]) },
+  { winner: "desktop", winnerPrefix: "DSK-06", loser: "cloud", loserRules: new Set(["CLD-05"]) },
+  { winner: "desktop", winnerPrefix: "DSK-02", loser: "mobile", loserRules: new Set(["MOB-11"]) },
+  { winner: "desktop", winnerPrefix: "DSK-03", loser: "mobile", loserRules: new Set(["MOB-02"]) },
+  { winner: "desktop", winnerPrefix: "DSK-07", loser: "mobile", loserRules: new Set(["MOB-03"]) },
+  { winner: "desktop", winnerPrefix: "DSK-12", loser: "mobile", loserRules: new Set(["MOB-03"]) },
+  { winner: "mobile", winnerPrefix: "MOB-01", loser: "web", loserRules: new Set(["SEC-35"]) },
+  { winner: "mobile", winnerPrefix: "MOB-03", loser: "web", loserRules: new Set(["SEC-08", "SEC-31"]) },
 ];
 
 function deduplicateTargetRedFlags(rawByPlatform, activePlatforms) {
@@ -126,6 +140,9 @@ function validateTargetsConfig(cfg) {
       if (!resMd.includes(t.commit.slice(0, 12))) {
         errors.push(`RESULTS.md is out of sync with targets.json commit for "${t.id}" (expected ${t.commit.slice(0, 12)})`);
       }
+    }
+    if (/pending v2\.1\.0|scheduled .* in `v2\.1\.0`/i.test(resMd)) {
+      errors.push("RESULTS.md contains stale v2.1.0 Pass 2 schedule text.");
     }
   }
   return errors;
@@ -257,7 +274,7 @@ function renderResultsMarkdown(dateStr, seviaVersion, results) {
     const hitCount = `${r.pass1_matched_classes.length}/${r.documented_vuln_classes.length}`;
     const hitList = r.pass1_matched_classes.length > 0 ? ` (${r.pass1_matched_classes.join(", ")})` : "";
     lines.push(
-      `| [${r.name}](${r.repo}) | ${shortSha} | ${plats} | ${r.files_walked} | ${r.files_scanned} | ${r.pass1_entry_points} | ${r.pass1_red_flags} | ${hitCount}${hitList} | _Unmeasured (pending v2.1.0 A/B eval)_ |`
+      `| [${r.name}](${r.repo}) | ${shortSha} | ${plats} | ${r.files_walked} | ${r.files_scanned} | ${r.pass1_entry_points} | ${r.pass1_red_flags} | ${hitCount}${hitList} | _Unmeasured (see [\`pilot/PROTOCOL.md\`](pilot/PROTOCOL.md))_ |`
     );
   }
 
@@ -266,7 +283,7 @@ function renderResultsMarkdown(dateStr, seviaVersion, results) {
     "",
     "_Note: For multi-platform targets (such as OWASP crAPI across `web` + `data`), `Files Scanned` reports the maximum per-platform pattern-scanned file count, and `Pass 1 Red Flags` reflects cross-skill deduplicated active flags (matching `npx sevia inventory`)._",
     "",
-    `**Headline Pass 1 documented-class recall (external benchmark):** \`${totalMatched}/${totalDocumented}\` (\`${pct}%\`) across ${results.length} pinned third-party targets. Pass 2 (\`agent + sevia\`) recall is **currently unmeasured** and scheduled for controlled A/B runs (\`>= 5\` runs per arm with raw findings committed) in \`v2.1.0\` (\`tests/eval-llm/\`).`,
+    `**Headline Pass 1 documented-class recall (external benchmark):** \`${totalMatched}/${totalDocumented}\` (\`${pct}%\`) across ${results.length} pinned third-party targets. Full 7-repo Pass 2 (\`agent + sevia\`) recall remains **unmeasured**; a controlled 2-repo Pass 2 pilot on DVGA (\`web\`) and DVEA (\`desktop\`) is pre-registered in [\`pilot/PROTOCOL.md\`](pilot/PROTOCOL.md) (pilot results do not replace the \`${totalMatched}/${totalDocumented}\` 7-repo Pass 1 headline).`,
     "",
     "## Explicit Pass 1 Guard Limitations & Out-of-Scope Classes",
     "",
