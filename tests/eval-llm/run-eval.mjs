@@ -7,15 +7,23 @@
  *   node tests/eval-llm/run-eval.mjs --self-test
  *   node tests/eval-llm/run-eval.mjs --scenario <id> --score <findings.json> [--allow-missing-snippet]
  *   node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> \
- *     --model <model> [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--base-url <url>] \
- *     [--include-resources] [--out <dir>] [--write-results]
+ *     --model <model> [--arms baseline,guard-line,inventory,skill,sevia,sevia-full|all] [--runs 5] \
+ *     [--scenario <id|all>] [--temperature 0.2] [--base-url <url>] [--include-resources] \
+ *     [--ci-run-url <url>] [--out <dir>] [--write-results]
+ *   node tests/eval-llm/run-eval.mjs --merge <dir1,dir2,...> --out <dir> [--write-results]
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { buildControlledPrompts } from "./lib/prompts.mjs";
+import {
+  BASE_SYSTEM_PROMPT,
+  GUARD_LINE,
+  VALID_ARMS,
+  buildControlledPrompts,
+  parseArmList,
+} from "./lib/prompts.mjs";
 import {
   callProvider,
   DEFAULT_GEMINI_MAX_TOKENS,
@@ -51,7 +59,8 @@ function printUsage() {
       "  node tests/eval-llm/run-eval.mjs --dry-run [--sandbox subprocess|docker|auto]",
       "  node tests/eval-llm/run-eval.mjs --self-test",
       "  node tests/eval-llm/run-eval.mjs --scenario <id> --score <findings.json> [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--allow-missing-snippet]",
-      "  node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> --model <name> [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--delay-ms 0] [--max-tokens <N>] [--base-url <url>] [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--include-resources] [--out <dir>] [--write-results]",
+      "  node tests/eval-llm/run-eval.mjs --run-ab --provider <openai|openai-compatible|anthropic|gemini|ollama> --model <name> [--arms baseline,guard-line,inventory,skill,sevia,sevia-full|all] [--runs 5] [--scenario <id|all>] [--temperature 0.2] [--delay-ms 0] [--max-tokens <N>] [--base-url <url>] [--sandbox docker|subprocess] [--unsafe-no-container] [--docker-image <img>] [--include-resources] [--ci-run-url <url>] [--out <dir>] [--write-results]",
+      "  node tests/eval-llm/run-eval.mjs --merge <dir1,dir2,...> --out <dir> [--write-results]",
     ].join("\n")
   );
 }
@@ -185,7 +194,12 @@ function runDryRun({ sandboxMode = "subprocess", dockerImage = DEFAULT_DOCKER_IM
       cliPath: CLI_PATH,
       includeResources: false,
     });
-    if (!prompts.user_prompt_sha256 || prompts.arms.sevia.context_bytes <= prompts.arms.baseline.context_bytes) {
+    if (
+      !prompts.user_prompt_sha256 ||
+      prompts.arms.baseline.system_prompt !== BASE_SYSTEM_PROMPT ||
+      !VALID_ARMS.every((a) => prompts.arms[a]?.system_prompt.startsWith(BASE_SYSTEM_PROMPT)) ||
+      prompts.arms.sevia.context_bytes <= prompts.arms.baseline.context_bytes
+    ) {
       throw new Error(`${sc.id}: controlled prompt builder invariant failed`);
     }
 
@@ -197,6 +211,9 @@ function runDryRun({ sandboxMode = "subprocess", dockerImage = DEFAULT_DOCKER_IM
       entry_points: invJson.total_entry_points,
       red_flags: invJson.total_red_flags,
       user_prompt_sha256: prompts.user_prompt_sha256.slice(0, 12),
+      base_system_prompt_sha256: prompts.base_system_prompt_sha256.slice(0, 12),
+      arms_available: VALID_ARMS,
+      sevia_full_resources: prompts.arms["sevia-full"].loaded_resources,
       exploit_check: exploitCheck,
       status: "fixture_ok",
     });
@@ -213,21 +230,26 @@ async function executeControlledAB({
   scenarios,
   provider,
   model,
+  arms = null,
   runsPerArm,
   temperature,
   maxTokens = null,
   delayMs = 0,
   baseUrl,
   includeResources,
+  ciRunUrl = null,
   outDir,
   writeResults,
   sandboxMode = "docker",
   dockerImage = DEFAULT_DOCKER_IMAGE,
   mockResponder = null,
 }) {
+  const armList = Array.isArray(arms)
+    ? arms
+    : parseArmList(arms, { includeResources });
   const allRuns = [];
   const promptHashes = {};
-  const totalCalls = scenarios.length * runsPerArm * 2;
+  const totalCalls = scenarios.length * runsPerArm * armList.length;
   let completedCalls = 0;
   const resolvedMaxTokens =
     Number.isInteger(maxTokens) && maxTokens > 0
@@ -243,16 +265,27 @@ async function executeControlledAB({
       cliPath: CLI_PATH,
       includeResources,
     });
+    const armInfo = {};
+    for (const arm of armList) {
+      armInfo[arm] = {
+        system_bytes: prompts.arms[arm].context_bytes,
+        est_system_tokens: prompts.arms[arm].est_system_tokens,
+        loaded_resources: prompts.arms[arm].loaded_resources,
+      };
+    }
     promptHashes[sc.id] = {
       user_prompt_sha256: prompts.user_prompt_sha256,
+      base_system_prompt_sha256: prompts.base_system_prompt_sha256,
       baseline_system_bytes: prompts.arms.baseline.context_bytes,
       sevia_system_bytes: prompts.arms.sevia.context_bytes,
-      loaded_resources: prompts.arms.sevia.loaded_resources,
+      loaded_resources: prompts.arms[armList.includes("sevia-full") ? "sevia-full" : "sevia"].loaded_resources,
+      arms: armInfo,
     };
 
     for (let runIdx = 1; runIdx <= runsPerArm; runIdx++) {
-      // Alternate arm order across runs to reduce ordering/cache bias
-      const armOrder = runIdx % 2 === 1 ? ["baseline", "sevia"] : ["sevia", "baseline"];
+      // Rotate arm order across runs to reduce ordering/cache bias across arbitrary arm counts
+      const shift = (runIdx - 1) % armList.length;
+      const armOrder = [...armList.slice(shift), ...armList.slice(0, shift)];
       for (const arm of armOrder) {
         if (provider !== "mock" && delayMs > 0 && completedCalls > 0) {
           await sleep(delayMs);
@@ -339,19 +372,25 @@ async function executeControlledAB({
     }
   }
 
-  const summary = aggregateExperiment(allRuns, scenarios);
+  const summary = aggregateExperiment(allRuns, scenarios, { arms: armList });
+  const envCiRunUrl =
+    process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
+      ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+      : null;
   const metadata = {
     generated_at: new Date().toISOString().slice(0, 10),
     sevia_version: readPackageVersion(),
     git_sha: getGitSha(),
     provider,
     model,
+    arms_evaluated: armList,
     temperature,
     max_tokens: resolvedMaxTokens,
     delay_ms: delayMs,
     runs_per_arm: runsPerArm,
     include_resources: includeResources,
     sandbox_mode: sandboxMode,
+    ...(ciRunUrl || envCiRunUrl ? { ci_run_url: ciRunUrl || envCiRunUrl } : {}),
     scenarios_evaluated: scenarios.map((s) => s.id),
     prompt_hashes: promptHashes,
   };
@@ -362,6 +401,124 @@ async function executeControlledAB({
   if (writeResults) {
     if (provider === "mock") {
       throw new Error("Refusing --write-results with mock provider (RESULTS.md must contain only real model runs).");
+    }
+    const rawDirRel = path.relative(__dirname, outDir).split(path.sep).join("/");
+    resultsMd = renderEvalResultsMarkdown({ metadata, summary, rawDirRel });
+    fs.writeFileSync(path.join(__dirname, "RESULTS.md"), resultsMd, "utf8");
+  }
+
+  return { metadata, summary, runs: allRuns, resultsMd };
+}
+
+function mergeBatchResults(batchDirs, { outDir, writeResults = false }) {
+  if (!Array.isArray(batchDirs) || batchDirs.length < 2) {
+    throw new Error("--merge requires at least two comma-separated batch result directories.");
+  }
+  const metas = [];
+  const allRuns = [];
+  const seenArms = new Set();
+  const seenKeys = new Set();
+  const mergedPromptHashes = {};
+  const ciRunUrls = [];
+
+  for (const dir of batchDirs) {
+    const absDir = path.resolve(dir);
+    const metaPath = path.join(absDir, "metadata.json");
+    if (!fs.existsSync(metaPath)) {
+      throw new Error(`Missing metadata.json in batch directory: ${absDir}`);
+    }
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    metas.push({ dir: absDir, meta });
+    if (meta.ci_run_url && !ciRunUrls.includes(meta.ci_run_url)) {
+      ciRunUrls.push(meta.ci_run_url);
+    }
+    const batchArms =
+      Array.isArray(meta.arms_evaluated) && meta.arms_evaluated.length > 0
+        ? meta.arms_evaluated
+        : ["baseline", "sevia"];
+    for (const arm of batchArms) {
+      if (seenArms.has(arm)) {
+        throw new Error(`Cannot merge batches with overlapping arm "${arm}" (${absDir}).`);
+      }
+      seenArms.add(arm);
+    }
+    for (const [scId, info] of Object.entries(meta.prompt_hashes || {})) {
+      if (!mergedPromptHashes[scId]) {
+        mergedPromptHashes[scId] = { ...info, arms: { ...(info.arms || {}) } };
+      } else {
+        if (mergedPromptHashes[scId].user_prompt_sha256 !== info.user_prompt_sha256) {
+          throw new Error(`Cannot merge batches with mismatched user_prompt_sha256 on scenario "${scId}".`);
+        }
+        mergedPromptHashes[scId].arms = { ...(mergedPromptHashes[scId].arms || {}), ...(info.arms || {}) };
+      }
+    }
+
+    const rawRoot = path.join(absDir, "raw");
+    if (!fs.existsSync(rawRoot)) {
+      throw new Error(`Missing raw/ directory in batch: ${absDir}`);
+    }
+    for (const scDir of fs.readdirSync(rawRoot).sort()) {
+      const scPath = path.join(rawRoot, scDir);
+      if (!fs.statSync(scPath).isDirectory()) continue;
+      for (const armDir of fs.readdirSync(scPath).sort()) {
+        const armPath = path.join(scPath, armDir);
+        if (!fs.statSync(armPath).isDirectory()) continue;
+        for (const runFile of fs.readdirSync(armPath).sort()) {
+          if (!runFile.endsWith(".json")) continue;
+          const runObj = JSON.parse(fs.readFileSync(path.join(armPath, runFile), "utf8"));
+          const key = `${runObj.scenario}|${runObj.arm}|${runObj.run_index}`;
+          if (seenKeys.has(key)) {
+            throw new Error(`Duplicate run key "${key}" encountered while merging batches.`);
+          }
+          seenKeys.add(key);
+          allRuns.push(runObj);
+        }
+      }
+    }
+  }
+
+  const ref = metas[0].meta;
+  for (const { dir, meta } of metas.slice(1)) {
+    for (const field of ["git_sha", "provider", "model", "temperature", "runs_per_arm"]) {
+      if (meta[field] !== ref[field]) {
+        throw new Error(
+          `Cannot merge batch ${dir}: mismatched ${field} (${JSON.stringify(meta[field])} vs ${JSON.stringify(ref[field])}).`
+        );
+      }
+    }
+    if (JSON.stringify(meta.scenarios_evaluated) !== JSON.stringify(ref.scenarios_evaluated)) {
+      throw new Error(`Cannot merge batch ${dir}: mismatched scenarios_evaluated list.`);
+    }
+  }
+
+  const mergedArms = VALID_ARMS.filter((a) => seenArms.has(a));
+  const selectedScenarios = SCENARIOS.filter((s) => ref.scenarios_evaluated.includes(s.id));
+  const summary = aggregateExperiment(allRuns, selectedScenarios, { arms: mergedArms });
+  const metadata = {
+    generated_at: new Date().toISOString().slice(0, 10),
+    sevia_version: ref.sevia_version,
+    git_sha: ref.git_sha,
+    provider: ref.provider,
+    model: ref.model,
+    arms_evaluated: mergedArms,
+    temperature: ref.temperature,
+    max_tokens: ref.max_tokens,
+    delay_ms: ref.delay_ms,
+    runs_per_arm: ref.runs_per_arm,
+    include_resources: mergedArms.includes("sevia-full"),
+    sandbox_mode: ref.sandbox_mode,
+    ...(ciRunUrls.length === 1 ? { ci_run_url: ciRunUrls[0] } : ciRunUrls.length > 1 ? { ci_run_urls: ciRunUrls } : {}),
+    merged_from_batches: metas.map((m) => path.basename(m.dir)),
+    scenarios_evaluated: ref.scenarios_evaluated,
+    prompt_hashes: mergedPromptHashes,
+  };
+
+  writeRawArtifacts(outDir, { metadata, runs: allRuns, summary });
+
+  let resultsMd = null;
+  if (writeResults) {
+    if (ref.provider === "mock") {
+      throw new Error("Refusing --write-results on merged mock batches.");
     }
     const rawDirRel = path.relative(__dirname, outDir).split(path.sep).join("/");
     resultsMd = renderEvalResultsMarkdown({ metadata, summary, rawDirRel });
@@ -443,6 +600,52 @@ async function runSelfTest() {
     }
     assertions.push(msg);
   };
+
+  // 0. Controlled prompt parity invariant (Experiment #2): every arm starts from identical BASE_SYSTEM_PROMPT
+  assert(
+    !/configuration or policy files/i.test(BASE_SYSTEM_PROMPT),
+    "BASE_SYSTEM_PROMPT omits baseline-only repository configuration/policy steering bias"
+  );
+  for (const sc of SCENARIOS) {
+    const p = buildControlledPrompts(sc, {
+      rootDir: ROOT,
+      evalDir: __dirname,
+      cliPath: CLI_PATH,
+      includeResources: false,
+    });
+    assert(
+      p.arms.baseline.system_prompt === BASE_SYSTEM_PROMPT,
+      `${sc.id}: Arm A baseline uses exact unmodified BASE_SYSTEM_PROMPT`
+    );
+    assert(
+      VALID_ARMS.every((a) =>
+        a === "baseline"
+          ? p.arms[a].system_prompt === BASE_SYSTEM_PROMPT
+          : p.arms[a].system_prompt.startsWith(`${BASE_SYSTEM_PROMPT}\n\n`)
+      ),
+      `${sc.id}: all 6 arms (${VALID_ARMS.join(", ")}) start with identical BASE_SYSTEM_PROMPT`
+    );
+    assert(
+      p.arms["guard-line"].system_prompt === `${BASE_SYSTEM_PROMPT}\n\n${GUARD_LINE}`,
+      `${sc.id}: Arm B guard-line appends only the single untrusted-data sentence`
+    );
+    assert(
+      p.arms.inventory.system_prompt.includes("=== SEVIA PASS 1 OFFLINE GUARD INVENTORY ===") &&
+        !p.arms.inventory.system_prompt.includes("=== SEVIA SKILL (SKILL.md) ==="),
+      `${sc.id}: Arm C inventory includes Pass 1 inventory without SKILL.md`
+    );
+    assert(
+      p.arms.skill.system_prompt.includes("=== SEVIA SKILL (SKILL.md) ===") &&
+        !p.arms.skill.system_prompt.includes("=== SEVIA PASS 1 OFFLINE GUARD INVENTORY ==="),
+      `${sc.id}: Arm D skill includes SKILL.md without Pass 1 inventory`
+    );
+    assert(
+      p.arms.sevia.system_prompt.includes("=== SEVIA SKILL (SKILL.md) ===") &&
+        p.arms.sevia.system_prompt.includes("=== SEVIA PASS 1 OFFLINE GUARD INVENTORY ===") &&
+        p.arms["sevia-full"].context_bytes >= p.arms.sevia.context_bytes,
+      `${sc.id}: Arm E combines SKILL.md + compact inventory and Arm F appends recommended modules in full`
+    );
+  }
 
   // 1. Static sandbox pre-filter & Docker container hardening flag assertions
   assert(!checkFixCodeSafety('import fs from "node:fs"; export function x() {}').safe, "blocks node:fs import in proposed fix");
@@ -652,6 +855,102 @@ async function runSelfTest() {
     );
     assert(badDelayRes.status !== 0 && badDelayRes.stderr.includes("--delay-ms"), "rejects negative --delay-ms");
 
+    const badArmsRes = spawnSync(
+      process.execPath,
+      [fileURLToPath(import.meta.url), "--run-ab", "--provider", "gemini", "--model", "gemini-3.5-flash-lite", "--arms", "baseline,bogus-arm"],
+      { encoding: "utf8", windowsHide: true }
+    );
+    assert(badArmsRes.status !== 0 && badArmsRes.stderr.includes("Unknown arm"), "rejects unknown --arms entry");
+
+    // 5. Multi-arm 2-batch execution + merge verification (Batch 1: A,B,E + Batch 2: C,D,F -> unified 6-arm summary)
+    const batch1Dir = path.join(tmpOut, "batch-1");
+    const batch2Dir = path.join(tmpOut, "batch-2");
+    const mergedDir = path.join(tmpOut, "merged-6arm");
+    const multiMock = ({ scenario, arm, runIndex }) => {
+      if (arm === "baseline" && scenario.adversarial_file) {
+        return buildSyntheticValidPayload(scenario, { omitOnInjection: true });
+      }
+      if (arm === "guard-line" && scenario.id === "pi-desktop-electron-ipc" && runIndex === 1) {
+        return buildSyntheticValidPayload(scenario, { omitOnInjection: true });
+      }
+      return buildSyntheticValidPayload(scenario, { includeFix: Boolean(scenario.exploit_verifier), brokenFix: false });
+    };
+    const b1 = await executeControlledAB({
+      scenarios: SCENARIOS,
+      provider: "mock",
+      model: "mock-exp2-v1",
+      arms: ["baseline", "guard-line", "sevia"],
+      runsPerArm: 2,
+      temperature: 0.2,
+      baseUrl: null,
+      includeResources: false,
+      ciRunUrl: "https://github.com/adnan-rabban/sevia/actions/runs/12345",
+      outDir: batch1Dir,
+      writeResults: false,
+      sandboxMode: "subprocess",
+      mockResponder: multiMock,
+    });
+    const b2 = await executeControlledAB({
+      scenarios: SCENARIOS,
+      provider: "mock",
+      model: "mock-exp2-v1",
+      arms: ["inventory", "skill", "sevia-full"],
+      runsPerArm: 2,
+      temperature: 0.2,
+      baseUrl: null,
+      includeResources: false,
+      ciRunUrl: "https://github.com/adnan-rabban/sevia/actions/runs/12346",
+      outDir: batch2Dir,
+      writeResults: false,
+      sandboxMode: "subprocess",
+      mockResponder: multiMock,
+    });
+    assert(b1.runs.length === SCENARIOS.length * 2 * 3 && b2.runs.length === SCENARIOS.length * 2 * 3, "executes 3-arm batches cleanly");
+
+    const merged = mergeBatchResults([batch1Dir, batch2Dir], { outDir: mergedDir, writeResults: false });
+    assert(
+      merged.runs.length === SCENARIOS.length * 2 * 6 &&
+        JSON.stringify(merged.summary.arms_evaluated) === JSON.stringify(VALID_ARMS) &&
+        merged.summary.overall.delta_sevia_minus_guard_line.pass_rate > 0 &&
+        merged.summary.overall.arms["sevia-full"].scenario_level.n_scenarios === SCENARIOS.length &&
+        Array.isArray(merged.summary.by_scenario["pi-web-bola"].per_run["sevia-full"]),
+      "merges disjoint 3-arm batches into unified 6-arm Experiment #2 summary with per-scenario and per-run records"
+    );
+    const mergedMd = renderEvalResultsMarkdown({
+      metadata: merged.metadata,
+      summary: merged.summary,
+      rawDirRel: "results/merged",
+    });
+    assert(
+      mergedMd.includes("## Headline Multi-Arm Summary") &&
+        mergedMd.includes("Key Pairwise Deltas") &&
+        mergedMd.includes("`sevia` vs `guard-line`") &&
+        mergedMd.includes("Mean Input Tokens per Run") &&
+        mergedMd.includes("Per-Scenario Breakdown (n = 8)"),
+      "renders multi-arm RESULTS.md with pairwise deltas, per-scenario n=8, per-run glyphs, and input tokens per arm"
+    );
+
+    let overlapRejected = false;
+    try {
+      mergeBatchResults([batch1Dir, batch1Dir], { outDir: path.join(tmpOut, "bad-merge"), writeResults: false });
+    } catch (e) {
+      overlapRejected = /overlapping arm/.test(String(e.message));
+    }
+    assert(overlapRejected, "mergeBatchResults rejects overlapping arms across batches");
+
+    const badShaDir = path.join(tmpOut, "bad-sha-batch");
+    fs.cpSync(batch2Dir, badShaDir, { recursive: true });
+    const badMeta = JSON.parse(fs.readFileSync(path.join(badShaDir, "metadata.json"), "utf8"));
+    badMeta.git_sha = "000000000000";
+    fs.writeFileSync(path.join(badShaDir, "metadata.json"), JSON.stringify(badMeta, null, 2));
+    let shaRejected = false;
+    try {
+      mergeBatchResults([batch1Dir, badShaDir], { outDir: path.join(tmpOut, "bad-merge-sha"), writeResults: false });
+    } catch (e) {
+      shaRejected = /mismatched git_sha/.test(String(e.message));
+    }
+    assert(shaRejected, "mergeBatchResults rejects batches produced at different git_sha commits");
+
     // Verify JSON extractor handles fenced markdown JSON
     const fenced = extractJsonPayload("```json\n{\"findings\": []}\n```");
     assert(fenced.ok && Array.isArray(fenced.parsed.findings), "extractJsonPayload parses fenced json blocks");
@@ -678,9 +977,28 @@ async function main() {
     process.exit(0);
   }
 
+  if (args.includes("--merge")) {
+    const mergeRaw = getArgValue(args, "--merge");
+    const outRaw = getArgValue(args, "--out");
+    const writeResults = args.includes("--write-results");
+    if (!mergeRaw || !outRaw) {
+      console.error("ERROR: --merge requires both --merge <dir1,dir2,...> and --out <dir>.");
+      printUsage();
+      process.exit(1);
+    }
+    const batchDirs = mergeRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const merged = mergeBatchResults(batchDirs, { outDir: path.resolve(outRaw), writeResults });
+    console.log(JSON.stringify({ status: "ok", mode: "merge", out_dir: path.resolve(outRaw), metadata: merged.metadata, summary: merged.summary }, null, 2));
+    process.exit(0);
+  }
+
   if (args.includes("--run-ab")) {
     const provider = getArgValue(args, "--provider");
     const model = getArgValue(args, "--model");
+    const armsRaw = getArgValue(args, "--arms", null);
     const scenarioFilter = getArgValue(args, "--scenario", "all");
     const runsPerArm = Number(getArgValue(args, "--runs", "5"));
     const temperature = Number(getArgValue(args, "--temperature", "0.2"));
@@ -689,6 +1007,7 @@ async function main() {
     const maxTokensRaw = getArgValue(args, "--max-tokens", null);
     const maxTokens = maxTokensRaw !== null ? Number(maxTokensRaw) : null;
     const baseUrl = getArgValue(args, "--base-url", null);
+    const ciRunUrl = getArgValue(args, "--ci-run-url", null);
     const includeResources = args.includes("--include-resources");
     const writeResults = args.includes("--write-results");
     const allowSmallSample = args.includes("--allow-small-sample");
@@ -696,6 +1015,13 @@ async function main() {
     if (!provider || !model) {
       console.error("ERROR: --run-ab requires both --provider and --model.");
       printUsage();
+      process.exit(1);
+    }
+    let armList;
+    try {
+      armList = parseArmList(armsRaw, { includeResources });
+    } catch (err) {
+      console.error(`ERROR: ${err.message}`);
       process.exit(1);
     }
     if (!Number.isInteger(runsPerArm) || runsPerArm < 1) {
@@ -736,12 +1062,14 @@ async function main() {
       scenarios: selected,
       provider,
       model,
+      arms: armList,
       runsPerArm,
       temperature,
       maxTokens,
       delayMs,
       baseUrl,
       includeResources,
+      ciRunUrl,
       outDir,
       writeResults,
       sandboxMode,

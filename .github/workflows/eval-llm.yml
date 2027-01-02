@@ -23,6 +23,11 @@ on:
         required: true
         type: string
         default: "5"
+      arms:
+        description: "Comma-separated arms (baseline,guard-line,inventory,skill,sevia,sevia-full) or all"
+        required: false
+        type: string
+        default: "baseline,guard-line,sevia"
       temperature:
         description: "Sampling temperature"
         required: true
@@ -53,7 +58,7 @@ concurrency:
 jobs:
   eval-ab:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -75,6 +80,7 @@ jobs:
         env:
           EVAL_PROVIDER: ${{ inputs.provider }}
           EVAL_MODEL: ${{ inputs.model }}
+          EVAL_ARMS: ${{ inputs.arms }}
           EVAL_RUNS: ${{ inputs.runs }}
           EVAL_TEMP: ${{ inputs.temperature }}
           EVAL_DELAY_MS: ${{ inputs.delay_ms }}
@@ -101,6 +107,13 @@ jobs:
             exit 1
           fi
           EXTRA_ARGS=(--delay-ms "$DELAY_MS")
+          if [ -n "${EVAL_ARMS:-}" ]; then
+            if ! [[ "$EVAL_ARMS" =~ ^[a-z,-]{2,80}$ ]]; then
+              echo "arms must be comma-separated lowercase arm names or all" >&2
+              exit 1
+            fi
+            EXTRA_ARGS+=(--arms "$EVAL_ARMS")
+          fi
           if [ -n "${EVAL_MAX_TOKENS:-}" ]; then
             if ! [[ "$EVAL_MAX_TOKENS" =~ ^[0-9]+$ ]] || [ "$EVAL_MAX_TOKENS" -lt 256 ] || [ "$EVAL_MAX_TOKENS" -gt 65536 ]; then
               echo "max_tokens must be an integer between 256 and 65536" >&2
@@ -121,6 +134,7 @@ jobs:
             --temperature "$EVAL_TEMP" \
             --sandbox docker \
             --docker-image node:22-alpine \
+            --ci-run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --write-results \
             "${EXTRA_ARGS[@]}"
           if [ -f tests/eval-llm/RESULTS.md ]; then
