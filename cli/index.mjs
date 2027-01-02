@@ -64,8 +64,7 @@ const DETECT_IGNORE_DIRS = new Set([
 const DETECT_BUILD_OUTPUT_DIRS = new Set(["dist", "build", "out", "target"]);
 const DETECT_BACKEND_SOURCE_EXTS = new Set([".py", ".php", ".twig", ".go"]);
 const DETECT_TEST_DIR_RE = /(?:^|\/)(?:tests?(?:[_-][a-z0-9_-]+)?|__tests__|__mocks__|fixtures?|e2e)(?:\/|$)/i;
-const DETECT_EXAMPLE_DIR_RE = /(?:^|\/)examples?(?:\/|$)/i;
-const DETECT_TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|_test\.(?:go|rs|py|dart|sql|tf|tofu)$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php|kt|swift|cs|m|mm)$)/;
+const DETECT_TEST_FILE_RE = /(?:\.(?:test|spec|e2e)\.[^.]+$|\.tftest\.hcl$|_test\.(?:go|rs|py|dart|sql|tf|tofu)$|^(?:test_.*|.*_test)\.py$|(?:Test|Tests|IT)\.(?:java|php|kt|swift|cs|m|mm)$)/;
 const DETECT_MANIFEST_NAMES = new Set([
   "package.json",
   "Cargo.toml",
@@ -1065,7 +1064,7 @@ function scanPlatformsInRoot(root, { includeTests = false } = {}) {
       const inMacosDir = MACOS_PATH_RE.test(rel);
       if (entry.isDirectory()) {
         if (INSTALLED_SKILLS_DIR_RE.test(rel)) continue;
-        if (!includeTests && (DETECT_TEST_DIR_RE.test(rel) || DETECT_EXAMPLE_DIR_RE.test(rel))) continue;
+        if (!includeTests && DETECT_TEST_DIR_RE.test(rel)) continue;
         if (entry.name === "src-tauri" || entry.name === "flatpak" || entry.name === "macos") mark("desktop", `${rel}/_`);
         if (entry.name === "supabase") mark("web", `${rel}/_`);
         if (entry.name === "migrations" || entry.name === "prisma") mark("data", `${rel}/_`);
@@ -1722,11 +1721,11 @@ function runGuardSubcommand(rawArgs) {
       .join("; ");
     if (fellBackToExcluded) {
       console.error(
-        `Warning: --platform auto found no top-level platform signals; falling back to platform(s) detected only under test/fixture/example paths: ${summary}. Pass --include-tests to also scan red flags inside test/fixture files.`
+        `Warning: --platform auto found no top-level platform signals; falling back to platform(s) detected only under test/fixture paths: ${summary}. Pass --include-tests to also scan red flags inside test/fixture files.`
       );
     } else {
       console.error(
-        `Warning: --platform auto skipped platform(s) detected only under test/fixture/example paths: ${summary}. Pass --include-tests or --platform <name> to scan them.`
+        `Warning: --platform auto skipped platform(s) detected only under test/fixture paths: ${summary}. Pass --include-tests or --platform <name> to scan them.`
       );
     }
   }

@@ -158,6 +158,18 @@ function computePrimaryLocationLineHash(ruleId, uri, startLine, lineText) {
  * Normalize single-platform or multi-platform CLI inventory payload into
  * a uniform structure for SARIF generation.
  */
+function normalizeExcludedPlatformSignals(rawSignals) {
+  if (!Array.isArray(rawSignals)) return [];
+  return rawSignals
+    .filter((entry) => entry && typeof entry.platform === "string")
+    .map((entry) => ({
+      platform: sanitizeSarifText(entry.platform),
+      directories: Array.isArray(entry.directories)
+        ? entry.directories.map((d) => sanitizeSarifText(d)).filter(Boolean)
+        : [],
+    }));
+}
+
 function normalizeInventoryInput(inventoryPayload, fallbackPlatform = "web") {
   if (inventoryPayload && inventoryPayload.results && Array.isArray(inventoryPayload.platforms)) {
     return {
@@ -168,6 +180,8 @@ function normalizeInventoryInput(inventoryPayload, fallbackPlatform = "web") {
       filesScannedByPlatform: inventoryPayload.files_scanned_by_platform || {},
       rawTotalRedFlags: Number(inventoryPayload.raw_total_red_flags ?? inventoryPayload.total_red_flags ?? 0),
       supersededRedFlags: Number(inventoryPayload.superseded_red_flags || 0),
+      excludedPlatformSignals: normalizeExcludedPlatformSignals(inventoryPayload.excluded_platform_signals),
+      autoFallbackFromExcludedPaths: Boolean(inventoryPayload.auto_fallback_from_excluded_paths),
       resultsByPlatform: inventoryPayload.results,
     };
   }
@@ -185,6 +199,13 @@ function normalizeInventoryInput(inventoryPayload, fallbackPlatform = "web") {
     filesScannedByPlatform: { [platform]: scanned },
     rawTotalRedFlags: Number(inventoryPayload?.total_red_flags || 0),
     supersededRedFlags: 0,
+    excludedPlatformSignals: normalizeExcludedPlatformSignals(
+      inventoryPayload?.excluded_platform_signals ?? inventoryPayload?.coverage?.excluded_platform_signals
+    ),
+    autoFallbackFromExcludedPaths: Boolean(
+      inventoryPayload?.auto_fallback_from_excluded_paths ??
+        inventoryPayload?.coverage?.auto_fallback_from_excluded_paths
+    ),
     resultsByPlatform: { [platform]: inventoryPayload || {} },
   };
 }
@@ -237,6 +258,14 @@ export function buildSarifLog(
         unscanned_languages: Array.isArray(cov.unscanned_languages)
           ? cov.unscanned_languages.map((l) => `${sanitizeSarifText(l.language)}(${Number(l.files || 0)})`)
           : [],
+        ...(Array.isArray(cov.excluded_stack_signals) && cov.excluded_stack_signals.length > 0
+          ? {
+              excluded_stack_signals: cov.excluded_stack_signals.map((s) => {
+                const dirs = Array.isArray(s.directories) ? s.directories.map((d) => sanitizeSarifText(d)).join(", ") : "";
+                return `${sanitizeSarifText(s.stack)}(${dirs})`;
+              }),
+            }
+          : {}),
       };
     } else {
       allCoverageComplete = false;
@@ -405,6 +434,12 @@ export function buildSarifLog(
               sarif_results_truncated: sarifResultsTruncated,
               coverage_complete: allCoverageComplete,
               coverage_by_platform: coverageByPlatform,
+              ...(norm.excludedPlatformSignals.length > 0
+                ? {
+                    excluded_platform_signals: norm.excludedPlatformSignals,
+                    ...(norm.autoFallbackFromExcludedPaths ? { auto_fallback_from_excluded_paths: true } : {}),
+                  }
+                : {}),
               recommended_resources: [...recommendedSet].sort(),
             },
           },

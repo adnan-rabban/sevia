@@ -3952,11 +3952,10 @@ try {
     "CLI rejects whitespace-only --output and web/mobile guards reject hex or whitespace-only --max-entries"
   );
 
-  // Phase A: CLI --compact inventory (single, multi, --output, SARIF compat, >64 KiB pipe) & --platform auto test/example exclusion
+  // CLI --compact inventory (single, multi, --output, SARIF compat, >64 KiB pipe) & --platform auto test/fixture exclusion
   const compactCliDir = path.join(tmp, "compact-cli-repo");
   fs.mkdirSync(path.join(compactCliDir, "src"), { recursive: true });
-  fs.mkdirSync(path.join(compactCliDir, "tests", "fixtures"), { recursive: true });
-  fs.mkdirSync(path.join(compactCliDir, "examples", "mobile", "android"), { recursive: true });
+  fs.mkdirSync(path.join(compactCliDir, "tests", "fixtures", "mobile", "android"), { recursive: true });
   fs.writeFileSync(path.join(compactCliDir, "package.json"), '{"name":"web-only","dependencies":{"express":"^5.0.0"}}\n');
   fs.writeFileSync(
     path.join(compactCliDir, "src", "routes.ts"),
@@ -3972,7 +3971,7 @@ try {
     'resource "aws_s3_bucket_acl" "x" { acl = "public-read" }\n'
   );
   fs.writeFileSync(
-    path.join(compactCliDir, "examples", "mobile", "android", "AndroidManifest.xml"),
+    path.join(compactCliDir, "tests", "fixtures", "mobile", "android", "AndroidManifest.xml"),
     '<manifest><application android:allowBackup="true"/></manifest>\n'
   );
   const autoCleanCompact = spawnSync(
@@ -3998,35 +3997,100 @@ try {
         (s) => s.platform === "cloud" && s.directories.includes("tests/fixtures")
       ) &&
       autoCompactJson.coverage.excluded_platform_signals.some(
-        (s) => s.platform === "mobile" && s.directories.includes("examples/mobile/android")
+        (s) => s.platform === "mobile" && s.directories.includes("tests/fixtures/mobile/android")
       ) &&
-      autoCleanCompact.stderr.includes("Warning: --platform auto skipped platform(s)"),
-    "CLI --platform auto ignores test/fixture/example manifests for other platforms while warning on stderr and emitting coverage.excluded_platform_signals"
+      autoCleanCompact.stderr.includes("Warning: --platform auto skipped platform(s) detected only under test/fixture paths"),
+    "CLI --platform auto ignores test/fixture manifests for other platforms while warning on stderr and emitting coverage.excluded_platform_signals"
   );
 
-  // Examples-only Terraform module repo (no root .tf or package.json): falls back to cloud guard instead of silently missing Terraform
-  const examplesOnlyTfDir = path.join(tmp, "examples-only-tf-module");
-  fs.mkdirSync(path.join(examplesOnlyTfDir, "examples", "complete"), { recursive: true });
+  // Mixed-repo examples/ --fail-on-red-flags & SARIF regression suite (all 4 matrix rows + stack isolation)
+  const sgOpenPort22 = [
+    'resource "aws_security_group" "ssh_open" {',
+    "  ingress {",
+    "    from_port   = 22",
+    "    to_port     = 22",
+    '    protocol    = "tcp"',
+    '    cidr_blocks = ["0.0.0.0/0"]',
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+  const mixedExampleCases = [
+    { name: "mixed-examples-root", tfRel: "examples/main.tf", withWeb: true, expectCloudStacks: false },
+    { name: "mixed-examples-nested", tfRel: "infra/examples/prod/main.tf", withWeb: true, expectCloudStacks: false },
+    { name: "mixed-infra-control", tfRel: "infra/main.tf", withWeb: true, expectCloudStacks: true },
+    { name: "examples-only-tf-module", tfRel: "examples/complete/main.tf", withWeb: false, expectCloudStacks: false },
+  ];
+  for (const tc of mixedExampleCases) {
+    const caseDir = path.join(tmp, tc.name);
+    fs.mkdirSync(path.join(caseDir, path.dirname(tc.tfRel)), { recursive: true });
+    fs.writeFileSync(path.join(caseDir, tc.tfRel), sgOpenPort22, "utf8");
+    if (tc.withWeb) {
+      fs.mkdirSync(path.join(caseDir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(caseDir, "package.json"), '{"name":"x","dependencies":{"express":"5.1.0"}}\n', "utf8");
+      fs.writeFileSync(path.join(caseDir, "src", "app.js"), 'const express = require("express");\nmodule.exports = express();\n', "utf8");
+    }
+    const jsonRes = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "inventory", caseDir, "--platform", "auto", "--fail-on-red-flags"],
+      { encoding: "utf8" }
+    );
+    const jsonOut = JSON.parse(jsonRes.stdout || "{}");
+    const cloudObj = tc.withWeb ? jsonOut.results?.cloud : jsonOut;
+    const sarifRes = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "cli", "index.mjs"), "inventory", caseDir, "--platform", "auto", "--format", "sarif", "--fail-on-red-flags"],
+      { encoding: "utf8" }
+    );
+    const sarifOut = JSON.parse(sarifRes.stdout || "{}");
+    const sarifCloudCov = sarifOut.runs?.[0]?.invocations?.[0]?.properties?.coverage_by_platform?.cloud;
+    assert(
+      jsonRes.status === 2 &&
+        jsonOut.total_red_flags === 1 &&
+        cloudObj?.red_flags?.some((rf) => rf.file === tc.tfRel && rf.rule === "CLD-04") &&
+        (tc.expectCloudStacks
+          ? cloudObj.detected_stacks.includes("terraform") && cloudObj.recommended_resources.length > 0
+          : cloudObj.detected_stacks.length === 0 &&
+            cloudObj.recommended_resources.length === 0 &&
+            cloudObj.coverage?.excluded_stack_signals?.some((s) => s.stack === "terraform")) &&
+        sarifRes.status === 2 &&
+        sarifOut.runs?.[0]?.results?.length === 1 &&
+        (tc.expectCloudStacks ||
+          (Array.isArray(sarifCloudCov?.excluded_stack_signals) &&
+            sarifCloudCov.excluded_stack_signals.some((s) => s.startsWith("terraform(")))),
+      `CLI --platform auto --fail-on-red-flags scans ${tc.tfRel} (withWeb=${tc.withWeb}) with exit 2 and SARIF alert while keeping examples/ out of detected_stacks & recommended_resources`
+    );
+  }
+
+  // Test/fixture-only Terraform repo (no top-level manifests): falls back to cloud guard with stderr warning
+  const fixturesOnlyTfDir = path.join(tmp, "fixtures-only-tf-repo");
+  fs.mkdirSync(path.join(fixturesOnlyTfDir, "tests", "fixtures"), { recursive: true });
   fs.writeFileSync(
-    path.join(examplesOnlyTfDir, "examples", "complete", "main.tf"),
-    'resource "aws_s3_bucket_acl" "demo" {\n  acl = "public-read"\n}\n'
+    path.join(fixturesOnlyTfDir, "tests", "fixtures", "only.tf"),
+    'resource "aws_s3_bucket_acl" "demo" {\n  acl = "public-read"\n}\n',
+    "utf8"
   );
-  const examplesTfAuto = spawnSync(
+  const fixturesTfAuto = spawnSync(
     process.execPath,
-    [path.join(ROOT, "cli", "index.mjs"), "inventory", examplesOnlyTfDir, "--platform", "auto", "--fail-on-red-flags"],
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", fixturesOnlyTfDir, "--platform", "auto", "--fail-on-red-flags"],
     { encoding: "utf8" }
   );
-  const examplesTfJson = JSON.parse(examplesTfAuto.stdout || "{}");
+  const fixturesTfJson = JSON.parse(fixturesTfAuto.stdout || "{}");
+  const fixturesTfWithTests = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", fixturesOnlyTfDir, "--platform", "auto", "--include-tests", "--fail-on-red-flags"],
+    { encoding: "utf8" }
+  );
   assert(
-    examplesTfAuto.status === 2 &&
-      examplesTfJson.platform === "cloud" &&
-      examplesTfJson.coverage?.auto_fallback_from_excluded_paths === true &&
-      examplesTfJson.coverage?.excluded_platform_signals?.some(
-        (s) => s.platform === "cloud" && s.directories.includes("examples/complete")
+    fixturesTfAuto.status === 0 &&
+      fixturesTfJson.platform === "cloud" &&
+      fixturesTfJson.coverage?.auto_fallback_from_excluded_paths === true &&
+      fixturesTfJson.coverage?.excluded_platform_signals?.some(
+        (s) => s.platform === "cloud" && s.directories.includes("tests/fixtures")
       ) &&
-      examplesTfJson.red_flags.some((rf) => rf.file === "examples/complete/main.tf" && rf.rule === "CLD-03") &&
-      examplesTfAuto.stderr.includes("falling back to platform(s) detected only under test/fixture/example paths"),
-    "CLI --platform auto falls back to cloud guard with a clear warning when Terraform signals exist only under examples/"
+      fixturesTfAuto.stderr.includes("falling back to platform(s) detected only under test/fixture paths") &&
+      fixturesTfWithTests.status === 2,
+    "CLI --platform auto falls back to cloud guard when Terraform signals exist only under tests/fixtures/ and flags red flags with --include-tests"
   );
   const autoWithTests = spawnSync(
     process.execPath,
@@ -4042,16 +4106,16 @@ try {
       autoWithTestsJson.compact === true &&
       !autoWithTests.stdout.trim().includes("\n") &&
       autoWithTestsJson.results.web?.compact === true,
-    "CLI --platform auto --include-tests detects test/example platform manifests and aggregates --compact multi-platform JSON"
+    "CLI --platform auto --include-tests detects test/fixture platform manifests and aggregates --compact multi-platform JSON"
   );
-  const directMobExample = spawnSync(
+  const directMobFixture = spawnSync(
     process.execPath,
-    [path.join(ROOT, "cli", "index.mjs"), "inventory", path.join(compactCliDir, "examples", "mobile"), "--platform", "auto"],
+    [path.join(ROOT, "cli", "index.mjs"), "inventory", path.join(compactCliDir, "tests", "fixtures", "mobile"), "--platform", "auto"],
     { encoding: "utf8" }
   );
   assert(
-    directMobExample.status === 0 && JSON.parse(directMobExample.stdout || "{}").platform === "mobile",
-    "CLI --platform auto still routes directly targeted examples/mobile directory to mobile"
+    directMobFixture.status === 0 && JSON.parse(directMobFixture.stdout || "{}").platform === "mobile",
+    "CLI --platform auto still routes directly targeted tests/fixtures/mobile directory to mobile"
   );
   const compactOutFile = path.join(tmp, "compact-out.json");
   const compactOutRes = spawnSync(
@@ -4071,9 +4135,14 @@ try {
     [path.join(ROOT, "cli", "index.mjs"), "inventory", compactCliDir, "--compact", "--format", "sarif"],
     { encoding: "utf8" }
   );
+  const compactSarifObj = JSON.parse(compactSarifRes.stdout || "{}");
+  const compactSarifExcluded = compactSarifObj.runs?.[0]?.invocations?.[0]?.properties?.excluded_platform_signals;
   assert(
-    compactSarifRes.status === 0 && JSON.parse(compactSarifRes.stdout || "{}").version === "2.1.0",
-    "CLI inventory --compact --format sarif stays compatible and emits valid SARIF 2.1.0"
+    compactSarifRes.status === 0 &&
+      compactSarifObj.version === "2.1.0" &&
+      Array.isArray(compactSarifExcluded) &&
+      compactSarifExcluded.some((s) => s.platform === "cloud" && s.directories.includes("tests/fixtures")),
+    "CLI inventory --compact --format sarif stays compatible and propagates excluded_platform_signals"
   );
   const badValidateCompact = spawnSync(
     process.execPath,
