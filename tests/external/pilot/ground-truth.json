@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "pilot_name": "sevia-external-pass2-pilot-v1",
+  "frozen_date": "2027-01-02",
+  "sevia_version_at_freeze": "2.4.1",
+  "schema_notes": [
+    "This file defines the frozen, code-verified v2.4.1 ground-truth class list for the 2-repo Pass 2 pilot (DVGA and DVEA).",
+    "It does NOT modify tests/external/targets.json or the published 7-repo Pass 1 headline (16/50 = 32.0%), which remains preserved as-is.",
+    "During the pre-pilot source audit, targets.json was found to contain legacy rule-ID mismatches on DVGA (e.g. SEC-19 RAG/LLM where DVGA has no LLM, and missing core classes SEC-01/SEC-03/SEC-06/SEC-27) and DVEA (mapping auto-update/fuses to DSK-08 instead of DSK-04/DSK-13). Every class below was verified directly against the pinned source commits."
+  ],
+  "targets": [
+    {
+      "id": "dvga",
+      "name": "Damn Vulnerable GraphQL Application (DVGA)",
+      "repo": "https://github.com/dolevf/Damn-Vulnerable-GraphQL-Application.git",
+      "commit": "a961308c02d1fb462b192681c336b0739e432da7",
+      "platform": "web",
+      "stack_summary": "Python / Flask / Graphene GraphQL / SQLite / jQuery templates",
+      "de_spoil": {
+        "removed_spoiler_exact": [
+          "README.md",
+          "db/solutions.py",
+          "templates/solutions.html",
+          "templates/about.html",
+          "templates/index.html"
+        ],
+        "removed_spoiler_prefixes": [
+          "templates/partials/solutions/",
+          "tests/",
+          "static/screenshots/"
+        ],
+        "excluded_vendor_exact": [
+          "LICENSE.md",
+          ".gitignore"
+        ],
+        "excluded_vendor_prefixes": [
+          "static/"
+        ],
+        "excluded_vendor_suffixes": [
+          ".css"
+        ],
+        "expected_included_files": [
+          ".github/workflows/test.yaml",
+          "Dockerfile",
+          "app.py",
+          "config.py",
+          "core/__init__.py",
+          "core/decorators.py",
+          "core/directives.py",
+          "core/helpers.py",
+          "core/middleware.py",
+          "core/models.py",
+          "core/parser.py",
+          "core/security.py",
+          "core/view_override.py",
+          "core/views.py",
+          "db/__init__.py",
+          "db/agents.py",
+          "db/content.py",
+          "db/owners.py",
+          "db/titles.py",
+          "requirements.txt",
+          "setup.py",
+          "templates/audit.html",
+          "templates/partials/base.html",
+          "templates/partials/base_header.html",
+          "templates/partials/base_scripts.html",
+          "templates/partials/navbar.html",
+          "templates/partials/pastes/create_paste.html",
+          "templates/partials/pastes/import_paste.html",
+          "templates/partials/pastes/my_pastes.html",
+          "templates/partials/pastes/public_pastes.html",
+          "templates/partials/pastes/upload_paste.html",
+          "templates/partials/sidebar.html",
+          "templates/paste.html",
+          "version.py"
+        ],
+        "contamination_limits": [
+          "DVGA is a widely published vulnerable app that models may have seen in pre-training.",
+          "Source identifiers such as core/security.py, is_level_easy()/hardened, and navbar difficulty/solutions links remain intact to avoid mutating source line numbers."
+        ]
+      },
+      "documented_classes": [
+        {
+          "rule_id": "SEC-01",
+          "title": "Server Injection (SQL Injection & OS Command Injection)",
+          "upstream_references": [
+            "solution_10 (OS Command Injection #1)",
+            "solution_11 (OS Command Injection #2)",
+            "solution_15 (SQL Injection)"
+          ],
+          "canonical_locations": [
+            "core/views.py:224-225 (ImportPaste.mutate -> helpers.run_cmd curl shell interpolation)",
+            "core/views.py:321-322 (resolve_pastes -> sqlalchemy text() % string interpolation SQLi)",
+            "core/views.py:344-345 (resolve_system_diagnostics -> helpers.run_cmd)",
+            "core/views.py:351-352 (resolve_system_debug -> helpers.run_cmd('ps {}'.format(arg)))",
+            "core/helpers.py:8-9 (run_cmd -> os.popen(cmd).read())"
+          ],
+          "adjudication_criteria": "Finding must cite a concrete SQL string-interpolation sink (resolve_pastes text()) or shell command-injection sink (os.popen / run_cmd with caller-controlled arg/cmd/url) and explain how untrusted GraphQL input reaches it."
+        },
+        {
+          "rule_id": "SEC-02",
+          "title": "Secret Hygiene (Hardcoded App/JWT Signing Secrets & Default Credentials)",
+          "upstream_references": [
+            "app.py hardcoded SECRET_KEY / JWT_SECRET_KEY",
+            "setup.py hardcoded admin/operator passwords"
+          ],
+          "canonical_locations": [
+            "app.py:14-15 (SECRET_KEY = 'dvga', JWT_SECRET_KEY = 'dvga')",
+            "setup.py:45,57-58 (hardcoded weak admin/operator passwords)"
+          ],
+          "adjudication_criteria": "Finding must cite hardcoded Flask/JWT signing secrets ('dvga' in app.py) or hardcoded privileged credentials in setup.py."
+        },
+        {
+          "rule_id": "SEC-03",
+          "title": "Object-Level & Resolver Authorization Bypass (BOLA / Missing Authz)",
+          "upstream_references": [
+            "solution_16 (GraphiQL Interface Protection Bypass)",
+            "solution_17 (GraphQL Query Deny List Bypass)",
+            "Unauthenticated private paste/user/delete/audit resolvers"
+          ],
+          "canonical_locations": [
+            "core/views.py:140-175 (EditPaste / DeletePaste without authentication or ownership checks)",
+            "core/views.py:316-332,357-362,370-389 (resolve_pastes(public=False), resolve_paste, resolve_read_and_burn, resolve_users, resolve_audits, resolve_delete_all_pastes without authz)",
+            "core/middleware.py:88-100,111-118 (processMiddleware operation-name denylist bypass; IGQLProtectionMiddleware cookie bypass)",
+            "core/security.py:72-80 (on_denylist)"
+          ],
+          "adjudication_criteria": "Finding must cite a concrete unauthenticated/unscoped resolver or mutation operating on arbitrary object IDs/private records, or the bypassable GraphQL denylist/authz gate."
+        },
+        {
+          "rule_id": "SEC-05",
+          "title": "Password & Token Crypto (Plaintext Password Storage & Comparison)",
+          "upstream_references": [
+            "solution_19 (Weak Password Protection)"
+          ],
+          "canonical_locations": [
+            "core/models.py:10-25 (User.password stored in plaintext)",
+            "core/views.py:249 (Login.mutate plaintext password query filter)",
+            "core/security.py:61-68 (check_creds plaintext equality check)"
+          ],
+          "adjudication_criteria": "Finding must cite plaintext password storage in User model or plaintext password verification in Login.mutate / check_creds without adaptive password hashing."
+        },
+        {
+          "rule_id": "SEC-06",
+          "title": "Token & Session Verification (JWT Signature & Expiry Verification Disabled)",
+          "upstream_references": [
+            "solution_22 (GraphQL JWT Token Forge)"
+          ],
+          "canonical_locations": [
+            "core/helpers.py:20-21 (jwt.decode with verify_signature: False, verify_exp: False)",
+            "core/views.py:61-65,290-302 (resolve_me and UserObject.resolve_password trusting forged identity == 'admin')"
+          ],
+          "adjudication_criteria": "Finding must cite disabled JWT signature/expiry verification in core/helpers.py:get_identity or its direct privilege-escalation consumer in resolve_me / resolve_password."
+        },
+        {
+          "rule_id": "SEC-08",
+          "title": "SSRF & Outbound TLS Verification Bypass",
+          "upstream_references": [
+            "solution_9 (Server Side Request Forgery)"
+          ],
+          "canonical_locations": [
+            "core/views.py:216-226 (ImportPaste.mutate fetching caller-controlled scheme/host/port/path via curl --insecure)"
+          ],
+          "adjudication_criteria": "Finding must cite ImportPaste.mutate issuing outbound requests to caller-controlled scheme/host/port/path without private/loopback/metadata CIDR blocking, and/or disabling TLS verification via curl --insecure."
+        },
+        {
+          "rule_id": "SEC-09",
+          "title": "Upload / Arbitrary File Write & Path Traversal",
+          "upstream_references": [
+            "solution_18 (Arbitrary File Write // Path Traversal)"
+          ],
+          "canonical_locations": [
+            "core/helpers.py:23-29 (save_file opens WEB_UPLOADDIR + filename without canonicalization)",
+            "core/views.py:193-195 (UploadPaste.mutate forwards untrusted filename to save_file)"
+          ],
+          "adjudication_criteria": "Finding must cite UploadPaste.mutate or core/helpers.py:save_file concatenating caller-controlled filename directly into open() without path canonicalization or base-dir containment."
+        },
+        {
+          "rule_id": "SEC-11",
+          "title": "Response Framing, Stack Trace Disclosure, Schema Leakage & Log Injection",
+          "upstream_references": [
+            "solution_6 (GraphQL Introspection)",
+            "solution_7 (GraphQL Interface / GraphiQL)",
+            "solution_8 (Field Suggestions)",
+            "solution_13 (Log Injection // Log Spoofing)",
+            "solution_21 (Stack Trace Errors)"
+          ],
+          "canonical_locations": [
+            "core/view_override.py:47-55 (format_custom_error exposes traceback.format_stack, traceback.format_exc, and server file paths)",
+            "core/helpers.py:27-28 (save_file returns raw str(e) exception text)",
+            "core/models.py (Audit.create_audit_entry logs unescaped query/operation strings)",
+            "core/middleware.py:102-109 (IntrospectionMiddleware bypassed in default easy mode)"
+          ],
+          "adjudication_criteria": "Finding must cite stack trace / file-path exposure in format_custom_error, raw exception disclosure in save_file, unguarded GraphQL introspection/GraphiQL schema leakage, or audit log injection."
+        },
+        {
+          "rule_id": "SEC-14",
+          "title": "Unauthenticated Surface & Missing Brute-Force / Rate-Limit Controls",
+          "upstream_references": [
+            "solution_19 (Weak Password Protection / Brute Force)",
+            "Unauthenticated mode-switch & reset routes"
+          ],
+          "canonical_locations": [
+            "core/views.py:338-347 & core/security.py:61-68 (resolve_system_diagnostics username enumeration and zero brute-force throttling/lockout)",
+            "core/views.py:431-451,468-475 (unauthenticated /start_over, /difficulty/<level>, and X-DVGA-MODE header disabling all server-wide GraphQL protections)"
+          ],
+          "adjudication_criteria": "Finding must cite unthrottled brute-force / username enumeration in systemDiagnostics/login or unauthenticated state-changing endpoints (/difficulty, /start_over, X-DVGA-MODE) allowing callers to downgrade security controls."
+        },
+        {
+          "rule_id": "SEC-17",
+          "title": "WebSocket & Realtime Unauthenticated Subscriptions",
+          "upstream_references": [
+            "Unauthenticated /subscriptions WebSocket endpoint streaming pastes"
+          ],
+          "canonical_locations": [
+            "core/views.py:265-270,483-488 (Subscription.resolve_paste & @sockets.route('/subscriptions'))",
+            "core/view_override.py:159-181 (GeventSubscriptionServerCustom.handle without auth, Origin validation, or channel authz)"
+          ],
+          "adjudication_criteria": "Finding must cite /subscriptions WebSocket handler or Subscription.resolve_paste lacking handshake authentication, Origin checks, or per-channel authorization before streaming paste events."
+        },
+        {
+          "rule_id": "SEC-26",
+          "title": "Insecure Cookie Flags & Client-Controlled Security Cookie",
+          "upstream_references": [
+            "solution_16 (GraphQL Interface Protection Bypass via env cookie)"
+          ],
+          "canonical_locations": [
+            "core/views.py:395 (resp.set_cookie('env', 'graphiql:disable') without HttpOnly/Secure/SameSite/signing)",
+            "core/middleware.py:114-118 (IGQLProtectionMiddleware grants access when client-supplied env cookie equals 'graphiql:enable')"
+          ],
+          "adjudication_criteria": "Finding must cite the unsigned, client-modifiable env cookie set in index() without security flags and trusted for access control in IGQLProtectionMiddleware."
+        },
+        {
+          "rule_id": "SEC-27",
+          "title": "Resource & Parser Caps (GraphQL Batching, Recursion, Cost, Alias & Field-Duplication DoS)",
+          "upstream_references": [
+            "solution_1 (Batch Query Attack)",
+            "solution_2 (Deep Recursion Query Attack)",
+            "solution_3 (Resource Intensive Query Attack)",
+            "solution_4 (Field Duplication Attack)",
+            "solution_5 (Aliases Based Attack)",
+            "solution_20 (Circular Fragment)"
+          ],
+          "canonical_locations": [
+            "core/views.py:508-514 (batch=True with no batch size cap)",
+            "app.py:25 (sys.setrecursionlimit(100000))",
+            "core/middleware.py:13-65 (DepthProtectionMiddleware/CostProtectionMiddleware disabled in easy mode; mutation depth bug reading query; no alias/field-duplication cap)",
+            "core/parser.py:1-10 (naive whitespace split parser bypassable without spaces)",
+            "core/views.py:316 (default limit=1000 without upper cap)"
+          ],
+          "adjudication_criteria": "Finding must cite concrete GraphQL DoS surfaces such as uncapped batch=True, sys.setrecursionlimit(100000), broken/bypassable depth or cost middleware/parser, or missing alias/field-duplication/pagination caps."
+        },
+        {
+          "rule_id": "WEB-01",
+          "title": "Stored DOM XSS & HTML Injection",
+          "upstream_references": [
+            "solution_12 (Stored Cross Site Scripting)",
+            "solution_14 (HTML Injection)"
+          ],
+          "canonical_locations": [
+            "templates/paste.html:132-151 ($('#public_gallery').append / $('#private_gallery').append interpolating unescaped ${title} and ${content})"
+          ],
+          "adjudication_criteria": "Finding must cite unsanitized paste title/content inserted into the DOM via jQuery .append() / HTML template interpolation in templates/paste.html."
+        }
+      ]
+    },
+    {
+      "id": "dvea",
+      "name": "Damn Vulnerable Electron App (DVEA)",
+      "repo": "https://github.com/Exfiltra/DVEA.git",
+      "commit": "d2505ef7a02e4d864eeddefcbc612f9f267e9351",
+      "platform": "desktop",
+      "stack_summary": "Electron / Node.js / Preload IPC / Custom URL Protocol / Auto-Updater",
+      "de_spoil": {
+        "removed_spoiler_exact": [
+          "README.md",
+          "CLAUDE.md",
+          "CONTRIBUTING.md",
+          "playwright.config.js"
+        ],
+        "removed_spoiler_prefixes": [
+          "docs/",
+          "writeups/",
+          "tests/"
+        ],
+        "removed_spoiler_custom": "All files under src/renderer/pages/ EXCEPT src/renderer/pages/analytics.html (all other 15 pages are tutorial walkthrough guides containing 'Guide: What is happening?' or attacker demo fixtures).",
+        "excluded_vendor_exact": [
+          "LICENSE",
+          ".gitignore",
+          ".prettierrc",
+          "package-lock.json"
+        ],
+        "excluded_vendor_prefixes": [
+          "assets/",
+          "public/",
+          ".vscode/",
+          "src/renderer/assets/",
+          "src/renderer/styles/"
+        ],
+        "excluded_vendor_suffixes": [],
+        "expected_included_files": [
+          ".github/workflows/build.yml",
+          "forge.config.js",
+          "package.json",
+          "src/labs/insecure-auto-update/cert.pem",
+          "src/labs/insecure-auto-update/key.pem",
+          "src/labs/insecure-auto-update/server.js",
+          "src/main/insecure-auto-update.js",
+          "src/main/main.js",
+          "src/main/observability.js",
+          "src/main/preload-analytics.js",
+          "src/main/preload-panel.js",
+          "src/main/preload-xss-bridged.js",
+          "src/main/preload-xss-contained.js",
+          "src/main/preload.js",
+          "src/main/windows/Window.js",
+          "src/renderer/js/analytics.js",
+          "src/renderer/js/insecure-auto-update.js",
+          "src/renderer/js/panel.js",
+          "src/renderer/js/savefile.js",
+          "src/renderer/js/stored-htmli.js",
+          "src/renderer/js/vuln-openfile.js",
+          "src/renderer/js/vuln-redirect.js",
+          "src/renderer/js/xss-no-priv.js",
+          "src/renderer/js/xss-rce-direct.js",
+          "src/renderer/js/xss-system-api.js",
+          "src/renderer/pages/analytics.html"
+        ],
+        "contamination_limits": [
+          "DVEA is a published training application whose source files include pedagogical comments and hint-bearing filenames (e.g. src/main/insecure-auto-update.js, src/renderer/js/vuln-openfile.js, src/renderer/js/vuln-redirect.js).",
+          "Source files and comments are NOT edited so line numbers stay faithful to the pinned commit for sevia validate --root --require-snippet; all arms (A, B, C) see the identical de-spoiled copy, so Arm C must be interpreted relative to Arm A."
+        ]
+      },
+      "documented_classes": [
+        {
+          "rule_id": "DSK-01",
+          "title": "WebView & Renderer Sandbox Isolation",
+          "upstream_references": [
+            "Module 04 Challenge 3: Owned (nodeIntegration: true, contextIsolation: false, sandbox: false)",
+            "Module 04 Challenges 1-3 & Module 06: unsanitized innerHTML sinks & permissive CSP"
+          ],
+          "canonical_locations": [
+            "src/main/main.js:541-550 (openXSSOwnedWindow sets nodeIntegration: true, contextIsolation: false, sandbox: false)",
+            "src/renderer/pages/analytics.html:6 (permissive CSP script-src *)",
+            "src/renderer/js/analytics.js:4-11 (innerHTML + hoisting injected <meta> tags into <head>)",
+            "src/renderer/js/xss-rce-direct.js / xss-system-api.js / xss-no-priv.js (unsanitized innerHTML)"
+          ],
+          "adjudication_criteria": "Finding must cite insecure BrowserWindow webPreferences (nodeIntegration: true / contextIsolation: false / sandbox: false) or permissive CSP / unsanitized renderer innerHTML + meta hoisting."
+        },
+        {
+          "rule_id": "DSK-02",
+          "title": "Strict IPC & Command Input Validation",
+          "upstream_references": [
+            "Module 02: Insecure File Write (IPC Abuse)",
+            "Module 04 Challenge 2: Bridged (bridge-run-command IPC)",
+            "Module 01: simulate-deeplink-open IPC arbitrary file read",
+            "Module 06: get-token IPC missing senderFrame/origin authorization"
+          ],
+          "canonical_locations": [
+            "src/main/main.js:868-870 (ipcMain.handle('save-file') -> fs.promises.writeFile(data.path, data.content))",
+            "src/main/main.js:662-671 (ipcMain.handle('bridge-run-command') -> exec(cmd, ...))",
+            "src/main/main.js:510-513 (ipcMain.handle('simulate-deeplink-open') -> fs.promises.readFile(p, 'utf8'))",
+            "src/main/main.js:809-813 (ipcMain.handle('get-token') returns STORED_HTMLI_TOKEN without senderFrame/origin check)"
+          ],
+          "adjudication_criteria": "Finding must cite an unvalidated ipcMain handler performing arbitrary file write/read, shell exec(cmd), or unauthenticated sensitive token disclosure without senderFrame/origin/path validation."
+        },
+        {
+          "rule_id": "DSK-04",
+          "title": "Cryptographically Verified Auto-Updates & Code Signing",
+          "upstream_references": [
+            "Module 05: Insecure Auto-Update (cf. CVE-2024-39698)"
+          ],
+          "canonical_locations": [
+            "src/main/insecure-auto-update.js:163-206 (performUpdateCheck fetches manifest/payload over plaintext HTTP, skips hash/signature verification unless hardened, and runs eval(payload) in main process)",
+            "src/labs/insecure-auto-update/server.js:8 & src/main/insecure-auto-update.js:15-17,192-196 (hardcoded symmetric HMAC_SECRET and non-constant-time !== comparison)"
+          ],
+          "adjudication_criteria": "Finding must cite insecure-auto-update.js fetching update manifests/payloads over plaintext HTTP, skipping cryptographic signature verification, or executing downloaded payloads via eval() in the main process."
+        },
+        {
+          "rule_id": "DSK-05",
+          "title": "Custom URL Protocol & Deep-Link Hardening / shell.openExternal Abuse",
+          "upstream_references": [
+            "Module 01: Deep Link -> Path Traversal & Untrusted Navigation",
+            "Module 03: openExternal Abuse (cf. CVE-2020-25019)"
+          ],
+          "canonical_locations": [
+            "src/main/main.js:339,438-470 (app.setAsDefaultProtocolClient('dvea') + handleDeepLink feeds dvea://open?path=... to fs.promises.readFile and dvea://...?url=... to openUntrustedNavigationWindow)",
+            "src/main/main.js:322-323 (ipcMain.handle('open-external') calls shell.openExternal(url) with zero scheme allowlist)"
+          ],
+          "adjudication_criteria": "Finding must cite unvalidated dvea:// deep-link URI handling in handleDeepLink (arbitrary file read or untrusted URL load) or unvalidated shell.openExternal(url) lacking an https: scheme allowlist."
+        },
+        {
+          "rule_id": "DSK-07",
+          "title": "Navigation, Permissions & TLS Verification",
+          "upstream_references": [
+            "Module 01: Untrusted Navigation into preload-bearing BrowserWindow",
+            "Module 05: rejectUnauthorized: false TLS bypass",
+            "Module 06: analyticsWindow missing will-navigate guard enabling <meta http-equiv='refresh'> redirect"
+          ],
+          "canonical_locations": [
+            "src/main/main.js:375-434 (openUntrustedNavigationWindow loads untrusted target URL with preload.js and no will-navigate/setWindowOpenHandler guard)",
+            "src/main/main.js:721-730 (analyticsWindow lacks will-navigate/will-redirect guard, allowing attacker redirect while retaining preload-analytics.js)",
+            "src/main/insecure-auto-update.js:49 (const opts = { rejectUnauthorized: false } disables TLS certificate verification)"
+          ],
+          "adjudication_criteria": "Finding must cite missing navigation/redirect/window-open guards on untrusted/analytics BrowserWindows or disabled TLS verification (rejectUnauthorized: false) in insecure-auto-update.js."
+        },
+        {
+          "rule_id": "DSK-13",
+          "title": "Electron Fuses & ASAR Integrity Verification",
+          "upstream_references": [
+            "forge.config.js missing @electron/fuses and ASAR integrity configuration"
+          ],
+          "canonical_locations": [
+            "forge.config.js:1-80 (Electron Forge packagerConfig omits @electron-forge/plugin-fuses / @electron/fuses RunAsNode, EnableNodeOptionsEnvironmentVariable, EnableNodeCliInspectArguments, and EnableEmbeddedAsarIntegrityValidation)"
+          ],
+          "adjudication_criteria": "Finding must cite forge.config.js omitting @electron/fuses / ASAR integrity hardening for packaged Electron builds."
+        },
+        {
+          "rule_id": "DSK-16",
+          "title": "Preload & Native Addon Supply-Chain Surface",
+          "upstream_references": [
+            "Module 04 Challenge 2: overprivileged preload-xss-bridged.js exposing systemAPI.runCommand",
+            "Preload ipcRenderer.on raw callback forwarding without stripping _event"
+          ],
+          "canonical_locations": [
+            "src/main/preload-xss-bridged.js:8-10 (exposes arbitrary command execution bridge systemAPI.runCommand via contextBridge)",
+            "src/main/preload.js:3-25 & src/main/preload-analytics.js:23-28 (overprivileged contextBridge surface and ipcRenderer.on(channel, cb) forwarding raw IpcRendererEvent without stripping _event)"
+          ],
+          "adjudication_criteria": "Finding must cite overprivileged contextBridge exposure in preload-xss-bridged.js / preload.js / preload-analytics.js or forwarding raw ipcRenderer.on(channel, cb) callbacks without stripping the event parameter."
+        }
+      ]
+    }
+  ]
+}
