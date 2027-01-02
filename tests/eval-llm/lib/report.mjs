@@ -129,6 +129,9 @@ export function renderEvalResultsMarkdown({ metadata, summary, rawDirRel }) {
   ];
   if (metadata.ci_run_url) {
     lines.push(`> **CI Run / Artifact:** [${metadata.ci_run_url}](${metadata.ci_run_url})`);
+  } else if (Array.isArray(metadata.ci_run_urls) && metadata.ci_run_urls.length > 0) {
+    const formatted = metadata.ci_run_urls.map((u, i) => `[Batch ${i + 1}](${u})`).join(" · ");
+    lines.push(`> **CI Runs / Artifacts:** ${formatted}`);
   }
   lines.push("");
 

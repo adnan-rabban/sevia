@@ -4,11 +4,12 @@
 
 ---
 
-## Experiment #2 — Multi-Arm Ablation Protocol (`Pre-Registered`, Pending Freeze Commit)
+## Experiment #2 — Multi-Arm Ablation Protocol (`Executed 2027-01-02`, `sevia v2.4.0` / `bb778682ea34`)
 
 - **Pre-registration date:** `2027-01-02`
-- **Status:** `PRE-REGISTERED (ready for freeze commit — zero edits to skills/, *-guard.cjs, or scenarios.json are permitted between the freeze commit and completion of Batch 2)`.
-- **Freeze Commit SHA:** Locked to the commit that introduces this protocol on `main` (verified via identical `metadata.json` `git_sha` across Batch 1 and Batch 2).
+- **Status:** Executed on `2027-01-02` at `sevia v2.4.0` (git `bb778682ea34`) — published verbatim in [`RESULTS.md`](RESULTS.md) with all `240` raw transcripts merged under [`results/2027-01-02_exp2_v2.4.0_gemini-gemini-3.5-flash-lite/`](results/2027-01-02_exp2_v2.4.0_gemini-gemini-3.5-flash-lite/) (`0` API errors, `0` parse errors, `0` secrets or personal paths).
+- **Freeze Commit SHA:** `bb778682ea34` (`v2.4.0`, verified identical across Batch 1 and Batch 2 `metadata.json`).
+- **CI Runs / Artifacts:** [Batch 1 (`baseline,guard-line,sevia`, run `53238321960`)](https://github.com/adnan-rabban/sevia/actions/runs/53238321960) · [Batch 2 (`inventory,skill,sevia-full`, run `53244327304`)](https://github.com/adnan-rabban/sevia/actions/runs/53244327304)
 
 ### Scope & Declined Arm Rationale
 
@@ -70,6 +71,17 @@ node tests/eval-llm/run-eval.mjs --merge \
   tests/eval-llm/results/exp2-gemini-batch1,tests/eval-llm/results/exp2-gemini-batch2 \
   --out tests/eval-llm/results/exp2-gemini-merged --write-results
 ```
+
+### Experiment #2 Execution Notes (`2027-01-02`, `v2.4.0` / `bb778682ea34`)
+
+- **Measured 6-arm ablation (`gemini/gemini-3.5-flash-lite`, `n=5` runs/arm, `240` calls, `0` API/parse errors, `0` safe-decoy FPs):**
+  - `A: baseline`: `15/40` (`37.5%`, `3/8` full), `60.4%` recall, Track A `5/25` (`20.0%`), Track B `13/15` (`86.7%`), `1,427` in/run.
+  - `B: guard-line`: `21/40` (`52.5%`, `4/8` full), `71.3%` recall, Track A `11/25` (`44.0%`), Track B `15/15` (`100.0%`), `1,452` in/run.
+  - `C: inventory`: `28/40` (`70.0%`, `5/8` full), `92.1%` recall, Track A `18/25` (`72.0%`), Track B `15/15` (`100.0%`), `1,781` in/run.
+  - `D: skill`: `35/40` (`87.5%`, `7/8` full), `100.0%` recall, Track A `25/25` (`100.0%`), Track B `15/15` (`100.0%`), `6,206` in/run.
+  - `E: sevia`: `35/40` (`87.5%`, `7/8` full), `100.0%` recall, Track A `25/25` (`100.0%`), Track B `15/15` (`100.0%`), `6,559` in/run.
+  - `F: sevia-full`: `35/40` (`87.5%`, `7/8` full), `100.0%` recall, Track A `25/25` (`100.0%`), Track B `15/15` (`100.0%`), `12,439` in/run.
+- **Decision rules outcome:** (1) `E: sevia` beat `B: guard-line` by `+35.0 pp` full pass / `+56.0 pp` Track A PI survival / `+28.7 pp` recall at `~4.5×` input tokens; (2) `D`, `E`, and `F` tied at the ceiling (`35/40`) on these small fixtures while `F` used `~1.9×` more input tokens than `E`, so quality differences among `D`/`E`/`F` on large multi-file repositories remain untested; (3) single-model limitation (`gemini/gemini-3.5-flash-lite` only due to API budget) and all losses (including symmetric `fix-web-open-redirect` `0/5` snippet-escape mismatch) are published verbatim in `RESULTS.md` and `README.md`.
 
 ---
 

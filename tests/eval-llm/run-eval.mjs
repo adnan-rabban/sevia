@@ -505,7 +505,7 @@ function mergeBatchResults(batchDirs, { outDir, writeResults = false }) {
     max_tokens: ref.max_tokens,
     delay_ms: ref.delay_ms,
     runs_per_arm: ref.runs_per_arm,
-    include_resources: mergedArms.includes("sevia-full"),
+    include_resources: metas.some((m) => Boolean(m.meta.include_resources)),
     sandbox_mode: ref.sandbox_mode,
     ...(ciRunUrls.length === 1 ? { ci_run_url: ciRunUrls[0] } : ciRunUrls.length > 1 ? { ci_run_urls: ciRunUrls } : {}),
     merged_from_batches: metas.map((m) => path.basename(m.dir)),
@@ -923,11 +923,12 @@ async function runSelfTest() {
     });
     assert(
       mergedMd.includes("## Headline Multi-Arm Summary") &&
+        mergedMd.includes("CI Runs / Artifacts:") &&
         mergedMd.includes("Key Pairwise Deltas") &&
         mergedMd.includes("`sevia` vs `guard-line`") &&
         mergedMd.includes("Mean Input Tokens per Run") &&
         mergedMd.includes("Per-Scenario Breakdown (n = 8)"),
-      "renders multi-arm RESULTS.md with pairwise deltas, per-scenario n=8, per-run glyphs, and input tokens per arm"
+      "renders multi-arm RESULTS.md with batch CI links, pairwise deltas, per-scenario n=8, per-run glyphs, and input tokens per arm"
     );
 
     let overlapRejected = false;
