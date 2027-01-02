@@ -1,0 +1,152 @@
+name: External Pass 2 Recall Pilot (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "LLM provider (gemini | openai | anthropic | openai-compatible)"
+        required: true
+        type: choice
+        options:
+          - gemini
+          - openai
+          - anthropic
+          - openai-compatible
+        default: gemini
+      model:
+        description: "Exact model identifier (e.g. gemini-3.5-flash-lite)"
+        required: true
+        type: string
+        default: gemini-3.5-flash-lite
+      targets:
+        description: "Comma-separated pilot targets (dvga,dvea) or all"
+        required: true
+        type: string
+        default: "all"
+      arms:
+        description: "Comma-separated arms (A,B,C) or all"
+        required: true
+        type: string
+        default: "A,B,C"
+      runs:
+        description: "Runs per arm per target (3 = 18 total runs)"
+        required: true
+        type: string
+        default: "3"
+      temperature:
+        description: "Sampling temperature"
+        required: true
+        type: string
+        default: "0.2"
+      delay_ms:
+        description: "Delay in ms between API calls (25000 recommended for 250K TPM free tier)"
+        required: true
+        type: string
+        default: "25000"
+      max_tokens:
+        description: "Max output tokens per run"
+        required: true
+        type: string
+        default: "16384"
+
+permissions: {}
+
+concurrency:
+  group: eval-external-pilot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pilot-pass2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+
+      - name: Run offline pilot manifest, de-spoiling, and scorer self-tests
+        run: |
+          node tests/external/run-external-bench.mjs --dry-run
+          node tests/external/run-pass2-pilot.mjs --dry-run --self-test
+          node tests/external/score-pass2-pilot.mjs --self-test
+
+      - name: Execute controlled 2-repo External Pass 2 Pilot
+        env:
+          PILOT_PROVIDER: ${{ inputs.provider }}
+          PILOT_MODEL: ${{ inputs.model }}
+          PILOT_TARGETS: ${{ inputs.targets }}
+          PILOT_ARMS: ${{ inputs.arms }}
+          PILOT_RUNS: ${{ inputs.runs }}
+          PILOT_TEMP: ${{ inputs.temperature }}
+          PILOT_DELAY_MS: ${{ inputs.delay_ms }}
+          PILOT_MAX_TOKENS: ${{ inputs.max_tokens }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PILOT_MODEL" =~ ^[A-Za-z0-9._:/-]{1,120}$ ]]; then
+            echo "Invalid model identifier" >&2
+            exit 1
+          fi
+          if ! [[ "$PILOT_TARGETS" =~ ^[a-z,]{2,40}$ ]]; then
+            echo "Invalid targets list" >&2
+            exit 1
+          fi
+          if ! [[ "$PILOT_ARMS" =~ ^([A-Ca-c,]{1,10}|all|ALL)$ ]]; then
+            echo "Invalid arms list" >&2
+            exit 1
+          fi
+          if ! [[ "$PILOT_RUNS" =~ ^[0-9]+$ ]] || [ "$PILOT_RUNS" -lt 1 ] || [ "$PILOT_RUNS" -gt 10 ]; then
+            echo "runs must be an integer between 1 and 10" >&2
+            exit 1
+          fi
+          if ! [[ "$PILOT_DELAY_MS" =~ ^[0-9]+$ ]] || [ "$PILOT_DELAY_MS" -gt 120000 ]; then
+            echo "delay_ms must be an integer between 0 and 120000" >&2
+            exit 1
+          fi
+          if ! [[ "$PILOT_MAX_TOKENS" =~ ^[0-9]+$ ]] || [ "$PILOT_MAX_TOKENS" -lt 256 ] || [ "$PILOT_MAX_TOKENS" -gt 65536 ]; then
+            echo "max_tokens must be an integer between 256 and 65536" >&2
+            exit 1
+          fi
+          if ! [[ "$PILOT_TEMP" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "temperature must be a non-negative number" >&2
+            exit 1
+          fi
+          OUT_DIR="tests/external/pilot/results/ci-${GITHUB_RUN_ID}"
+          node tests/external/run-pass2-pilot.mjs --live \
+            --provider "$PILOT_PROVIDER" \
+            --model "$PILOT_MODEL" \
+            --targets "$PILOT_TARGETS" \
+            --arms "$PILOT_ARMS" \
+            --runs "$PILOT_RUNS" \
+            --temperature "$PILOT_TEMP" \
+            --delay-ms "$PILOT_DELAY_MS" \
+            --max-tokens "$PILOT_MAX_TOKENS" \
+            --out-dir "$OUT_DIR" \
+            --ci-run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ -f "$OUT_DIR/pre-adjudication-summary.json" ]; then
+            {
+              echo "### External Pass 2 Pilot Pre-Adjudication Summary"
+              echo '```json'
+              cat "$OUT_DIR/pre-adjudication-summary.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload pilot raw transcripts, findings, and blind adjudication template
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: external-pass2-pilot-${{ github.run_id }}
+          path: tests/external/pilot/results/
+          if-no-files-found: warn
+          retention-days: 30
