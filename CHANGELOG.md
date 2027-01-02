@@ -2,6 +2,19 @@
 
 All notable changes to `sevia` are documented in this file.
 
+## [2.4.1] - 2027-01-02
+
+### Fixed
+- **Mixed-repository `examples/` `--fail-on-red-flags` & SARIF regression (`cli/index.mjs`, `cli/sarif.mjs`, `README.md`, `tests/smoke_cli.mjs`):**
+  - Removed `DETECT_EXAMPLE_DIR_RE` from platform-selection skipping in `scanPlatformsInRoot()` (`cli/index.mjs`), so `--platform auto` skips only test/fixture directories (`DETECT_TEST_DIR_RE`) and test files (`DETECT_TEST_FILE_RE`, now including `*.tftest.hcl`) in exact parity with `isTestOrFixturePath()` across all 5 guards.
+  - Restores `exit 2` (`--fail-on-red-flags`) and SARIF alerts on mixed repositories whose secondary-platform files live under `examples/` (e.g., Express + `examples/main.tf` or `infra/examples/prod/main.tf`), while each guard's `isNonProdStackPath()` still keeps `examples/` out of `detected_stacks` and `recommended_resources` (`0` added playbook token cost).
+  - Propagated `excluded_platform_signals` and per-platform `excluded_stack_signals` into `invocations[0].properties` in `cli/sarif.mjs`, updated stderr warning messages and `README.md` to accurately distinguish `test/fixture` vs `examples/` handling, and added full 4-row regression tests in `tests/smoke_cli.mjs`.
+- **Published Experiment #2 6-arm LLM evaluation results (`tests/eval-llm/`, `README.md`):**
+  - Merged and published all `240` Docker-sandboxed raw transcripts from Experiment #2 (`v2.4.0` / `bb778682ea34`, `gemini/gemini-3.5-flash-lite`, `n=5` runs/arm across 6 arms `A: baseline`, `B: guard-line`, `C: inventory`, `D: skill`, `E: sevia`, `F: sevia-full`; Batch 1 run `53238321960` + Batch 2 run `53244327304`) into `tests/eval-llm/results/2027-01-02_exp2_v2.4.0_gemini-gemini-3.5-flash-lite/`, `tests/eval-llm/RESULTS.md`, `tests/eval-llm/PROTOCOL.md`, and `README.md` with explicit single-model scope, ceiling-effect notes (`D`/`E`/`F` tied at `35/40` on small fixtures), and symmetric losses preserved unedited.
+  - Fixed `--merge` batch reporting in `tests/eval-llm/lib/report.mjs` and `tests/eval-llm/run-eval.mjs` to render multiple batch `ci_run_urls` links and preserve per-batch `include_resources` accurately in merged metadata.
+- **Canonical release digests (`cli/release-hashes.json`):**
+  - Appended canonical SHA-256 tree digests for `v2.4.0` (`21` published releases verified).
+
 ## [2.4.0] - 2027-01-02
 
 ### Added
